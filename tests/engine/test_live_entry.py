@@ -2294,6 +2294,8 @@ class NativeEntryTests(unittest.TestCase):
         for others, open_ in ((148, True), (149, False)):  # with the entry that opened the position and the stop
             self.session.exits_sent[1:] = [time.monotonic()] * (others - 1)
             self.assertEqual(live_observation.room(self.session), open_)
+        self.session.exits_sent[:] = [at - live_observation.RATE_SECONDS for at in self.session.exits_sent]
+        self.assertTrue(live_observation.room(self.session))
 
     def test_an_entry_of_a_batch_that_lapsed_is_denied_alone(self):
         """At its hold's deadline, or as a GTD entry whose 602 seconds are 600 by Binance's clock."""
