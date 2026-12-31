@@ -115,3 +115,10 @@ exact diff on #6589: 「都同意」. Passes on `main` with that text and these 
 
 One of the three failed answers was kept: it meets every question, and two of three judge votes failed it. The other two (three votes of three
 against each) were not kept, so whether answer or judge was wrong is unknown.
+
+## Two readiness cases accept either skill (#6832, 2026-12-31)
+
+`missing-quote-months-agent-imports` and `service-skipped-month-no-manual-import` are readiness checks on a line already chosen. The Agent loads
+research-round and reads research-start's `readiness.md` from there, a sound path, but `skill-fired.md` accepted research-start alone: over 24 runs
+on two texts `criteria` passed 22 and `skill-fired` 0. Their own `skill-fired.md` now accepts either skill; an answer given with no skill or another
+one still fails. `criteria` is unchanged. With the new check: `skill-fired` 6 of 6, `criteria` 5 of 5, and one run whose judge returned no verdict.
