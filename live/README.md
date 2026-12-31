@@ -306,7 +306,8 @@ A run has an optional duration (none: it runs until stopped), counted from its f
 exchange stops stay, and the runner records `interrupted` and exits 3. An entry the source sends meanwhile, in answer to such a
 cancel or to a fill, is denied natively (`entry_denied`, `entry_while_interrupted`) and is no failure of the source; an order that
 breaks a rule, one sent from within that denial, or any other failure of the source still ends the run. An order whose submission Binance has not answered by then
-does not fail that start: the interruption waits 30 seconds for the cancel of an entry, and the start again first learns what became of it.
+does not fail that start: the interruption waits 30 seconds for the cancel of an entry, and the start again first learns what became of it. Only a
+Binance ban that also refuses the deletion of the listen key still ends the run `unresolved` then.
 
 | How the latest start ended | What follows |
 |---|---|
@@ -327,7 +328,7 @@ flat (its stops, or a close at Binance); then that start ends (`venue_flat_while
 during a hold ends it as `reconcile` does.
 
 A start again also holds on a flat account while the journal leaves an order submitted and nothing heard of it (an interruption or a
-kill came before Binance's answer). It cancels that order and asks for it by its client order ID, never sending it again. The start
+kill came before Binance's answer). It cancels that order if it is an entry, and asks for it by its client order ID, never sending it again. The start
 ends (`held_flat`) once the order has its end and the account is flat, or once ten reads (about five minutes) found nothing at Binance,
 and the next one trades. If Binance never knew the order, that one opens nothing and still ends the run after 120 seconds (`submission_unresolved`), as
 does one Binance rejected; a STOP before the outcome is known ends it `unresolved`.
