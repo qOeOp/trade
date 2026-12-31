@@ -42,7 +42,7 @@ import sys
 import tempfile
 import time
 
-from tests.live_loopback.clock import CLOCK, PRELOAD, limit, rate
+from tests.live_loopback.clock import CLOCK, HELD, PRELOAD, held, limit, rate
 from tests.live_loopback.venue import MINUTE_MS, UNIT_MS, Venue, now_ms
 from tests.live_loopback.watch_source import source as watching
 
@@ -394,7 +394,7 @@ def feed(recording: Recording, run: Path, output: Path, pause: int | None = None
     command = [sys.executable, "-m", "tests.live_loopback.paper_runner", "--own-pace", "--http", exchange.http_origin,
                "--ws", exchange.ws_origin, "--clock", os.environ.get(CLOCK, ""), "--", *arguments, "--output", str(out)]
     clean = {key: value for key, value in os.environ.items() if key in ("PATH", "HOME", "TMPDIR", "LANG", "PYTHONPATH",
-                                                                        "PYTHONSAFEPATH", "PYTHONDONTWRITEBYTECODE", CLOCK, PRELOAD)}
+                                                                        "PYTHONSAFEPATH", "PYTHONDONTWRITEBYTECODE", CLOCK, HELD, PRELOAD)}
     exits, began = [], time.monotonic()
     with (output / "runner.log").open("wb") as log:
         def start() -> subprocess.Popen:
@@ -418,7 +418,7 @@ def feed(recording: Recording, run: Path, output: Path, pause: int | None = None
                 process.wait()
             exchange.close()
     late = sorted(exchange.behind) or [0]
-    report = {"exits": exits, "seconds": round((time.monotonic() - began) / rate(), 1), "rate": rate(), "sent": dict(exchange.sent),
+    report = {"exits": exits, "seconds": round((time.monotonic() - began) / rate(), 1), "rate": rate(), "held": held(), "sent": dict(exchange.sent),
               "late_ms": {str(q): late[int(q * (len(late) - 1))] // MS for q in (0.5, 0.99, 1)}, "venue_errors": exchange.errors[:20],
               "sources": {f"{name}: {origin}": count for (name, origin), count in recording.sources.items()},
               "problems": recording.problems, **distortion(recording, out / "events.jsonl")}
