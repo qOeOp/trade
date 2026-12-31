@@ -215,7 +215,7 @@ def dispatch_entry(session: Session) -> None:
     read = session.account_observation
     settled, found = _dispatch(session)
     try:
-        while settled is not None and shares(session, settled, read, found[0]):
+        while settled is not None and found is not None and shares(session, settled, read, found[0]):
             session.account_observation = read
             settled, found = _dispatch(session, found)
         if settled is not None:
