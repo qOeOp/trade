@@ -6,11 +6,12 @@ from __future__ import annotations
 import contextlib
 from datetime import date, timedelta
 from pathlib import Path
+import re
 import threading
 import unittest
 from unittest.mock import patch
 
-from ledger import db, judgments, lines, strategies, trials
+from ledger import db, evidence, judgments, lines, strategies, trials
 from shared.errors import Refusal
 from registration import duties, exposure, precheck, register, seams
 from runtime import container
@@ -236,6 +237,12 @@ class RegisterTests(unittest.TestCase):
             "SELECT to_commit FROM dolt_diff_research_registration WHERE to_registration_id = %s",
             (sources[0], registered["registration_id"]))}
         self.assertEqual(commits, {registered["ledger_commit"]})
+        note = self.world.tmp / "note.txt"
+        note.write_text("the cited text")
+        [(name, _)] = register._source_bundles([note])
+        with patch.object(evidence, "RESERVED", re.compile("(?!)")):  # one an earlier `evidence add` still took
+            evidence.add_bundle(self.world.conn, name, [original])
+        self.assertEqual(self.code(self.derived(), source_files=[note]), "BUNDLE_EXISTS", "never cited with another text under it")
         with self.body_first():
             self.assertEqual(self.code(self.derived(
                 rationale={"external": "capacity binds", "local": "parent fills late", "conjecture": ""})),
