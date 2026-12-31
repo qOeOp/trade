@@ -659,9 +659,8 @@ async def _prepare(entry: Entry, arguments: dict, action: str) -> tuple[dict, bo
         if held and held.running:
             return {**held.state, **({"action": action} if held.kind == action else
                                      {"message": "the services' own upgrade runs"})}, False
-        if held and held.kind == action:
+        if held and held.kind == action and not held.old:  # an old one stays until the new start takes its name
             await run(lambda: entry.remove(held.id))
-        if held and held.kind == action and not held.old:
             going = held.state.get("line") if held.state["state"] == "refused" else None
             if going and entry._starting and entry._starting[2] and not await _answering(entry):
                 entry._line = entry._starting[2], going

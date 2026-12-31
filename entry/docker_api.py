@@ -122,10 +122,10 @@ def start_setup(socket_path: str, release: Release, task: str, home: tuple[Path,
     connection's group, the data directory at its own path, the release as an argument; with no capabilities, no new
     privileges and a read-only root but for a tmpfs /tmp. `action`: that of deploy/setup.py an entry tool starts, else the
     services' own upgrade (Setup.kind), a prepare. `home`, the data directory and its owner (uid:gid), else both read
-    from the running services: the env file compose names, mcp's user. It stays once it ends. A name already taken by a running setup (another
-    session's start) is that session's, as is an entry tool's unread outcome, but against the services' own upgrade
-    only for KEPT_SECONDS after it ended, and one another call created and has START_SECONDS to start; another that never
-    started or ended is removed. RuntimeError when Docker refuses a step."""
+    from the running services: the env file compose names, mcp's user. It stays once it ends. A name already taken is
+    left to its holder: a running setup (another session's), one another call created less than START_SECONDS ago, and
+    an entry tool's unread outcome, but against the services' own upgrade, and a check's against a new check, only for
+    KEPT_SECONDS after it ended. Another that never started or ended is removed. RuntimeError when Docker refuses a step."""
     call = _caller(socket_path)
 
     data, user = home or services_home(call)
@@ -153,14 +153,14 @@ def start_setup(socket_path: str, release: Release, task: str, home: tuple[Path,
     created = call("POST", f"/containers/create?name={SETUP}", definition, ok=(201, 409))
     if '"Id"' not in created:  # 409: the name is taken, the lock between sessions, unless what holds it never started
         held = json.loads(call("GET", f"/containers/{SETUP}/json", ok=(200, 404)) or "{}")
-        ended = held.get("State", {}).get("Status")
+        ended, kind = held.get("State", {}).get("Status"), (held.get("Config", {}).get("Labels") or {}).get(KIND)
         if ended == "created" and _since(held.get("Created")) < START_SECONDS:
             return  # its call starts it now (#6825)
         if ended not in ("created", "exited", "dead") or (  # running: that session's
-                ended != "created" and (held.get("Config", {}).get("Labels") or {}).get(KIND) in KEPT
-                and (action or _since(held["State"].get("FinishedAt")) < KEPT_SECONDS)):
+                ended != "created" and kind in KEPT
+                and (action and not action == kind == "check" or _since(held["State"].get("FinishedAt")) < KEPT_SECONDS)):
             return  # an entry tool's outcome, unread: it stays for that tool, but not for ever
-            # against the services' own upgrade, which nothing else would start (#5842)
+            # against the services' own upgrade, which nothing else would start (#5842), nor against a new check (Setup.old)
         call("DELETE", f"/containers/{held['Id']}?force=1", ok=(204, 404))  # by id: never a later session's
         created = call("POST", f"/containers/create?name={SETUP}", definition, ok=(201,))
     container = json.loads(created)["Id"]

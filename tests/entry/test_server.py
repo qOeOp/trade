@@ -563,7 +563,8 @@ class EntryTests(unittest.TestCase):
                 if built._starting:
                     built._starting[0].join(5)
                 self.assertEqual((answer["state"], answer["version"], len(started), removed),
-                                 ("done", "0.9.0", 0, ["p1"]) if told else ("starting", "0.9.1", 1, ["p1"]))
+                                 ("done", "0.9.0", 0, ["p1"]) if told else ("starting", "0.9.1", 1, []),
+                                 "an old one is the new start's to replace")
 
     def test_a_tool_starting_its_setup_holds_the_other_tool_off(self):
         go = threading.Event()
@@ -1010,7 +1011,7 @@ class SetupStartTests(unittest.TestCase):
         ended = 1797820000.0  # 2026-12-21T02:26:40Z
         for label in ("prepare", "check"):
             for action, after, taken_over in (("prepare", 10**6, False), (None, 60, False),
-                                              (None, 601, True)):
+                                              (None, 601, True), ("check", 60, False), ("check", 601, label == "check")):
                 with self.subTest(label=label, action=action, after=after), \
                         mock.patch.object(docker_api.time, "time", return_value=ended + after):
                     seen, _ = self.start(created=taken, held="exited", label=label, action=action,
