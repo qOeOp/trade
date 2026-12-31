@@ -19,7 +19,7 @@ from engine.live_venue import (
     require_clock, require_own_symbol,
     BinanceReadOnly, Credentials, moment, read_credentials, require_account_mode, require_admission,
 )
-from tests.helpers import refused
+from tests.helpers import Answer, refused
 
 
 def venue_clock() -> list[dict]:
@@ -95,7 +95,7 @@ def answering_200(server_time=None, exchange_info=None, **wrong) -> BinanceReadO
         path = urllib.parse.urlsplit(request.full_url).path
         answer = (server_time or {"serverTime": time.time_ns() // 1_000_000}) if path == BinanceReadOnly.TIME \
             else answers[path]
-        return io.BytesIO(json.dumps(answer).encode())
+        return Answer(answer)
 
     client = BinanceReadOnly(Credentials("test-key", "test-secret"))
     client.opener = SimpleNamespace(open=respond)
@@ -460,7 +460,7 @@ class ReadOnlyVenueTest(unittest.TestCase):
         def response(request, timeout):
             seen.append(request)
             if request.full_url.endswith("/time"):
-                return io.BytesIO(b'{"serverTime":123}')
+                return Answer({"serverTime": 123})
             raise urllib.error.HTTPError(request.full_url, 401, "hidden-key", {}, io.BytesIO(b"hidden-secret"))
 
         with patch.object(client.opener, "open", side_effect=response):
@@ -482,10 +482,12 @@ class ReadWeightTest(unittest.TestCase):
         self.addCleanup(rest_pace.clear)
         self.now = 0.0
         self.sent: list[tuple[float, str, int]] = []  # (when, path, Binance's weight)
-        clock = SimpleNamespace(monotonic=lambda: self.now, sleep=self.sleep)
-        paced = patch("engine.rest_pace.time", clock)
-        paced.start()
-        self.addCleanup(paced.stop)
+        self.others: dict[float, int] = {}  # minute -> what else the IP sends in it
+        clock = SimpleNamespace(monotonic=lambda: self.now, sleep=self.sleep, time_ns=time.time_ns, monotonic_ns=time.monotonic_ns)
+        for module in ("rest_pace", "live_venue"):
+            paced = patch(f"engine.{module}.time", clock)
+            paced.start()
+            self.addCleanup(paced.stop)
 
     def sleep(self, seconds):
         self.now += seconds
@@ -499,7 +501,7 @@ class ReadWeightTest(unittest.TestCase):
                    "/fapi/v1/symbolConfig": [{**details["config"][0], "symbol": name} for name in self.SYMBOLS],
                    "/fapi/v1/premiumIndex": [{**details["mark"], "symbol": name} for name in self.SYMBOLS],
                    "/fapi/v1/commissionRate": {"makerCommissionRate": "0.0002", "takerCommissionRate": "0.0005"},
-                   BinanceReadOnly.TIME: {"serverTime": 1}}
+                   }
         # Binance's published weights (with a symbol, without one), independent of engine.rest_pace's table
         weights = {"/fapi/v2/account": (5, 5), "/fapi/v1/accountConfig": (5, 5), "/fapi/v3/positionRisk": (5, 5),
                    "/fapi/v1/symbolConfig": (5, 5), "/fapi/v1/commissionRate": (20, 20),
@@ -509,7 +511,9 @@ class ReadWeightTest(unittest.TestCase):
             parts = urllib.parse.urlsplit(request.full_url)
             weight = weights.get(parts.path, (1, 1))[0 if "symbol" in urllib.parse.parse_qs(parts.query) else 1]
             self.sent.append((self.now, parts.path, weight))
-            return io.BytesIO(json.dumps(answers[parts.path]).encode())
+            minute = [weight for at, _, weight in self.sent if at // 60 == self.now // 60]
+            return Answer(answers.get(parts.path, {"serverTime": int(self.now * 1000)}),
+                          sum(minute) + self.others.get(self.now // 60, 0))
 
         client = BinanceReadOnly(Credentials("test-key", "test-secret"))
         client.opener = SimpleNamespace(open=respond)
@@ -551,6 +555,71 @@ class ReadWeightTest(unittest.TestCase):
         self.assertLessEqual(heaviest, 1800)  # Binance's 2 400 per IP, without Nautilus's own reads (#6596)
         self.assertGreaterEqual(self.now, 60)  # the burst was spread, not sent at once
         self.assertNotIn("/fapi/v1/commissionRate", [path for _, path, _ in self.sent])
+
+    def test_too_little_left_of_the_ips_minute_is_told_until_that_minute_ends(self):
+        """Another run's reads and Nautilus's are in Binance's count alone, which each signed read reports (#6758)."""
+        for others, second, left in ((970, 0, 0), (990, 0, 60), (990, 30, 0), (1630, 58, 0), (1650, 58, 2)):
+            with self.subTest(others=others, second=second):
+                self.sent.clear()
+                self.now, self.others, client = float(second), {0: others}, self.client()
+                self.assertEqual(client.crowded(), 0)  # nothing reported yet
+                client.wallet()
+                asked = len(self.sent)
+                self.assertEqual(client.crowded(), left)
+                self.now += 1  # the checks since the report still count
+                self.assertEqual(client.crowded(), left and left - 1)
+                with patch.object(client, "opener", SimpleNamespace(open=lambda *_, **__: Answer({"serverTime": int(self.now * 1000)}))):
+                    client.server_time()  # an answer without the weight says nothing
+                self.assertEqual(client.crowded(), left and left - 1)
+                self.now = 61.0
+                self.assertEqual(client.crowded(), 0)  # another minute
+                self.assertEqual(len(self.sent), asked)  # it asks nothing
+
+    def test_a_run_that_sees_itself_alone_keeps_its_own_pace_and_one_that_does_not_takes_care(self):
+        """Another run's idle checks are in Binance's count before the two ever enter at one close (#6758)."""
+        def checks(second, runs):  # Nautilus's: 80 every 18 seconds, 5 every 20
+            return runs * (80 * (second // 18 + 1) + 5 * (second // 20 + 1))
+        def idle(client, minute, runs, seconds=(8, 23, 38, 53)):  # the drawdown brake's reads
+            for second in seconds:
+                self.now, self.others = 60.0 * minute + second, {minute: checks(second, runs) + 6 * (runs - 1) * (second // 15 + 1)}
+                client.wallet()
+        for runs, alone in ((1, True), (2, False), (3, False)):
+            with self.subTest(runs=runs):
+                rest_pace.clear()
+                self.sent.clear()
+                client = self.client()
+                idle(client, 0, runs, (8, 23, 38))
+                self.assertFalse(client.alone)  # not known yet
+                idle(client, 0, runs, (53,))
+                self.assertEqual(client.alone, alone)
+                self.now = 61.0
+                for _ in range(10):
+                    client.wallet(), client.clock(), client.snapshot(self.SYMBOLS)  # its own are not another's
+                self.assertEqual((client.alone, client.crowded() > 0), (alone, not alone))
+        idle(client := self.client(), 5, 1)
+        self.assertTrue(client.alone)
+        idle(client, 6, 2, (8, 23))  # another run comes: seen within the minute
+        self.others[6] += 300  # its first reads
+        client.wallet()
+        self.assertFalse(client.alone)
+
+    def test_what_binance_counts_beside_this_runs_reads_tells_whether_it_is_alone(self):
+        for second, others, was, alone in ((10, 105, True, True), (10, 106, True, False), (50, 265, True, True), (50, 266, True, False),
+                                           (55, 345, True, True), (55, 346, True, False), (41, 0, False, False), (42, 0, False, True),
+                                           (55, 300, False, True), (55, 301, False, False)):
+            with self.subTest(second=second, others=others, was=was):
+                rest_pace.clear()
+                client = self.client()
+                client.resets, client.alone, self.now = 120.0, was, 59.0
+                rest_pace.sent(BinanceReadOnly.ORIGIN + "/fapi/v1/openOrders")  # its own of the minute before, not of this one
+                self.now = 60.0 + second
+                client.heard(others)
+                self.assertEqual(client.alone, alone)
+
+    def test_a_starts_commissions_leave_the_ips_minute_its_room(self):
+        self.others, client = {0: 2000}, self.client()
+        client.snapshot(self.SYMBOLS, fees=True)
+        self.assertEqual([at >= 60 for at, path, _ in self.sent if path == "/fapi/v1/commissionRate"][:3], [False, True, True])
 
     def test_the_account_of_a_start_with_any_number_of_contracts_is_read_together(self):
         """Its commissions fill minutes of the budget: a wait after `observed_ns` made the account too old to admit."""
@@ -603,7 +672,7 @@ class ReadRetryTest(unittest.TestCase):
                 raise urllib.error.HTTPError(request.full_url, answer % 1000, "x", headers, io.BytesIO(b""))
             if isinstance(answer, Exception):
                 raise answer
-            return io.BytesIO(json.dumps(answer).encode())
+            return Answer(answer)
 
         client.opener = SimpleNamespace(open=respond)
         with patch("engine.live_venue.time.sleep") as sleep:

@@ -39,6 +39,9 @@ class FixtureReader:
     def clock(self):
         return venue_clock()
 
+    def crowded(self):
+        return 0.0
+
     def wait_room(self, symbols, **_):
         pass
 

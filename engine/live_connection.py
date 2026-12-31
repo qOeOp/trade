@@ -36,7 +36,6 @@ import re
 import time
 from typing import Any
 
-from nautilus_trader.adapters.binance import decode_binance_futures_client_order_id
 from nautilus_trader.model import ClientId, OrderStatus, PositionSide, TimeInForce
 from nautilus_trader.common import SocketState
 from nautilus_trader.trading import Strategy
@@ -92,6 +91,7 @@ class Connection:
     held_cover: dict | None = None  # a held start's latest journalled verdict on its positions' stops (held_verdict)
     stale_orders: dict[str, list[list[str]]] = field(default_factory=dict)  # compare's, of the latest complete read
     native_only: dict[str, list[str]] = field(default_factory=dict)  # compare's, of the latest complete read
+    unlisted: dict[str, int] = field(default_factory=dict)  # a SUBMITTED stop -> monotonic_ns of the first read in a row without it
     unsent_since: float | None = None  # monotonic: entries wait since a late answer of the native cache, and none was sent or denied yet
     withdrawn_ns: int | None = None  # monotonic, when a held start first asked for inherited entries' cancels (held_withdraw)
     withdraw_failed: set[str] = field(default_factory=set)  # entries whose cancel request raised, journalled once
@@ -428,14 +428,7 @@ def compare(snapshot: dict, cache, manifest: dict) -> dict:
             found.setdefault("observation" if transient else name, []).append(exc.code)
     try:
         differences = position_differences(snapshot, cache, manifest)
-        at_venue: dict[str, list[tuple[set[str], str]]] = {symbol: [] for symbol in strategies}
-        for row in (*snapshot["orders"], *snapshot["algo_orders"]):
-            if row["symbol"] in at_venue:
-                at_venue[row["symbol"]].append((
-                    {str(row[name]) for name in ("orderId", "algoId", "actualOrderId")
-                     if row.get(name) not in (None, "", 0)},
-                    # Binance holds the client ID the native adapter encoded; decoded, it is the native one
-                    decode_binance_futures_client_order_id(str(row.get("clientOrderId") or row.get("clientAlgoId") or ""))))
+        at_venue = live_refused.venue_orders(snapshot, strategies)
     except (KeyError, TypeError, ValueError, ArithmeticError):
         return {"response": ["LIVE_ACCOUNT_RESPONSE"]}
     if differences:
@@ -670,6 +663,7 @@ def judge(session, cache, snapshot: dict) -> None:
         session.matching = frozenset(str(row["orderId"]) for row in snapshot["orders"] if "orderId" in row)
     settle_stale(state, found)
     missing_orders(session, cache, found)
+    live_refused.unlisted_stops(session, cache, snapshot, found)
     if state.reconnected is not None and not state.bar_since_reconnect:
         found.setdefault("bars", []).append("no bar since the reconnect")
     rewarming = rewarm_pending(session, cache)

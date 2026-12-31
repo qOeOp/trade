@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Prepare a throwaway hosted runner for rehearse-setup.py: nothing is published.
 #
-#   rehearse-host.sh DIRECTORY REVISION VERSION   (REVISION: a commit whose images CI built; VERSION: the next
+#   [BASE=release/0.N] rehearse-host.sh DIRECTORY REVISION VERSION   (REVISION: a commit whose images CI built; VERSION: the next
 #                                                  release's number, which these images are given)
 #
 # - The images of the newest released version and of REVISION are copied by digest into a registry on this runner, which
@@ -21,7 +21,9 @@ docker run -d --restart always --name rehearsal-registry -p 127.0.0.1:5000:5000 
   registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373 > /dev/null
 
 curl -fsS --retry 3 https://raw.githubusercontent.com/qOeOp/atelier/main/releases.json > "$dir/published.json"
-old="$(jq -c '[.releases[] | select(.withdrawn | not)][-1]' "$dir/published.json")"
+# The newest release of VERSION's line or, for a line's first version, of any.
+old="$(jq -c --arg line "v0.$(cut -d. -f2 <<< "$version")" '[.releases[] | select(.withdrawn | not)]
+  | (map(select(.line == $line)) | last) // last' "$dir/published.json")"
 oldrev="$(jq -r .revision <<< "$old")" oldversion="$(jq -r .version <<< "$old")"
 copy() {  # SOURCE NAME [TAG]: whole, by digest
   for _ in 1 2 3; do
@@ -30,7 +32,7 @@ copy() {  # SOURCE NAME [TAG]: whole, by digest
   done; return 1
 }
 pair="$(docker run --rm --entrypoint cat "$upstream/trade-service:sha-$revision-$arch" /etc/trade/replay-runtime)"
-for main in $(git -C "$root" rev-list --first-parent -40 origin/main); do  # a pull request's image is paired with none
+for main in $(git -C "$root" rev-list --first-parent -40 "origin/${BASE:-main}"); do  # a pull request's image is paired with none
   [ -z "$pair" ] || break
   pair="$(docker run --rm --entrypoint cat "$upstream/trade-service:sha-$main-$arch" /etc/trade/replay-runtime 2> /dev/null)" || true
 done
@@ -79,7 +81,13 @@ service="$(derived "$upstream/trade-service:sha-$revision-$arch" trade-service "
 oldservice="$(derived "$(jq -r .TRADE_SERVICE_IMAGE <<< "$old")" trade-service "$trusting$installed" old)"
 derived "$upstream/trade-entry:sha-$revision-$arch" trade-entry 'COPY VERSION /opt/trade-entry/entry/VERSION' new > "$dir/entry-new"
 derived "$upstream/trade-entry:sha-$oldrev" trade-entry 'LABEL rehearsal=old' old > "$dir/entry-old"
-runtime="$(derived "$upstream/trade-runtime:exec-main" trade-runtime "$trusting$plainly" new)"
+execution=exec-main
+if [ "${BASE:-main}" != main ]; then  # a release branch moves no tag: its execution image is its last build's
+  for built in $(git -C "$root" rev-list "$revision"); do
+    execution="exec-sha-$built"; docker manifest inspect "$upstream/trade-runtime:$execution" > /dev/null 2>&1 && break
+  done
+fi
+runtime="$(derived "$upstream/trade-runtime:$execution" trade-runtime "$trusting$plainly" new)"
 oldruntime="$(derived "$(jq -r .TRADE_RUNTIME_IMAGE <<< "$old")" trade-runtime "$trusting$plainly" old)"
 later="0.$(($(cut -d. -f2 <<< "$version") + 1)).0"
 jq --argjson old "$old" --arg oldruntime "$oldruntime" --arg oldservice "$oldservice" --arg version "$version" --arg revision "$revision" \

@@ -130,6 +130,16 @@ are repeated after 1, 2 and 4 seconds, so an outage of some ten seconds from the
 run; a start again is given back ([Restarts](#restarts)), but not when the native cache does not load or a position cannot be
 reconciled: those do not pass by themselves.
 
+Binance gives an IP 2,400 request weight a minute and past it refuses every request, closes and stops too. Every account read
+brings back what the IP has used, other runs and Nautilus's own checks included. While too little would be left, an entry's
+read, and a start's reads of commissions, wait for Binance's next minute; no other read does. If a GTD or held entry among
+those waiting cannot wait that long, the first is read and sent as if there were room. A run alone on its IP does not wait: it
+knows another Live run, an idle one too, by what Binance counts beside its own reads, within a few minutes of its start.
+Other traffic on the IP, such as an open Live page, makes it wait too. **Two Live runs behind one IP should not start or
+rebalance in the same minute**: of ten entries each, the last went out about three minutes after the close. The limit can
+still be passed by a run that starts while another sends its entries, by two that stop in the minute of their entries, by three,
+by two whose entries cannot wait, and by two that read `premium_index` or `index_price` of 200 contracts or more each.
+
 An entry decided while another bar's entry on the same contract still waits is denied natively and the run goes on
 (`entry_denied`, `entry_while_another_waits`): the native cache does not show the source the waiting one, so a source that asks
 whether it is flat would enter twice. Entries decided on no bar count as another decision from 30 seconds apart. Exits, stops
@@ -245,7 +255,11 @@ the whole position), or a check that cannot run, marks the run failed and takes 
 its leg still covers it: Binance closes what the leg holds. A stop that ended while the user stream was down still counts
 until two comparisons in a row miss it at Binance: that opens the gap if Binance holds more there
 than the run's other stops cover, and the run asks Binance for the order. The answer also books what the stop
-filled (without its commission, which that answer does not carry).
+filled (without its commission, which that answer does not carry). A stop whose submission Binance answered with a 429 or
+5xx is not sent again. Once two complete comparisons in a row, begun after it was sent and at least 9 seconds apart, do not
+list it while Binance holds the position in full and no other stop covers it, the run takes the STOP path at once instead of
+after 90 seconds (`protection_missing`); such a run can end `unresolved` on a flat account. While another stop or a market close
+of the position is on its way, comparisons fail, a socket is down or a missing bar keeps entries closed, the 90 seconds decide.
 
 **Drawdown brake** (`engine/live_brake.py`, design §3.5). Every 15 seconds the runner reads the account; equity is the USDT
 wallet plus its unrealized result, so fees and funding count. Once it is 15% (or the tighter share the run was prepared with)

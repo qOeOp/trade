@@ -8,7 +8,7 @@ name: ide-image
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/0.*']
     paths:
       - .github/workflows/ide-image.yml
       - ide/**
@@ -76,7 +76,7 @@ on:
       - tests/research_graph/test_research_sync.py
       - tests/research_graph/test_serve.py
   pull_request:
-    branches: [main]
+    branches: [main, 'release/0.*']
   workflow_dispatch:
 
 permissions:
@@ -119,12 +119,12 @@ jobs:
       replay: ${{ steps.pair.outputs.replay }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push'
         with:
           fetch-depth: 0
           persist-credentials: false
       - id: pair
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push'
         env:
           IMAGE: ghcr.io/${{ github.repository_owner }}/trade-runtime
           GH_TOKEN: ${{ github.token }}
@@ -332,7 +332,7 @@ jobs:
             echo "tags: \`$TAGS\`, \`$SERVICE_TAGS\`"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Record the exact native IDE artifact after its tests passed
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push'
         env:
           IMAGE: ${{ steps.names.outputs.image }}
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -349,7 +349,7 @@ jobs:
           }) + '\n')
           PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push'
         with:
           name: web-image-${{ matrix.arch }}-${{ github.run_attempt }}
           path: release.json
@@ -360,16 +360,16 @@ jobs:
       # platform manifest that release.json, deploy/images.py and publish-platform-image.sh pin. These are
       # records, not gates: a failure here warns and never withholds a release.
       - id: syft
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push'
         continue-on-error: true
         uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
       - id: grype
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push'
         continue-on-error: true
         uses: anchore/scan-action/download-grype@27805bf3b4e84b4a5c980df22ed233c00390a439 # v7.4.2
       - name: Write the SBOMs and scan them
         id: sbom
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push'
         continue-on-error: true
         env:
           SYFT: ${{ steps.syft.outputs.cmd }}
@@ -391,28 +391,28 @@ jobs:
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
           done
-      - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sbom.outcome == 'success'
+      - if: github.event_name == 'push' && steps.sbom.outcome == 'success'
         continue-on-error: true
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ${{ steps.names.outputs.image }}
           subject-digest: ${{ steps.build.outputs.digest }}
           sbom-path: sbom-ide.spdx.json
-      - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sbom.outcome == 'success'
+      - if: github.event_name == 'push' && steps.sbom.outcome == 'success'
         continue-on-error: true
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ${{ steps.names.outputs.service_image }}
           subject-digest: ${{ steps.service.outputs.digest }}
           sbom-path: sbom-service.spdx.json
-      - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sbom.outcome == 'success'
+      - if: github.event_name == 'push' && steps.sbom.outcome == 'success'
         continue-on-error: true
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ${{ steps.names.outputs.docker_api_image }}
           subject-digest: ${{ steps.docker_api.outputs.digest }}
           sbom-path: sbom-docker_api.spdx.json
-      - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sbom.outcome == 'success'
+      - if: github.event_name == 'push' && steps.sbom.outcome == 'success'
         continue-on-error: true
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
@@ -498,9 +498,10 @@ jobs:
           registry="ghcr.io/${OWNER,,}"
           digest() { docker buildx imagetools inspect --format '{{json .Manifest}}' "$1" | jq -er .digest; }
           # The runtime this commit's replays pair with: its own replay image when replay-changed.py selects a replay
-          # build against the same base, as runtime-image.yml does, otherwise the current replay image `main`. A
+          # build against the same base, as runtime-image.yml does, otherwise the branch's current replay image. A
           # commit that changes only the execution image's inputs builds no replay image to wait for.
-          case "$EVENT" in pull_request) base="$PR_BASE";; push) base="$BEFORE";; *) base="$(git rev-parse HEAD^1)";; esac
+          # A new branch's first push has no commit before it.
+          case "$EVENT:$BEFORE" in pull_request:*) base="$PR_BASE";; push:*[1-9a-f]*) base="$BEFORE";; *) base="$(git rev-parse HEAD^1)";; esac
           CI_EVENT_NAME=pull_request CI_BASE_SHA="$base" GITHUB_OUTPUT="$RUNNER_TEMP/runtime" \
             python3 .github/scripts/replay-changed.py
           if grep -qx 'changed=true' "$RUNNER_TEMP/runtime"; then
@@ -508,7 +509,8 @@ jobs:
             for _ in $(seq 80); do docker buildx imagetools inspect "$tag" >/dev/null 2>&1 && break; sleep 30; done
             runtime="$registry/trade-runtime@$(digest "$tag")"
           else
-            runtime="$registry/trade-runtime@$(docker buildx imagetools inspect --raw "$registry/trade-runtime:main" \
+            current="$(python3 .github/scripts/replay-changed.py --current "$registry/trade-runtime")"
+            runtime="$registry/trade-runtime@$(docker buildx imagetools inspect --raw "$current" \
               | jq -er '.manifests[] | select(.platform.architecture == "amd64") | .digest')"
           fi
           {

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -151,3 +152,11 @@ def bind_mounted(cleanup: Callable[..., Any], *folders: Path, volumes: tuple[Pat
         lines.append(f"{30 + n} 21 0:{50 + n} / {point} rw - {kind} x rw")
     table.write_text("\n".join(lines) + "\n")
     return patch.object(locks, "MOUNTINFO", table)
+
+
+class Answer(io.BytesIO):
+    """An HTTP 200 answer, with the IP's weight in Binance's minute when `used` is given."""
+
+    def __init__(self, body, used=None):
+        super().__init__(json.dumps(body).encode())
+        self.headers = {} if used is None else {"X-MBX-USED-WEIGHT-1M": str(used)}
