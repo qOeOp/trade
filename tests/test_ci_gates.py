@@ -449,6 +449,7 @@ class ReplayScriptCase(RepositoryCase):
     def setUp(self):
         super().setUp()
         self.enterContext(contextlib.chdir(self.repo))
+        self.enterContext(unittest.mock.patch.dict(os.environ, GITHUB_REF_NAME="main", GITHUB_BASE_REF=""))  # this run's are not it
 
     def change(self, name):
         return self.commit({name: f"{name} {len(list(self.repo.rglob('*')))}\n"})

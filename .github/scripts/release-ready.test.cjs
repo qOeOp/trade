@@ -122,13 +122,12 @@ function fixture() {
         return { data: { content: Buffer.from(JSON.stringify({ releases: f.listed })).toString('base64') } };
       }
       if (ref.startsWith('staged-')) f.calls.staged++;
-      const record = ref.startsWith('channel-') ? f.channel[Number(ref.slice('channel-'.length))] : ref.startsWith('staged-') ? f.staged[Number(ref.slice('staged-'.length))]
+      const record = ref.startsWith('staged-') ? f.staged[Number(ref.slice('staged-'.length))]
         : { 'main-ready-tip': f.previous, 'deploy-ready-tip': f.production }[ref];
       return { data: { content: Buffer.from(JSON.stringify(record)).toString('base64') } };
     },
     listTags() {},
     async listCommits({ sha }) {
-      if (sha === 'deploy-ready') return { data: f.channel.map((_, i) => ({ sha: `channel-${i}` })) }; // newest first
       assert.equal(sha, 'main-ready');
       return { data: f.staged.map((_, i) => ({ sha: `staged-${i}` })).reverse() };
     },
@@ -154,6 +153,11 @@ function fixture() {
     }
     throw Error('unknown API');
   } };
+  f.github.graphql = async (_query, { ref, after }) => { // deploy-ready's records, newest first, two a page
+    assert.equal(ref, 'refs/heads/deploy-ready');
+    const from = after ?? 0, nodes = f.channel.slice(from, from + 2).map((record) => ({ file: { object: { text: JSON.stringify(record) } } }));
+    return { repository: { ref: { target: { history: { nodes, pageInfo: { hasNextPage: from + 2 < f.channel.length, endCursor: from + 2 } } } } } };
+  };
   f.context = { repo: { owner: 'qOeOp', repo: 'trade' }, payload: { workflow_run: run('quality', 1) }, sha: C };
   f.go = () => publish({ github: f.github, context: f.context, core: { info() {}, warning() {} }, readArchive: (bytes) => JSON.parse(bytes) });
   return f;
@@ -585,12 +589,16 @@ test('a withdrawn version of an earlier line is withheld behind the newest, also
     if (!apart) f.apart = new Set(['bbab']);
     await f.go(); assert.deepEqual([f.deployed, f.deployments], [[nothing, admitted], []], `${apart}`);
   }
-  const f = patched(); f.apart = new Set(['bbab']); await f.go();
-  assert.deepEqual(f.deployed, [], 'one the newest version contains was decided before it');
+  // One the newest version contains is settled once admitted; withheld or never recorded, it is decided still.
+  for (const [last, expected] of [[[patch], []], [[nothing], [patch, admitted]], [[], [patch, admitted]]]) {
+    const f = patched(); f.apart = new Set(['bbab']); f.channel = [admitted, admitted, admitted, ...last, ...f.channel.slice(1)];
+    await f.go(); assert.deepEqual(f.deployed, expected);
+  }
 });
 
-test('while the later line\'s version waits, the earlier line\'s is the channel\'s head, and a race is read again', async () => {
+test('an earlier line\'s version waits until the later line\'s has a record, and a race is read again', async () => {
   const f = patched(); f.production = { revision: A, image: digest, service, runtime }; f.channel = [f.production];
-  f.runs = []; await f.go(); assert.deepEqual(f.deployed, [patch]);
+  const runs = f.runs; f.runs = []; await f.go(); assert.deepEqual(f.deployed, []);
+  f.runs = runs; await f.go(); assert.deepEqual(f.deployed, [admitted], 'then the later one first');
   const g = patched(); g.conflict = () => {}; await g.go(); assert.deepEqual(g.deployed, [patch, admitted]);
 });

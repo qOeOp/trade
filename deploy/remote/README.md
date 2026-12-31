@@ -109,15 +109,18 @@ of the same line keeps open Paper runs going (`.github/scripts/release-generatio
 Once `main` carries a change that only a later line may release, fixes of the released line come from its branch
 `release/0.N`. Every line can have one; `release` then refuses that line's versions on `main`.
 
-1. Cut it from the line's newest tag: `git push origin vX.Y.Z^{commit}:refs/heads/release/0.N`. The owner extends the
-   repository's two rulesets for `main` to it, so that its pull requests need the same checks.
+1. Cut it from the line's newest tag with a first commit of its own (an empty one will do), pushed together: pushed at the
+   tag itself, the version's commit would be checked again and withheld meanwhile. v0.9.11 has none of this, so `release/0.9`
+   starts with the change that added it. The owner extends the repository's two rulesets for `main` to the branch, so that its
+   pull requests need the same checks.
 2. Merge the fix to `main` first, then cherry-pick it in a pull request based on `release/0.N`. What only that line needs goes
    there alone. The fix's `changelog.d/` entry goes with it.
 3. Start `release` on it: `gh workflow run release.yml --ref release/0.N -f version=0.N.P`. It does what it does on `main`,
    then opens a pull request that takes the version's commit into `main`'s history without changing a file, merged as a merge
    commit. Only then do `release-ready` and the hosts admit the version. When that job failed, rerun the failed jobs.
 
-A commit there passes the same checks as one on `main`. The branch starts on the replay image its line's newest release runs
+A commit there passes the same checks as one on `main`; a failed one opens no issue (`main-red`), the release just stops on
+it. The branch starts on the replay image its line's newest release runs
 on and keeps it until a fix changes a replay input. The version gets its GitHub release, its place in the release list
 and its record on `deploy-ready`; "latest", the plugin and what a new host installs stay the newest line's.
 

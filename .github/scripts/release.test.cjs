@@ -11,7 +11,7 @@ function fixture() {
   const f = { runs: { [A]: [run('quality', A), run('ide-image', A)], [B]: [run('quality', B), run('ide-image', B)] },
     images: [run('ide-image', B), run('ide-image', A)], versions: { [A]: '0.4.4', [B]: '0.5.0' },
     staged: [{ revision: B, image: 'ide' }], releases: [], dispatches: [], sleeps: 0, onSleep() {},
-    ref: 'refs/heads/main', latest: undefined, assessed: [], admits: false, checks: {}, pair: 'runtime' };
+    ref: 'refs/heads/main', deployed: A, latest: undefined, assessed: [], admits: false, checks: {}, pair: 'runtime' };
   const actions = {
     listWorkflowRunsForRepo() {},
     async listWorkflowRuns({ workflow_id, page, branch }) {
@@ -33,6 +33,7 @@ function fixture() {
       return { data: f.staged.map((record, i) => ({ sha: `staged-${i}`, commit: { committer: { date: record.at ?? '2026-11-22T09:00:00Z' } } })) };
     },
     async getContent({ path, ref }) {
+      if (ref === 'deploy-ready') return encode(JSON.stringify({ revision: f.deployed }));
       if (path === 'pyproject.toml') return encode(`[project]\nname = "x"\nversion = "${f.versions[ref]}"\n`);
       return encode(JSON.stringify(f.staged[Number(ref.slice('staged-'.length))]));
     },
@@ -144,6 +145,8 @@ test('a release branch releases its own newest build, decided here, and leaves "
   await f.go();  // main-ready's record of B is no decision about this branch
   assert.deepEqual([f.assessed, f.releases[0].target_commitish, f.releases[0].make_latest], [[[B, undefined]], B, 'false']);
   const main = fixture(); await main.go(); assert.equal(main.releases[0].make_latest, 'true');
+  const late = fixture(); late.deployed = C; // an earlier line's fix the version to release does not contain
+  await assert.rejects(late.go(), /does not contain c{40}/); assert.deepEqual(late.releases, []);
   const other = fixture(); other.ref = 'refs/heads/feature';
   await assert.rejects(other.go(), /not main or a release branch/); assert.deepEqual(other.releases, []);
 });

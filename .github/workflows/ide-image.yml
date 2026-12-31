@@ -500,7 +500,8 @@ jobs:
           # The runtime this commit's replays pair with: its own replay image when replay-changed.py selects a replay
           # build against the same base, as runtime-image.yml does, otherwise the branch's current replay image. A
           # commit that changes only the execution image's inputs builds no replay image to wait for.
-          case "$EVENT" in pull_request) base="$PR_BASE";; push) base="$BEFORE";; *) base="$(git rev-parse HEAD^1)";; esac
+          # A new branch's first push has no commit before it.
+          case "$EVENT:$BEFORE" in pull_request:*) base="$PR_BASE";; push:*[1-9a-f]*) base="$BEFORE";; *) base="$(git rev-parse HEAD^1)";; esac
           CI_EVENT_NAME=pull_request CI_BASE_SHA="$base" GITHUB_OUTPUT="$RUNNER_TEMP/runtime" \
             python3 .github/scripts/replay-changed.py
           if grep -qx 'changed=true' "$RUNNER_TEMP/runtime"; then

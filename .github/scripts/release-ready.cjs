@@ -340,7 +340,7 @@ async function deployed(github, repo, tag) {
 }
 
 // deploy-ready, for hosts that stay on an earlier line (deploy/release.py channel): the newest version of each line that
-// has a release branch. Where the channel already names a later line, that record is repeated after it in the same move, so
+// has a release branch. The channel's newest record, of a later line, is repeated after it in the same move, so
 // the channel's head, all that any other host reads, never goes back.
 async function patches(job) {
   const { github, repo, core } = job;
@@ -351,15 +351,14 @@ async function patches(job) {
       const main = (await github.rest.git.getRef({ ...repo, ref: 'heads/main' })).data.object.sha;
       const newest = await version(github, repo, main), tag = await version(github, repo, main, minor);
       const { previous, previousRecord } = await channel(github, repo, PRODUCTION);
-      if (!tag || !previousRecord || tag.name === newest.name) break; // `production` decides the newest version.
-      const behind = !await compare(github, repo, previousRecord.revision, tag.sha);
-      const gone = await withdrawn(github, tag);
-      // A version the channel's newest contains was decided when it was the newest itself: only a withdrawal is new.
-      if (behind && !gone && await compare(github, repo, tag.sha, previousRecord.revision)) break;
-      const last = await recorded(github, repo, tag.sha);
+      // `production` decides the newest version, and first: until the channel names a later line, this one waits.
+      if (!tag || !previousRecord || tag.name === newest.name || await compare(github, repo, previousRecord.revision, tag.sha)) break;
+      const gone = await withdrawn(github, tag), last = await recorded(github, repo, tag.sha);
+      // An admitted version the channel's newest contains is settled: only its withdrawal is new.
+      if (!gone && last?.image && await compare(github, repo, tag.sha, previousRecord.revision)) break;
       const record = gone ? { revision: tag.sha, image: null, service: null, runtime: null } : await assess(job, tag.sha, last);
       if (!record || JSON.stringify(record) === JSON.stringify(last)) break;
-      if (await append(github, repo, PRODUCTION, previous, record, ...(behind ? [previousRecord] : []))) {
+      if (await append(github, repo, PRODUCTION, previous, record, previousRecord)) {
         core.info(`${record.image ? 'Admitted' : 'Withheld'} ${tag.name} (${tag.sha}) on ${PRODUCTION}, for hosts of its line`);
         if (record.image) await deployed(github, repo, tag);
         break;
@@ -369,16 +368,21 @@ async function patches(job) {
   }
 }
 
-// deploy-ready's last record of a version behind its newest, or null: read newest first until one is of an earlier commit.
+// deploy-ready's last record of commit `sha`, or null. One query reads 100 records.
 async function recorded(github, repo, sha) {
-  for (let page = 1; ; page++) {
-    const commits = (await github.rest.repos.listCommits({ ...repo, sha: PRODUCTION, per_page: 100, page })).data;
-    for (const { sha: at } of commits) {
-      const record = await recordAt(github, repo, at);
+  for (let after = null; ;) {
+    const { repository } = await github.graphql(`query ($owner: String!, $repo: String!, $ref: String!, $after: String) {
+      repository(owner: $owner, name: $repo) { ref(qualifiedName: $ref) { target { ... on Commit {
+        history(first: 100, after: $after) { pageInfo { hasNextPage endCursor }
+          nodes { file(path: "release.json") { object { ... on Blob { text } } } } } } } } } }`,
+    { ...repo, ref: `refs/heads/${PRODUCTION}`, after });
+    const { nodes, pageInfo } = repository.ref.target.history;
+    for (const node of nodes) {
+      const record = JSON.parse(node.file.object.text);
       if (record.revision === sha) return record;
-      if (await compare(github, repo, record.revision, sha)) return null;
     }
-    if (commits.length < 100) return null;
+    if (!pageInfo.hasNextPage) return null;
+    after = pageInfo.endCursor;
   }
 }
 
@@ -411,4 +415,4 @@ module.exports = async function publish({ github, context, core, readArchive = a
   await patches(job).catch((error) => errors.push(error));
   if (errors.length) throw errors[0];
 };
-Object.assign(module.exports, { assess: decide, pushRuns, compare, recordAt, SHA, VERSION, LINE, STAGING });
+Object.assign(module.exports, { assess: decide, pushRuns, compare, recordAt, SHA, VERSION, LINE, STAGING, PRODUCTION });

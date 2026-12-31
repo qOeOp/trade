@@ -3,7 +3,7 @@
 // A tag created with the workflow's token starts no workflow, so release-ready is dispatched instead of woken by it.
 const { execFileSync } = require('node:child_process');
 const ready = require('./release-ready.cjs');
-const { SHA, VERSION, LINE, STAGING, compare } = ready;
+const { SHA, VERSION, LINE, STAGING, PRODUCTION, compare } = ready;
 const MINUTE = 60 * 1000;
 
 // The newest commit of `branch` at or before `merged` that built the product images. A commit that changes only documentation
@@ -68,6 +68,14 @@ module.exports = async function release({ github, context, core, version, merged
   const file = await github.rest.repos.getContent({ ...repo, path: 'pyproject.toml', ref: sha });
   const carried = /^version = "([^"]+)"$/m.exec(Buffer.from(file.data.content, 'base64').toString('utf8'))?.[1];
   if (carried !== version) throw Error(`${sha}, the newest commit that built the product, carries ${carried}, not ${version}`);
+  // deploy-ready never goes back, so a version that lacks the one it names, an earlier line's fix, could never follow it.
+  if (branch === 'main') {
+    const { revision } = await ready.recordAt(github, repo, PRODUCTION);
+    if (!await compare(github, repo, revision, sha)) {
+      throw Error(`${sha} does not contain ${revision}, the version ${PRODUCTION} names, so it could never be admitted after it: `
+        + `once a change that builds the product merged after ${revision} joined main, start the workflow again with ${version}`);
+    }
+  }
   // This run's own check lands on the commit it was started on, and release-ready admits a commit only when every
   // check of it passed: while it runs, main-ready withholds that commit. When that commit is the one to release, the
   // decision that counts is the last one made before this run started, and deciding here leaves this run's own check
