@@ -2,7 +2,6 @@
 
 import http.client
 import io
-import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -11,7 +10,7 @@ import urllib.error
 
 from engine.live_errors import LiveRefusal
 from live import key, state
-from tests.helpers import refused
+from tests.helpers import Answer, refused
 
 ALLOWED = {"enableWithdrawals": False, "ipRestrict": True, "enableFutures": True}
 
@@ -28,10 +27,10 @@ class KeyLimitsTests(unittest.TestCase):
         def respond(_opener, request, timeout):
             self.seen.append(request)
             if request.full_url.endswith("/api/v3/time"):
-                return io.BytesIO(b'{"serverTime":123}')
+                return Answer({"serverTime": 123})
             if isinstance(answer, Exception):
                 raise answer
-            return io.BytesIO(json.dumps(answer).encode())
+            return Answer(answer)
 
         with patch("urllib.request.OpenerDirector.open", respond):
             return key.require_limits(self.credentials, "live")

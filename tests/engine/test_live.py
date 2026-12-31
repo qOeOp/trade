@@ -357,7 +357,7 @@ class LiveTests(unittest.TestCase):
         rest_pace.clear()
         self.addCleanup(rest_pace.clear)
         session = live.Session(self.manifest, self.output, "run", account_verified=True)
-        session.sources = {"BTCUSDT": object()}
+        session.sources, session.account_reader = {"BTCUSDT": object()}, mock.Mock(**{"crowded.return_value": 0.0})
         with mock.patch.object(live_observation, "Strategy") as native, mock.patch.object(live_observation, "observe_account"):
             live_observation.start_observation(session, "connected")  # the start's own check: no entry to admit
             native.query_account.assert_not_called()
