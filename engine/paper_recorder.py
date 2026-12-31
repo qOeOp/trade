@@ -12,7 +12,7 @@ from typing import Any, cast
 from nautilus_trader.common import DataActor, SocketState
 from nautilus_trader.model import BarType, ClientId, Currency, InstrumentId, Money, Price, Venue
 
-from engine import boundary, delisting, paper_terms, settlement, strategy as strategy_runtime
+from engine import boundary, delisting, paper_klines, paper_terms, settlement, strategy as strategy_runtime
 from engine import paper_checkpoint as checkpoint, protection
 from engine.order_rules import OrderRules, unclosed
 from engine.realtime import RENEW_AFTER_SECONDS, RENEW_SECONDS
@@ -301,10 +301,12 @@ class Recorder(DataActor):
         if paper_terms.QUEUE:  # a callback of the run: it sends orders (Session.callback), unless refused (Session.submitted)
             with session.callback():
                 paper_terms.release(paper_journal.journal, paper_journal.request_stop,
-                                    stopping=paper_journal.STOP.is_set() or bool(session.refused))
+                                    stopping=paper_journal.STOP.is_set() or bool(session.refused),
+                                    missing=lambda: paper_klines.missing(time.time_ns()))
         if self.delisting and self.settlements and session.ready and not paper_journal.STOP.is_set():
             rows = self.delisting.tick(lambda source, status: source._status_handed(status), self.settlements.every())
             if rows is not None:
+                paper_klines.listed(rows, time.time_ns())
                 self._delisted(self.settlements.observe(rows))
             self.settlements.tick(self, self._cancel)
         elif self._settling():

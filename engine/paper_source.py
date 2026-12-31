@@ -17,7 +17,7 @@ from collections.abc import Callable
 from nautilus_trader.model import BarType, InstrumentId, StrategyId
 from nautilus_trader.trading import Strategy
 
-from engine import boundary, delisting, feed, flow, paper_terms, strategy as strategy_runtime, warmup_read, warmup_venue
+from engine import boundary, delisting, feed, flow, paper_klines, paper_terms, strategy as strategy_runtime, warmup_read, warmup_venue
 from engine.order_rules import OrderRules, denied_exiting, violation
 from engine.paper_session import Session
 from engine.cadence import Cadence
@@ -100,8 +100,8 @@ class _PaperConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delist
         strategy_runtime.STRATEGIES[inputs.instrument_id] = self  # type: ignore[assignment]
 
     def submit_order(self, order, position_id=None, client_id=None, params=None):
-        """An entry of a contract outside its membership now is not sent and the journal records it; the run goes
-        on and the contract only reduces (coverage U9). An order that breaks the order rules is their breach first,
+        """An entry of a contract outside its membership now is not sent, the journal records it and it ends CANCELED
+        (engine.paper_terms); the run goes on and the contract only reduces (coverage U9). An order that breaks the order rules is their breach first,
         before membership and a back-filled bar, as in Live (engine.live_source) and a replay. An order on a
         back-filled bar that cannot wait for T is not sent either: the recovery is refused
         (engine.paper_session.Session.submitted). Any other entry waits for its terms read, unless Nautilus denies it
@@ -113,14 +113,19 @@ class _PaperConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delist
         if self._paper_ended("order", order):
             return None
         if not order.is_reduce_only and not self._runner_membership.member_at(now):
-            paper_journal.journal("entry_not_sent", code="PAPER_NOT_A_MEMBER", instrument_id=self._paper_instrument_id,
-                    client_order_id=str(order.client_order_id), ts_ns=now)
-            return None
+            return self._paper_wait(order, position_id, client_id, params,
+                                    withheld={"code": "PAPER_NOT_A_MEMBER", "ts_ns": now})
         if paper_journal.SESSION.submitted(order):
             return None
         if order.is_reduce_only or denied_exiting(self, order):
             return super().submit_order(order, position_id, client_id, params)
         return self._paper_wait(order, position_id, client_id, params)
+
+    def _paper_missing(self, now: int) -> list[str]:
+        return paper_klines.missing(now)
+
+    def _runner_awaits(self, instrument_id: str, since: int) -> bool:
+        return paper_klines.awaited(self, instrument_id, since)
 
     def _paper_ended(self, what: str, order=None) -> bool:
         """Whether Binance delisted the contract (engine.settlement), and `what` is journalled as not sent: a replay's
@@ -284,7 +289,9 @@ def _runner_boundary(self, calls, trigger) -> None:
     """The calls engine.boundary releases, in its order: each held as data, the first until the next dispatch and each
     later one until a dispatch after the one before it ran, so it sees the fills that one caused, as in a replay; so
     does the first when a call is held already (a row the Feed hands over on its timer, with no dispatch
-    releasing the bar before it). A timer with nothing held runs at once, as a timer does."""
+    releasing the bar before it). A timer with nothing held runs at once, as a timer does. A longer kline that never came
+    is recorded first (engine.paper_klines)."""
+    paper_klines.note(self)
     clock, chained = Strategy.clock.__get__(self, type(self)), bool(self._paper_held)
     for call, held in calls:
         if not held and not self._paper_held:
@@ -332,14 +339,18 @@ def paper_callbacks(strategy_class: type) -> dict:
     held = {name: (lambda callback: lambda self, value: _hold(self, callback, value, value))(found[name])
             for name in strategy_runtime.DATA_CALLBACKS
             if found.get(name) and name not in ("on_mark_price", "on_funding_rate", "on_data")}
-    if "on_bar" in held or found.get("on_data"):  # what follows a kline is handed after it, handled or not
-        on_bar_of = found.get("on_bar") or (lambda self, bar: None)
+    on_bar_of = found.get("on_bar") or (lambda self, bar: None)  # every bar is noted as come, handled or not
 
-        def on_bar(self, bar):
-            release_before(bar)
-            if not _repeated(self, bar):
-                boundary.bar(self, bar, on_bar_of)
-        held["on_bar"] = on_bar
+    def handed(self, bar):
+        paper_klines.handed(self, bar)
+        on_bar_of(self, bar)
+
+    def on_bar(self, bar):
+        release_before(bar)
+        if not _repeated(self, bar):
+            paper_klines.arrived(self, bar)
+            boundary.bar(self, bar, handed)
+    held["on_bar"] = on_bar
 
     def at_cadence(name: str):
         method = source[name]

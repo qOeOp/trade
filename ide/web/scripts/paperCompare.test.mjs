@@ -49,6 +49,6 @@ test("an unexplained equity minute shows with no differing order, beside the met
   assert.match(shown, /metrics: 3 missing, 1 late, 4 unlike the archive/);
   assert.match(shown, /premium index: 2 missing, 0 late, 0 unlike the archive/);
   assert.doesNotMatch(await render(1, "BTCUSDT"), /premium index:/);  // the contract shown read none
-  assert.match(shown, /2 longer klines late to the source/);
+  assert.match(shown, /2 longer klines not with the source in time/);
   assert.doesNotMatch(await render(0), /equity minute/);
 });

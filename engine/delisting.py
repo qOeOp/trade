@@ -108,6 +108,13 @@ def scheduled(instrument_id: str) -> bool:
     return membership is not None and membership.scheduled
 
 
+def passed(instrument_id: str, now_ns: int) -> bool:
+    """Whether the contract's scheduled delisting time has come (listed): the audit takes no order event from then on
+    (engine.audit.lifecycle_findings), and the runner's next read is up to POLL_SECONDS away."""
+    when = getattr(getattr(strategy_runtime.STRATEGIES.get(instrument_id), "_runner_membership", None), "delists_ms", None)
+    return when is not None and now_ns >= when * 10**6
+
+
 def rows_by_instrument(rows: Iterable[Any]) -> Callable[[str], Any]:
     """`row_of` for announce from exchangeInfo contract rows."""
     found = {row.get("symbol"): row for row in rows if isinstance(row, dict)}

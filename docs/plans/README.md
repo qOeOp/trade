@@ -41,6 +41,7 @@
 - [Paper 与重放一致性的两道闸（已实施；Live 前的前向表现闸待所有者决定）](paper-parity-gates-20261207.zh.md)
 - [paper/README.md 移出的设计理由](paper-readme-rationale-20261214.zh.md)
 - [Paper 恢复：带持仓和工作单的运行也能恢复（2026-11-17）](paper-recovery-open-orders-20261117.zh.md)
+- [Paper 缺一根长 K 线时：记下来，并停止进场（2026-12-31，#6704）：已批准](paper-kline-missing-20261231.zh.md)
 - [模拟盘（paper trading）：设计与决定](paper-trading-design.zh.md)
 - [R1 2d：`--leverage` 与合约条款比对（2026-11-11）](r1-2d-leverage-terms-20261111.zh.md)
 - [R1 运行契约（2026-11-10）](r1-runtime-contract-20261110.zh.md)

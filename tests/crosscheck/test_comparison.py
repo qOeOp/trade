@@ -536,6 +536,11 @@ class Attribution(unittest.TestCase):
         group = compared(denied, replay, gate={"denied": ["p-E"]})["groups"][0]
         self.assertEqual((group["orders"][0]["class"], group["cause"]), ("replay_only", "entry_gate"))
         self.assertEqual(compared(denied, replay)["groups"][0]["cause"], "unexplained")
+        # Decided by Paper alone and never sent: the gate's, and no later difference follows from it (#6814).
+        later = bracket("q", close_of(5), close_of(5), "Q")
+        for name in ("withheld", "missing"):
+            groups = compared([*withdrawn, *later], [], gate={name: ["p-E"], "klines": []})["groups"]
+            self.assertEqual([group["cause"] for group in groups], ["entry_gate", "unexplained"])
         # The decision itself differs: the gate does not explain it.
         early = bracket("p", close_of(1) - 2 * MINUTE, close_of(1) - 2 * MINUTE, "P")
         self.assertNotEqual(compared(early, replay, gate={"released": ["p-E"]})["groups"][0]["cause"], "entry_gate")

@@ -44,8 +44,8 @@ time: it counts as the side connection's gap, with the reason, when that connect
 lines), else as unknown.
 
 A kline longer than a minute is late when the source received it more than engine.realtime.AGGREGATE_LATE_NS after its
-close (the run's late_aggregate rows, engine.realtime.MarketRows). A kline of any period that never came or that Live read
-from REST counts as one (live.compare.never_came).
+close (the run's late_aggregate rows, engine.realtime.MarketRows), or decided without it (its kline_missing rows). A
+kline of any period that never came or that Live read from REST counts as one (live.compare.never_came).
 
 A first difference also carries, over the same span, the early bars of its contract with the largest lead (a live bar
 the run's clock stamped before its close: that clock was behind the venue's), its unknown bars and those in a gap of the side connection with the reasons, and the bars Binance
@@ -72,7 +72,7 @@ from crosscheck.equity import (LISTED, MILLISECOND_NS, MINUTE_NS, amount, equity
                            replay_equity, replay_funding, run_funding, text)
 
 
-FORMAT = "run-comparison@2026-12-25.2"
+FORMAT = "run-comparison@2026-12-31"
 ON_TIME_NS = MINUTE_NS  # a decision or fill within one bar of its counterpart is on time
 PAIR_NS = 10 * MINUTE_NS  # an uncalibrated example value: entries further apart are different trades
 ROLES = {"ENTRY": "entry", "STOP_LOSS": "stop", "TAKE_PROFIT": "target"}
@@ -85,6 +85,7 @@ BAR_KINDS = ("missing", "late", "late_aggregate", "unknown", "side_down", "publi
 CAUSAL_BAR_KINDS = ("missing", "late", "late_aggregate", "differing")  # the bar kinds a group's cause and `first` read
 STAGES = ("decision", "fill", "fee", "funding")  # a group's first difference is looked for in this order
 TRAILING = ("TRAILING_STOP_MARKET", "TRAILING_STOP_LIMIT")  # the order types whose terms include a trail
+TRAIL_TERMS = ("trail", "activation", "trailing_offset", "trailing_offset_type")  # of an order's view (_view)
 UNKNOWN = "unknown"  # a trailing stop's trail its events do not carry: never compared equal or unequal
 FINAL = {"OrderFilled": "filled", "OrderCanceled": "canceled", "OrderExpired": "expired",
          "OrderRejected": "rejected", "OrderDenied": "denied"}
@@ -396,7 +397,7 @@ SPAN = ("bars", "first_ts_event", "last_ts_event")
 DIGEST = (*SPAN, "sha256")
 # The market rows run_record keeps, by kind, and the key it keeps each under.
 RECORD_KINDS = {"bar": "bars", "warmup": "warmup", "kline_socket": "kline_sockets",
-                "late_aggregate": "late_aggregates", **fed.RECORDS}
+                "late_aggregate": "late_aggregates", "kline_missing": "late_aggregates", **fed.RECORDS}
 
 
 # What bars() and engine.kline_events.received read of a bar and of a kline event.
@@ -535,11 +536,26 @@ def _gated(group: Mapping, gate: Mapping) -> bool:
     """An entry gate, Live's (engine.live_connection) or Paper's (engine.paper_terms), changed this group: its run entry was sent after a hold, withdrawn
     or denied at a closed gate, decided as the replay's and filled otherwise, or the replay alone decided an entry Live
     refused after holding it or Paper did not send (gate: {released, withdrawn, denied: run client order IDs; refused: the
-    decision times of those entries; unsent: (instrument ID, decision time) of Paper's})."""
-    gated = {*gate.get("released", ()), *gate.get("withdrawn", ()), *gate.get("denied", ())}
+    decision times of those entries; unsent: (instrument ID, decision time) of Paper's; withheld: client
+    order IDs of the entries Paper ended unsent for the contract's halt, scheduled delisting or pool, which it may have
+    decided alone; missing: those of the entries it ended unsent while a longer kline had not come (engine.paper_klines); klines: the stamps of all that had
+    not). Of the last only what not sending it explains, or waiting for a kline first: the replay decided within a minute from
+    the stamp of one, and Paper later than the replay by no more than the minute of waiting and ON_TIME_NS, with the same size
+    and prices."""
+    entry = next((row for row in group["orders"] if row["run"] and row["run"]["order"] in gate.get("missing", ())), None)
+    if entry is not None:
+        if entry["class"] == "run_only" or entry["stage"] == "fill":
+            return True
+        run, replay = entry["run"], entry["replay"]
+        return (entry["class"] == "time" and any(at <= replay["init_ns"] < at + MINUTE_NS for at in gate["klines"])
+                and 0 < run["init_ns"] - replay["init_ns"] <= MINUTE_NS + ON_TIME_NS
+                and all(run.get(term) == replay.get(term) for term in (
+                    "qty", "price", "trigger", *(() if entry.get("trail_unknown") else TRAIL_TERMS))))
+    gated = {*gate.get("withheld", ()), *gate.get("released", ()), *gate.get("withdrawn", ()), *gate.get("denied", ())}
     entry = next((row for row in group["orders"] if row["run"] and row["run"]["order"] in gated), None)
     if entry is not None:
-        return entry["stage"] == "fill"  # decided as the replay did, filled otherwise; what follows is its consequence
+        # Decided as the replay did, filled otherwise; what follows is its consequence.
+        return entry["stage"] == "fill" or entry["class"] == "run_only" and entry["run"]["order"] in gate.get("withheld", ())
     return group["class"] == "replay_only" and any(
         abs(decided - row["replay"]["init_ns"]) <= ON_TIME_NS
         for row in group["orders"] if row["replay"] for decided in (
@@ -640,6 +656,8 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
                  "window_end": _alone(group, ("run_only", "replay_only")) and _arose(group) >= end - MINUTE_NS, "entry_gate": _gated(group, gate or {}),
                  "held": held is not None and last >= held, "unbooked_funding": owed is not None}
         cause = next((name for name in CAUSES if known[name]), "unexplained")
+        if cause == "entry_gate" and group["class"] == "run_only" and not any(row["run"]["fill"] for row in group["orders"]):
+            del parted[symbol]  # an entry the run alone decided and never sent changed nothing that a later difference could follow
         early = [inputs["early"][close] for close in _within(bars["early"], since, last)]
         evidence |= {"early_bars": len(early), "early_lead_ms": text(Decimal(max(early)) / MILLISECOND_NS) if early else None}
         published = [inputs["sent"][close] for close in _within(bars["sent"], since, last)]

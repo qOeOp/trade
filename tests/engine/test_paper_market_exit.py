@@ -134,6 +134,43 @@ class MarketExitTests(Clocked):
         source = self.source
         source._paper_wait = lambda order, *args: super(paper_source._PaperConfigured, source).submit_order(order, *args)
 
+    def test_an_entry_while_a_kline_is_missing_ends_cancelled_whether_it_was_so_when_submitted_or_since(self):
+        """#6704: recorded before its own events, by which paper.compare tells it from an order submitted again."""
+        kind = str(fixture.BAR_TYPE)
+        for when in ("submitted", "since"):
+            order = self.entry("limit")
+            with self.subTest(when), mock.patch.object(paper_journal, "journal") as journal:
+                with mock.patch.object(paper_source.paper_klines, "missing", lambda _: [kind] if when == "submitted" else []):
+                    self.source.submit_order(order)
+                for item in paper_terms.QUEUE:
+                    item.reading.done.wait(5)
+                paper_terms.release(paper_journal.journal, paper_journal.request_stop, stopping=False,
+                                    missing=lambda: [] if when == "submitted" else [kind])
+                found = [(call.args[0], call.kwargs.get("code") or call.kwargs.get("type")) for call in journal.call_args_list
+                         if call.kwargs.get("client_order_id") == str(order.client_order_id)]
+                self.assertEqual(found, [("entry_not_sent", "PAPER_KLINE_MISSING"), ("order", "OrderInitialized"), ("order", "OrderCanceled")])
+                self.assertEqual((self.source.cancels[-1], self.source.denials), ((str(order.client_order_id), "CANCELED"), []))
+        order = self.entry("limit")
+        self.source.submit_order(order)
+        self.release()
+        self.feed(self.now + MINUTE)
+        self.assertEqual(self.engine.cache.order(order.client_order_id).status.name, "FILLED")
+        with mock.patch.object(paper_source.paper_klines, "missing", lambda _: [kind]):  # an exit goes on
+            [held] = self.engine.cache.positions_open()
+            self.source.close_position(held)
+        self.feed(self.now + 2 * MINUTE)
+        self.assertEqual(self.engine.cache.positions_open(), [])
+
+    def test_a_source_that_submits_again_as_its_entry_ends_does_so_once_a_release(self):
+        """#6704: an entry submitted while a kline is missing has no read to wait for, so one release would never end."""
+        again = [self.entry("limit") for _ in range(3)]
+        with mock.patch.object(type(self.source), "on_order_canceled", lambda source, _: again and source.submit_order(again.pop()), create=True), \
+                mock.patch.object(paper_source.paper_klines, "missing", lambda _: ["a kline"]):
+            self.source.submit_order(self.entry("limit"))
+            for left in (2, 1, 0):
+                self.release()
+                self.assertEqual((len(again), len(paper_terms.QUEUE)), (left, 1))
+
     def test_a_replay_cancels_the_same_entry(self):
         self.sent_at_once()
         self.exit_with_entry("limit", after=False, price="90.00")  # resting: a marketable one fills before the exit
@@ -162,6 +199,52 @@ class MarketExitTests(Clocked):
         self.assertEqual(submitted, [str(orders[2].client_order_id)])
         self.assertEqual((self.source.denials, strategy_runtime.BREACHES, strategy_runtime.FAILURES), ([], [], []))
         self.assertEqual((paper_journal.STOP.is_set(), paper_terms.QUEUE), (False, []))
+
+    def test_a_source_that_waits_for_its_entrys_end_enters_again_whatever_withheld_it(self):
+        """#6814: every entry the run gives up while it goes on ends for its source; the first two were only journalled."""
+        halted = ("not an active USDT-margined perpetual (status BREAK)", [])
+        for code, answer, at in (("PAPER_NOT_A_MEMBER", (None, []), FEB + MINUTE),  # February's file has not come
+                                 ("PAPER_INSTRUMENT", halted, None), ("PAPER_NOT_A_MEMBER", (paper_terms.SCHEDULED, []), None),
+                                 ("PAPER_TERMS_UNREAD", ("no answer", None), None), ("PAPER_KLINE_MISSING", (None, []), None)):
+            with self.subTest(code=code, answer=answer):
+                tried = []
+
+                def act(source):
+                    if len(source.cancels) == len(tried):  # its last entry has ended
+                        tried.append(self.entry("limit"))
+                        source.submit_order(tried[-1])
+                self.answer = answer
+                with mock.patch.object(paper_source, "NOW", lambda at=at: at or self.now), \
+                        mock.patch.object(paper_source.paper_klines, "missing", lambda _: ["a kline"] * (code == "PAPER_KLINE_MISSING")):
+                    self.on_next_bar(act)
+                    self.assertEqual(self.source.cancels, [])  # not in the source's own call
+                    self.release()
+                self.answer = (None, [])
+                self.on_next_bar(act)
+                self.release()
+                self.feed(self.now + MINUTE)
+                self.assertEqual([self.engine.cache.order(order.client_order_id).status.name for order in tried], ["CANCELED", "FILLED"])
+                self.assertEqual([line.get("code") or line["type"] for kind, line in self.lines if kind in ("order", "entry_not_sent")
+                                  and line["client_order_id"] == str(tried[0].client_order_id)], [code, "OrderInitialized", "OrderCanceled"])
+                self.assertEqual((self.source.denials, strategy_runtime.BREACHES, strategy_runtime.FAILURES), ([], [], []))
+            self.doCleanups()
+            self.setUp()
+
+    def test_an_entry_given_up_past_the_contracts_delisting_leaves_no_order_event(self):
+        """The audit takes none from the delisting on (engine.audit.lifecycle_findings), and the runner's next read comes later."""
+        def submitted(source):
+            source.submit_order(order)
+            if canceled:
+                source.cancel_order(order.client_order_id)
+        for due, events, canceled in ((self.now // 10**6, 0, False), (self.now // 10**6, 0, True),
+                                      (self.now // 10**6 + 86_400_000, 2, False), (self.now // 10**6 + 86_400_000, 2, True)):
+            order = self.entry("limit")
+            self.source._runner_membership.listed({"status": "TRADING", "contractType": "PERPETUAL", "deliveryDate": due})
+            with self.subTest(due=due, canceled=canceled), mock.patch.object(paper_terms.time, "time_ns", lambda: self.now):
+                self.on_next_bar(submitted)
+                self.release()
+                found = [kind for kind, line in self.lines if line.get("client_order_id") == str(order.client_order_id)]
+                self.assertEqual(found, ["entry_not_sent"] + ["order"] * events)
 
     def test_a_second_exit_is_ignored_and_hides_no_denial(self):
         order = self.entry("limit")

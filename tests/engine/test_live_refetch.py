@@ -381,6 +381,42 @@ class RefetchTests(unittest.TestCase):
             self.assertEqual(live_refetch.klines.get_json(BASE, None, paced=False, heard=pace.heard), [])
         self.assertEqual(pace.used, 77)
 
+    def test_a_longer_kline_read_in_time_is_not_lost_and_one_not_read_is(self):
+        """As the source decides on its close, what counts as lost (engine.boundary.lost, Paper's rule too) is what Live closes
+        entries for (engine.live_bars.kline_lost)."""
+        minute = KIND.replace("5-MINUTE", "1-MINUTE")
+        alerts: dict[int, object] = {}
+        clock = SimpleNamespace(timestamp_ns=lambda: self.now, set_time_alert_ns=lambda _, at, call: alerts.update({at: call}),
+                                cancel_timer=mock.Mock())
+        self.source._runner_klines["bars"].add(minute)
+        self.enterContext(mock.patch.object(Strategy, "clock", SimpleNamespace(__get__=lambda *_: clock)))
+        self.enterContext(mock.patch.object(boundary, "native_cache", return_value=SimpleNamespace(
+            bar=lambda _: bar(CLOSE, minute))))
+        for name, found, lost in (("read", self.kline(), []), ("not read", OSError("refused"), [KIND])):
+            with self.subTest(name):
+                self.now, self.rows = CLOSE, [found]
+                self.source.__dict__["_boundary"] = {"came": {KIND: CLOSE - STEP, minute: CLOSE - MINUTE_NS}, "bars": {}, "events": [],
+                    "alerts": set(), "handed": CLOSE - MINUTE_NS, "seen": -1, "flows": {}, "paired": {}, "until": {}, "lost": {}}
+                self.session.refetch, seen, missing = live_refetch.Refetch(), [], []
+
+                def decide(calls, _, missing=missing):
+                    missing += [row[0] for row in boundary.lost(self.source, lambda _: True)]
+                    for call, _ in calls:
+                        call()
+                self.source._runner_boundary = decide
+                self.source.on_bar = lambda value, seen=seen: boundary.bar(
+                    self.source, value, lambda _, value: seen.append(str(value.bar_type)))
+                self.source.on_bar(bar(CLOSE, minute))
+                self.tick(16)
+                self.tick(17)
+                self.assertEqual(seen, [])  # it waits
+                if name == "read":
+                    self.assertTrue(live_refetch.answered(self.source, [answer(bar(CLOSE))]))
+                else:
+                    self.now = CLOSE + MINUTE_NS
+                    alerts[CLOSE + MINUTE_NS](None)
+                self.assertEqual((seen, missing), ([minute] if lost else [minute, KIND], lost))
+
     def test_what_is_expected_at_a_close_is_what_the_source_waits_for(self):
         source = self.session.sources["BTCUSDT"]
         self.assertEqual(boundary.expected(source, CLOSE), {KIND})
