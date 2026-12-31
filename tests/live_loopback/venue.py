@@ -162,6 +162,7 @@ class Venue:
         self.last = {symbol: Decimal(spec["price"]) for symbol, spec in symbols.items()}
         self.wallet = Decimal(wallet)
         self.leverage = leverage
+        self.margin_checked = False  # whether an entry past the available balance is refused, as Binance does
         self.lock = threading.RLock()
         self.ids = itertools.count(1_000_001)
         self.orders: dict[int, Order] = {}
@@ -818,6 +819,10 @@ class Venue:
             return 400, {"code": -2022, "msg": "ReduceOnly Order is rejected."}  # hedge mode: a close needs its leg
         if any(found.client_id == params.get("newClientOrderId") for found in self.orders.values()):
             return 400, {"code": -4116, "msg": "ClientOrderId is duplicated."}
+        price = Decimal(params.get("price") or self.last[symbol])
+        if self.margin_checked and params["side"] == {"LONG": "BUY", "SHORT": "SELL"}.get(params.get("positionSide", "")) \
+                and Decimal(params["quantity"]) * price / self.leverage > Decimal(self._balance()["availableBalance"]):
+            return 400, {"code": -2019, "msg": "Margin is insufficient."}
         order = Order(next(self.ids), params.get("newClientOrderId") or f"fake-{next(self.ids)}", symbol,
                       params["side"], params.get("positionSide", "BOTH"), kind, Decimal(params["quantity"]),
                       Decimal(params.get("price", "0")), params.get("timeInForce", "GTC"),

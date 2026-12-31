@@ -23,6 +23,8 @@ from engine.order_rules import unclosed
 NOT_TAKEN = "submit-order-error: "
 REDUCE_ONLY_REFUSED = "Binance error -2022 "  # "ReduceOnly Order is rejected."; read from the loopback venue only
 REDUCE_ONLY_DENIED = "REDUCE_ONLY_WOULD_INCREASE_POSITION"  # Nautilus's reason for a close of a position it holds closed
+MARGIN_REFUSED = "Binance error -2019 "  # "Margin is insufficient."; read from the loopback venue only
+MARGIN_DENIED = "INITIAL_MARGIN_EXCEEDS_FREE_BALANCE"  # Nautilus's reason for one order (no order list reaches it)
 # A close of the source's refused for having nothing to close is judged within this long, a comparison under way and its own
 # included, once the native cache answers (Session.persistence_late); then it fails the run (settle_refused).
 REFUSED_NS = 15 * 10**9
@@ -43,6 +45,14 @@ def refused_reduction(event) -> bool:
     name, reason = type(event).__name__, str(getattr(event, "reason", ""))
     return name == "OrderDenied" and reason.startswith(REDUCE_ONLY_DENIED) or \
         name == "OrderRejected" and reason.startswith(NOT_TAKEN + REDUCE_ONLY_REFUSED)
+
+
+def short_of_margin(event) -> bool:
+    """Whether a refusal says that the account's margin does not cover the order: Nautilus's denial, or Binance's
+    -2019. A conditional entry whose margin Binance checks only when it triggers ends as "REJECTED" in rc7, with no cause to tell."""
+    name, reason = type(event).__name__, str(getattr(event, "reason", ""))
+    return name == "OrderDenied" and reason.startswith(MARGIN_DENIED) or \
+        name == "OrderRejected" and reason.startswith(NOT_TAKEN + MARGIN_REFUSED)
 
 
 def nothing_to_close(session, cache, event) -> bool:
