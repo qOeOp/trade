@@ -220,14 +220,11 @@ def dispatch_entry(session: Session) -> None:
         if session.persistence_late:
             return  # found late by this check: the entry waits and reads the account again (engine.live_connection)
         require_entry_size(session, pending.order, equity)
-        if live_connection.expired(pending) and session.entry_gate is not None:
+        if session.entry_gate is None:
+            live_connection.require_send_time(pending)
+        elif live_connection.expired(pending):
             deny_first(session, "entry_hold_expired", "entry_hold_expired")
             return
-        if pending.held and pending.deadline_ns is None and session.entry_gate is not None and not live_connection.in_time(
-                pending.order):
-            deny_first(session, "entry_hold_expired", "its expiry came too close while the native cache did not answer")
-            return
-        live_connection.require_send_time(pending)
         differences = live_connection.entry_differences(session, snapshot)
         if differences:
             # Binance's positions or orders are not the native cache's (findings 20261114-25 and -29). A fill or cancel
