@@ -222,6 +222,7 @@ class Warming(history.Warming):
         cut = state["at"] - MINUTE_NS - warmup.MILLISECOND_NS
         planned = requests(state["at"], state["declared"], state["since"])
         actor = cast("WarmupActor", history.ACTORS[0])
+        actor.hold(state["instrument_id"], state["at"], state["declared"])
         if not any(period == "1-MINUTE" and first <= cut for _, period, first, _ in planned):
             actor.follow(self, state["instrument_id"], state["at"])
             if not any(role == "history" and period != "1-MINUTE" for role, period, _, _ in planned):
@@ -261,6 +262,11 @@ class Warming(history.Warming):
                                       start=utc(first), end=utc(last))
 
         actor.turns.take(self, ("early",), len(found), ask)
+
+    def _warming_begin(self) -> None:
+        super()._warming_begin()
+        if history.ACTORS:
+            cast("WarmupActor", history.ACTORS[0]).release(self._warming_state()["instrument_id"])
 
     def _warming_follow(self, _event=None) -> None:
         """Subscribe the first live minute's check (WarmupActor.follow), when prime did not, once the minute that
@@ -411,6 +417,7 @@ class WarmupActor(history.WarmupActor):
         super().__init__(config)
         self.following: dict[str, tuple[int | None, Any]] = {}  # instrument ID: (T until checked, source)
         self.priming: dict[str, list[tuple]] = {}  # one-minute bar type: (first, last, source, T) of prime's requests
+        self.holding: dict[str, list] = {}  # instrument ID: its longer klines subscribed until the source starts (hold)
         self.turns = Turns()
         self.read: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()  # what follows each read that ended
 
@@ -463,8 +470,26 @@ class WarmupActor(history.WarmupActor):
             self.following[str(instrument_id)] = (at, source)
             self.subscribe_bars(warmup.bar_type(instrument_id, "1-MINUTE"))
 
+    def hold(self, instrument_id, at: int, declared) -> None:
+        """Subscribe the contract's declared klines longer than a minute before T, for its source: rc7 sends a
+        connection's subscriptions 300 ms apart, so those a pool's sources make once warmed take over a minute, and a
+        kline closing at T + 1 min was missed (#6807). One that closes at T is left to the source: its live bar would
+        reach the cache before its history, which rc7 then does not cache. Any other closes no sooner than T + 1 min,
+        after the warm-up's deadline."""
+        for period, _ in declared:
+            if period != "1-MINUTE" and warmup.bucket_start(at, period) != at:
+                self.holding.setdefault(str(instrument_id), []).append(kind := warmup.bar_type(instrument_id, period))
+                self.subscribe_bars(kind)
+
+    def release(self, instrument_id) -> None:
+        """The source has started: rc7 keeps the streams it subscribed too, and ends the others."""
+        for kind in self.holding.pop(str(instrument_id), ()):
+            self.unsubscribe_bars(kind)
+
     def on_bar(self, bar) -> None:
         iid = str(bar.bar_type.instrument_id)
+        if bar.bar_type != warmup.bar_type(iid, "1-MINUTE"):
+            return
         at, source = self.following.get(iid, (None, None))
         if at is None or bar.ts_event < at:
             return

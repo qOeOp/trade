@@ -725,6 +725,40 @@ class FetchTests(unittest.TestCase):
         actor.on_bar(closing(at + 2 * minute)[0])
         self.assertEqual(source._warming_failed.call_args.args[0], "WARMUP_NOT_ADJACENT")
 
+    def test_longer_klines_are_subscribed_before_t_and_handed_to_the_source(self):
+        """#6807: the declared klines that close no sooner than T + 1 min are subscribed at prime time and held until the
+        source has started; one closing at T is left to the source, and none is taken for the first live minute."""
+        self.addCleanup(history.clear)
+        minute = 60_000 * NS
+        at = 1_767_225_600_000 * NS + 15 * minute + 4 * minute
+        kinds = [BarType.from_str(f"{IID}-{period}-LAST-EXTERNAL") for period in ("5-MINUTE", "1-HOUR")]
+        declared = (("1-MINUTE", 2), ("5-MINUTE", 3), ("1-HOUR", 2))
+        actor, source = warmup_venue.WarmupActor(), mock.Mock()
+        with mock.patch.object(actor, "subscribe_bars") as subscribe, mock.patch.object(actor, "unsubscribe_bars") as leave:
+            actor.hold(IID, at, declared)
+            self.assertEqual([call.args[0] for call in subscribe.call_args_list], kinds)
+            actor.follow(source, IID, at)
+            actor.on_bar(Bar(kinds[0], *(Price.from_str("1.00"),) * 4, Quantity.from_str("1.000"), at + minute - NS, at + minute))
+            self.assertEqual(actor.following[str(IID)][0], at)  # the first live minute is still to come
+            leave.assert_not_called()
+            for _ in range(2):  # once
+                actor.release(IID)
+                self.assertEqual([call.args[0] for call in leave.call_args_list], kinds)
+            subscribe.reset_mock()
+            actor.hold(IID, at + minute, declared)  # T closes a five-minute kline, not an hourly one
+            self.assertEqual([call.args[0] for call in subscribe.call_args_list], kinds[1:])
+
+    def test_a_source_starts_before_the_warm_up_leaves_its_klines(self):
+        """Left before, a stream would end and begin again (rc7 counts its subscribers)."""
+        self.addCleanup(history.clear)
+        source, order = warmup_venue.Warming(), []
+        warmup_venue.Warming._warming_setup(source, "R1-BTCUSDT", IID, 0, (("5-MINUTE", 2),), 0, mock.Mock())
+        source._warming_state = lambda: history.STATES["R1-BTCUSDT"]  # type: ignore[method-assign]
+        with (mock.patch.object(history.Warming, "_warming_begin", lambda _: order.append("start")),
+              mock.patch.object(history, "ACTORS", [mock.Mock(release=lambda iid: order.append(iid))])):
+            source._warming_begin()
+        self.assertEqual(order, ["start", IID])
+
     def test_the_read_at_t_waits_for_its_contracts_prime(self):
         """A node started after T - 45 s primes at once: the read at T + 15 s must not write the Catalog beside it."""
         import concurrent.futures
@@ -899,6 +933,7 @@ class FetchTests(unittest.TestCase):
             with (mock.patch.object(history, "ACTORS", [actor]),
                   mock.patch.object(warmup_venue, "Strategy", SimpleNamespace(cache=cache))):
                 source._warming_prime()
+            actor.hold.assert_called_once_with(IID, at, declared)
             if follows_now:
                 actor.follow.assert_called_once_with(source, IID, at)
             else:
