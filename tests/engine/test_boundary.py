@@ -100,6 +100,25 @@ class BoundaryTests(unittest.TestCase):
         source.bar(kline("1-MINUTE", CLOSE + MINUTE))  # no hour closes then
         self.assertEqual(source.seen[-2:], ["AAA 1-MINUTE", "funding"])
 
+    def test_a_source_that_handles_no_bar_still_has_its_events_after_the_bars_of_their_close(self):
+        """#6801: Live handed it the first close's timer a minute late and every later one before its bar."""
+        for handler in (None, lambda source, value: None):
+            with self.subTest(on_bar=handler is not None):
+                source, handed = Source(), []
+                hooks = boundary.callbacks({"on_funding_rate": lambda source, update: source.seen.append("funding"),
+                                            **({"on_bar": handler} if handler else {})})
+                source._runner_boundary = lambda calls, trigger: [handed.append(trigger) or call() for call, _ in calls]
+                for minute in range(3):
+                    close = CLOSE + minute * MINUTE
+                    self.now = close
+                    source.timer(close)
+                    hooks["on_funding_rate"](source, SimpleNamespace(ts_event=close))
+                    self.assertEqual(source.seen, ["timer", "funding"] * minute, "the bar has not come")
+                    value = kline("1-MINUTE", close)
+                    hooks.get("on_bar", lambda *_: None)(source, value)
+                    self.assertEqual(source.seen, ["timer", "funding"] * (minute + 1))
+                    self.assertIs(handed[-1], value)
+
     def test_nothing_waits_past_the_next_minute_and_a_late_bar_goes_at_once(self):
         source = Source("AAA 1-HOUR")
         source.funding(CLOSE)

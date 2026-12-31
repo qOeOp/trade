@@ -1,0 +1,1 @@
+- Changed — Live: a GTD entry that waits behind others until it has 600 seconds or less left is denied alone (`entry_hold_expired`), and the run and its positions go on. It used to end the run and close every position (#6750).

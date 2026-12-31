@@ -1,1 +1,0 @@
-- Fixed — Live: a release's check of the retained runs and the Live control read a run's journal row by row and keep only the events they judge by. They held it whole, some seven times its size, so a journal of about 40 MiB (a few months of a busy run) killed the check in its 256 MiB, and every release was refused as if Live were busy (#6711).

@@ -23,7 +23,9 @@ if __name__ == "__main__":
     block()  # as engine.live does, before Nautilus starts any thread
 
 import argparse
+import os
 from pathlib import Path
+import signal
 import socket
 import sys
 import threading
@@ -105,6 +107,21 @@ def patches(http: str, ws: str, environment: str, memory_cache: bool) -> list:
     return found
 
 
+def end_with_the_test() -> None:
+    """End this runner once the process that started it is gone: a killed test runs no cleanup, and a runner without its
+    venue never ends by itself. Asked first, killed after 30 seconds, as the harness does."""
+    test = os.getppid()
+
+    def watch() -> None:
+        while os.getppid() == test:
+            time.sleep(1)
+        os.kill(os.getpid(), signal.SIGTERM)
+        time.sleep(30)
+        os.kill(os.getpid(), signal.SIGKILL)
+
+    threading.Thread(target=watch, name="loopback-parent", daemon=True).start()
+
+
 def spend_when(path: Path, http: str) -> None:
     """Spend a warm-up's 1 200 of the minute once `path` exists, as engine.klines counts its reads (weight 10 each)."""
     from engine import rest_pace
@@ -116,6 +133,7 @@ def spend_when(path: Path, http: str) -> None:
 
 
 def main(argv: list[str]) -> int:
+    end_with_the_test()
     parser = argparse.ArgumentParser()
     parser.add_argument("--http", required=True)
     parser.add_argument("--ws", required=True)
