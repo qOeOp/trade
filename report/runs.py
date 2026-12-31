@@ -222,13 +222,31 @@ verified cache:
 - report.json: the precheck's stages, outcome, runtime failures, trading start, audit and orders and order events,
   with no return, fee or PnL.
 - input-coverage.json: the precheck's inputs and effective configuration.
-{first}
+{first}{unseen}
 Check only those four items, bound to this precheck, and record them with `source review --candidate {candidate}
 --runtime {image_ref} --trial-id {trial_id}{ledger}` (its --help gives the items file).
 """
 FIRST_BRIEF = """- first-report.json, first-input-coverage.json: the same two of trial {first}, the source's first precheck, on the
   same image, configuration and market day; its contracts may differ.
 """
+UNSEEN_BRIEF = """
+Its fills are those of trial {trial}, the parent's precheck of the same window: no trade here shows the change. Say so in
+the activity note and name the change as unobserved; the item's own rule still decides its status.
+"""
+
+
+def _same_fills(conn: db.LedgerConnection, trial_id: int, parent_sha: str) -> int | None:
+    """The newest precheck of the parent over the same window whose sealed fills equal this one's; None without fills."""
+    def fills(precheck_id: int) -> dict | None:
+        return (problems.capture_fingerprint(execution.read_capture(conn, precheck_id))[0] or {}).get("fills")
+
+    own = fills(trial_id)
+    if not own or not own["rows"]:
+        return None
+    return next((found for found, in conn.rows(
+        "SELECT p.trial_id FROM trial p JOIN trial t ON t.trade_start = p.trade_start AND t.trade_end = p.trade_end "
+        "WHERE t.trial_id = %s AND p.purpose = 'precheck' AND p.source_sha256 = %s ORDER BY p.trial_id DESC",
+        (trial_id, parent_sha)) if fills(found) == own), None)
 
 
 def _technical(report: Mapping) -> str:
@@ -260,6 +278,7 @@ def review_directory(ledger, trial_id: int, directory: Path, output: Path, at: s
         coverage = execution.read_capture(conn, trial_id)["input_coverage_bytes"]
         first_id = precheck.first_precheck(conn, trial_id) if first is not None else None
         first_coverage = execution.read_capture(conn, first_id)["input_coverage_bytes"] if first_id is not None else None
+        same = _same_fills(conn, trial_id, parent["source_sha256"]) if parent is not None else None
     held = db.profile(ledger)  # the review is recorded where the precheck is: named when that is not the research
     # ledger (the active profile, or the services' own, whose kind is null), by its profile file when the profile
     # directory does not hold it (`ledger temp`'s, beside its service)
@@ -267,7 +286,8 @@ def review_directory(ledger, trial_id: int, directory: Path, output: Path, at: s
     files = {"brief.md": REVIEW_BRIEF.format(trial_id=trial_id, candidate=strategies.name(candidate),
                                              source_sha256=report["source_sha256"], image_ref=report["image_ref"],
                                              ledger=f" --ledger {named}" if held.kind in ("temporary", "isolated") else "",
-                                             first=FIRST_BRIEF.format(first=first_id) if first_id is not None else ""),
+                                             first=FIRST_BRIEF.format(first=first_id) if first_id is not None else "",
+                                             unseen=UNSEEN_BRIEF.format(trial=same) if same is not None else ""),
              "strategy.py": candidate["source"],
              "report.json": _technical(report),
              "input-coverage.json": coverage}
