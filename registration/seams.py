@@ -39,8 +39,11 @@ def probe_memory(runner_argv: list[str], inputs: Mapping) -> int:
     """The memory limit in bytes of the identity probe that reads these exported inputs
     (runtime.container.probe_memory), never more than a replay of them reserves (replay.entry.reserved)."""
     from registration import runner
-    return container.probe_memory(len(inputs["symbols"]),
-                                  runner.busiest_day(inputs, runner.runner_inputs(list(runner_argv))["tracks"]))
+    given = runner.runner_inputs(list(runner_argv))
+    window, tracks = given["window"], given["tracks"]
+    return container.probe_memory(len(inputs["symbols"]), runner.busiest_day(inputs, tracks),
+                                  -((window["start"] - window["end"]) // runner.DAY_NS),
+                                  len(set(container.SIGNAL_TABLES).intersection(tracks)))
 
 
 def _mounted(identity: dict, runner_argv: list[str], inputs: Mapping) -> tuple[dict, list[str], list]:

@@ -1,0 +1,1 @@
+- Fixed — A replay or registration that reads open interest and both index series over a month or more is no longer refused `RUNTIME_PROBE_INVALID` because its check of the export ran out of memory: the check's limit now counts those rows. Smaller ones reserve what they did.
