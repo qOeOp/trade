@@ -378,6 +378,85 @@ class Compare(unittest.TestCase):
         self.assertEqual(shared.bars([bar(close_of(i), close) for i, close in enumerate(("0.93", "0.932"))],
                                      {"BTCUSDT": []}, START, START + 2 * MINUTE)["BTCUSDT"]["places"], {2, 3})
 
+    def test_a_minute_beside_a_silence_differs_by_no_more_than_its_marks_can_make(self):
+        """#6865: a run valued 44 minutes beside minutes without any mark, its computer asleep, at marks it had from before."""
+        bars = {START: ("99", "104", "100"), START + MINUTE: ("100", "101", "100"), START + 3 * MINUTE: ("50", "200", "100"),
+                START + 5 * MINUTE: ("108", "110", "109"), START + 6 * MINUTE: ("109", "111", "110")}
+
+        def cause(minute: int, gap: str, silent: bool = True, hedged: bool = False, last: int = 6, lasts: bool = False, **changed) -> str:
+            at = START + minute * MINUTE
+            sides = [shared.groups(shared.orders([event | {"position_id": f"{name}-{side}"} for side in ("BUY", "SELL")[:1 + hedged]
+                                                  for event in (initialized(name + side, "ENTRY", side), filled(name + side, START, "100", "2", side))]))
+                     for name in "PR"]
+            if lasts:  # and a fill between the two cuts of the last minute, its bar's close and the run's snapshot
+                cut = START + 7 * MINUTE - 500_000
+                for side, name in zip(sides, "PR", strict=True):
+                    side += shared.groups(shared.orders([event | {"position_id": f"{name}-2"} for event in (
+                        initialized(f"{name}2", "ENTRY"), filled(f"{name}2", cut, "100", "2"))]))
+            groups = [shared.compare_group(a, b, {}, {}) for a, b in shared.pair(*sides)]
+            self.assertEqual({group["class"] for group in groups}, {"same"})
+            minutes = [START + i * MINUTE for i in ((0, 1, 5, 6) if silent else range(7)) if i <= last]
+            given = {"taken": {m: m + MINUTE for m in minutes}, "places": {"BTCUSDT": 2},
+                     "marks": {"BTCUSDT": {m: Decimal(bar[2]) for m, bar in bars.items()}}.get,
+                     "ranges": lambda symbol, asked: {m: (Decimal(bars[m][0]), Decimal(bars[m][1])) for m in asked}} | changed
+            replayed = dict.fromkeys(minutes, Decimal(1000))
+            found = equity.equity_differences([(m, value + (Decimal(gap) if m == at or lasts and m > at else 0)) for m, value in replayed.items()],
+                                              replayed, groups, **given)
+            return next(item["cause"] for item in found if item["minute_ns"] == at)
+
+        for name, minute, gap, expected in (
+                ("before it, at the minute's high", 1, "2", "stale_marks"), ("above that high", 1, "2.02", "unexplained"),
+                ("below its low", 1, "-0.02", "unexplained"),
+                ("after it, at a mark from before", 5, "-18", "stale_marks"), ("at one of the silence itself", 5, "-90", "unexplained"),
+                ("a minute later", 6, "-1", "unexplained"), ("two minutes before", 0, "-1", "unexplained")):
+            with self.subTest(name):
+                self.assertEqual(cause(minute, gap), expected)
+        self.assertEqual(cause(5, "-1", lasts=True), "unexplained")  # only a minute of its own cause, `fill_timing`, comes after
+        for name, changed in (("no silence", {"silent": False}), ("a Live run, which leaves out a minute without a result", {"taken": {}}),
+                              ("held both ways", {"hedged": True}), ("no plain minute after it to show a lasting one", {"last": 5}),
+                              ("only a paused one after it", {"paused": [(START + 6 * MINUTE + 1, START + 6 * MINUTE + 2)]}),
+                              ("marks unknown", {"marks": lambda symbol: None}), ("ranges unknown", {"ranges": lambda symbol, asked: {}}),
+                              ("precision unknown", {"places": {}})):
+            with self.subTest(name):
+                self.assertEqual(cause(1, "2", **changed), "unexplained")
+
+    def test_a_minute_whose_one_market_connection_was_down_at_its_end_is_beside_a_silence(self):
+        """#6605, item 7: an outage of seconds over a minute's last mark, with a position open."""
+        def cause(drop: int, back: int, gap: str, second: str = "", name: str = compare.MARKET_SOCKET, minute: int = 1) -> str | None:
+            def socket(state: str, at: int, suffix: str = "") -> dict:
+                return {"kind": "socket", "endpoint": name + suffix, "state": f"SocketState.{state}", "ts_event": START + at, "wall_ns": START + at}
+            lines = [*journal([initialized("P", "ENTRY"), filled("P", START, "100", "2")], 4), socket("CONNECTED", 1), *[socket("CONNECTED", 2, second)] * bool(second),
+                     socket("DISCONNECTED", drop), socket("CONNECTED", back)]
+            lines += [{"kind": "snapshot", "minute_ns": START + i * MINUTE, "wall_ns": START + (i + 1) * MINUTE + 10**8,
+                       "balance_total": str(1000 + (Decimal(gap) if i == minute else 0)), "unrealized_pnl": "0"} for i in range(4)]
+            run = record(lines, [])
+            groups = [shared.compare_group(a, a, {}, {}) for a in shared.groups(shared.orders(run["events"]))]
+            found = equity.equity_differences(
+                run["equity"], {START + i * MINUTE: Decimal(1000) for i in range(4)}, groups, run["taken"], (),
+                lambda symbol: {START + i * MINUTE: Decimal(100) for i in range(4)}, {"BTCUSDT": 2},
+                lambda symbol, asked: {at: (Decimal(90 if at == START else 99), Decimal(101)) for at in asked}, run["outages"])
+            return found[0]["cause"]
+
+        second = 10**9
+        over = (2 * MINUTE - second, 2 * MINUTE + second)
+        for name, given, expected in (
+                ("over the minute's end", (*over, "-2"), "stale_marks"), ("more than its marks make", (*over, "-2.02"), "unexplained"),
+                ("back before the end", (MINUTE + 20 * second, MINUTE + 25 * second, "-2"), "unexplained"),
+                ("down since the minute's first second", (MINUTE + second, 2 * MINUTE + second, "-20"), "stale_marks"),
+                ("down since later in it", (MINUTE + 3 * second, 2 * MINUTE + second, "-20"), "unexplained"),
+                ("several market connections", (*over, "-2", "-1"), "unexplained"),
+                ("the connection that brings no marks", (*over, "-2", "", "binance-futures-public-streams"), "unexplained"),
+                ("another minute", (*over, "-2", "", compare.MARKET_SOCKET, 2), "unexplained")):
+            with self.subTest(name):
+                self.assertEqual(cause(*given), expected)
+
+    def test_an_outage_ends_with_the_process_it_began_in(self):
+        def line(kind: str, at: int, state: str = "") -> dict:
+            return {"kind": kind, "endpoint": compare.MARKET_SOCKET, "state": f"SocketState.{state}", "ts_event": at}
+        up, down = "CONNECTED", "DISCONNECTED"
+        self.assertEqual(compare.outages([line("started", 0), line("socket", 1, up), line("socket", 5, down), line("resumed", 7),
+                                          line("socket", 8, up), line("socket", 9, down)]), [(9, 2**63)])
+
     def test_a_resumed_runs_value_of_a_minute_it_was_down_in_is_the_pauses(self):
         """Paper runs 3 and 4 (2026-11-18, held) and the clean-room run 2 (2026-12-21, recovered, #5886): the minute a
         resumed run paused in is valued at a mark from before its recovery went live, not at the minute's last mark

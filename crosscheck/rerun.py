@@ -143,10 +143,19 @@ def archive(market: dict, at: str | None, symbols: list[str], start: int, end: i
 
 def archive_marks(market: dict, market_day: str, symbol: str, start: int, end: int) -> dict[int, Decimal]:
     """{minute: the close of its archived MARK bar, as a replay values it} in [start, end)."""
+    return {row[0] * MILLISECOND_NS: Decimal(row[5]) for row in _marks(market, market_day, symbol, start, end)}
+
+
+def archive_ranges(market: dict, market_day: str, symbol: str, minutes: Collection[int]) -> dict[int, tuple[Decimal, Decimal]]:
+    """{minute: the low and high of its archived MARK bar} at these minutes."""
+    return {row[0] * MILLISECOND_NS: (Decimal(row[4]), Decimal(row[3])) for row in _marks(
+        market, market_day, symbol, min(minutes), max(minutes) + MINUTE_NS) if row[0] * MILLISECOND_NS in minutes}
+
+
+def _marks(market: dict, market_day: str, symbol: str, start: int, end: int) -> list[list]:
     from market import read
-    rows = read.stored_bars(market, market_day, symbol, "MARK", "1m", utc_text(start), utc_text(end), None,
+    return read.stored_bars(market, market_day, symbol, "MARK", "1m", utc_text(start), utc_text(end), None,
                             funding=False)["bars"]["rows"]
-    return {row[0] * MILLISECOND_NS: Decimal(row[5]) for row in rows}
 
 
 def history_start(start: int, received: Mapping[str, Mapping[str, Mapping]]) -> int:
@@ -309,6 +318,7 @@ def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Ma
     marks = functools.cache(lambda symbol: archive_marks(market, market_day, symbol, start, end))
     return output, replayed, compare(run, events, archived, reports, start, end, archived_warmup=archived_warmup,
                                      archived_rows=archived_rows, archived_marks=marks, on=on,
+                                     archived_ranges=functools.partial(archive_ranges, market, market_day),
                                      replay_terms=replay_terms, replay_fees={"maker": instrument.ASSUMED["maker_fee"],
                                                                             "taker": instrument.ASSUMED["taker_fee"]})
 
