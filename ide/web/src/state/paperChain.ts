@@ -5,10 +5,11 @@
 // contract's closes) and kept for the page's life, never asked again. A run still going is read as far as its
 // first readings (its stream would never end) and kept as it was then, until it is sealed and read again whole.
 // A stream nobody on the page still wants is closed; one that fails is opened again RETRY_MS later while it is
-// still wanted (a chain whose earlier run is never read never joins, #4910).
+// still wanted (a chain whose earlier run is never read never joins, #4910), unless the sign-in expired.
 import { useEffect, useMemo } from "react";
 import { runKey, streamUrl, type PaperRun } from "../lib/paperApi";
 import type { JournalLine } from "../lib/journal";
+import { signedOut } from "../lib/transport";
 import type { Piece } from "../model/joined";
 import { atom, useAtom } from "./atom";
 
@@ -33,7 +34,7 @@ function stream(run: PaperRun, symbol: string | null, k: string): EventSource {
     if (mine?.events !== events) return;
     events.close();
     window.setTimeout(() => {
-      if (open.get(k) === mine && mine.wanted > 0 && !loaded.has(k)) mine.events = stream(run, symbol, k);
+      if (open.get(k) === mine && mine.wanted > 0 && !loaded.has(k) && !signedOut()) mine.events = stream(run, symbol, k);
     }, RETRY_MS);
   };
   events.addEventListener("lines", (e) => { for (const l of data<JournalLine[]>(e)) (l.kind === "bar" ? piece.bars : piece.lines).push(l); });

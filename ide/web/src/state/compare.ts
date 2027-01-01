@@ -106,7 +106,7 @@ export async function compare(key: string, preliminary = false): Promise<void> {
   try {
     await paperApi(comparePath(key), { method: "POST", body: preliminary ? { preliminary: true } : {} });
   } catch (error) {
-    comparison.set(failed(key, error));
+    if (followed === key) comparison.set(failed(key, error));
     return;
   }
   if (followed === key) await poll?.read();

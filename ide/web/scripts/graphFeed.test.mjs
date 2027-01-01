@@ -396,3 +396,15 @@ test("a page without a graph reads it from a service restarted under a closed st
   await p.answer(2, 200, view("c"));
   assert.deepEqual(p.shown, ["c"]);
 });
+
+test("a page shown again is not told what the stream said before it was hidden (#6961)", async () => {
+  const p = await page();
+  await p.answer(0, 200, view("a"));
+  p.event({ state: "error", ledger_commit: "b", error: { code: "DRAW_FAILED", message: "no" } });
+  assert.equal(p.updates.at(-1).stage, "failed");
+  p.hide(true);
+  p.hide(false);
+  await p.answer(1, 200, view("c"));
+  assert.deepEqual(p.shown, ["a", "c"]);
+  assert.equal(p.updates.at(-1), null);
+});
