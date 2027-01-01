@@ -239,7 +239,7 @@ class HoldTests(unittest.TestCase):
         rows = delisting.rows_by_instrument([{"symbol": "BTCUSDT", "contractType": "PERPETUAL", "status": "TRADING",
                                               "deliveryDate": (DAY + 7 * DAY_NS) // 10**6}])
         with mock.patch.object(paper_journal, "JOURNAL") as journal:
-            delisting.announce(rows, due, lambda handed, status: handed._status_handed(status))  # the recorder's timer
+            delisting.announce(rows, due, lambda handed, status: handed._paper_status(status))  # the recorder's timer
             self.assertEqual(seen, [], "it releases no held callback: the bar still waits for its fills")
             source.on_mark_price(mark(due + 1))  # the next data dispatch
         self.assertEqual(seen, [("bar", due), ("status", "PRE_CLOSE")])
@@ -820,7 +820,7 @@ class PauseTests(unittest.TestCase):
 
     def test_a_pause_waits_for_a_bar_or_event_held_for_its_close(self):
         """Session.cut refuses while engine.boundary holds something, so the pause waits for it."""
-        self.source.__dict__["_boundary"] = {"bars": {MINUTE_NS: [(object(), None)]}, "events": []}
+        self.source.__dict__["_runner_closes"] = {"bars": {MINUTE_NS: [(object(), None)]}, "events": []}
         session = SimpleNamespace(backend=SimpleNamespace(health=mock.Mock()), ready=True, refused=None, held=False,
                                   supported=True, saved=None, before_stop=mock.Mock(), try_cut=mock.Mock(),
                                   due=mock.Mock(return_value=None))
@@ -830,7 +830,7 @@ class PauseTests(unittest.TestCase):
             self.recorder.on_stop_timer(None)
             self.recorder.on_stop_timer(None)
             handle.stop.assert_not_called()
-            self.source.__dict__["_boundary"]["bars"].clear()
+            self.source.__dict__["_runner_closes"]["bars"].clear()
             self.recorder.on_stop_timer(None)
         handle.stop.assert_called_once()
 

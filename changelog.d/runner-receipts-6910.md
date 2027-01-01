@@ -1,0 +1,1 @@
+- Paper and Live: a strategy may keep a value of its own under `self._boundary`; before, its bars stopped without a word. An exception in the runner's own code around a strategy now leaves a receipt as one of the strategy's would: Live stops the run, a Paper run's result fails. A cut answer of Binance's public REST counts as a failed read everywhere (#6910).
