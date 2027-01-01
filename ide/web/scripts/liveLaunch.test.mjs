@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { hooks, walk } from "./harness.mjs";
 import { namespace } from "./load.mjs";
 
-const model = await namespace("model/liveLaunch.ts", { sources: ["lib/format", "lib/time", "model/liveLaunchRows", "model/liveLaunchText", "lib/liveRefusals", "model/liveSettings", "model/liveTrading", "lib/place"], packages: [] });
+const model = await namespace("model/liveLaunch.ts", { sources: ["lib/format", "lib/time", "model/launchContracts", "model/liveLaunchRows", "model/liveLaunchText", "lib/liveRefusals", "model/liveSettings", "model/liveTrading", "lib/place"], packages: [] });
 const HASH = "c".repeat(64);
 const fields = [{ id: "drawdown_brake", label: "Drawdown brake", value: "15" },
   { id: "duration_seconds", label: "Duration (seconds)", value: "8100" }, { id: "leverage", label: "Leverage", value: "3" }];
@@ -66,7 +66,7 @@ test("where Live is not answering every column is still drawn, each row it holds
   assert.ok(columns(absent, null, { source: null }).flatMap((column) => column.rows).every((item) => item.mark !== "fail"));
   // A row that does not depend on Live keeps its own answer: malformed contracts fail on their own words.
   const typed = row(columns(closed, null, { edits: { contracts: "BTC" } }), "contracts");
-  assert.deepEqual([typed.mark, typed.reason], ["fail", "Binance USDT perpetuals such as BTCUSDT, separated by commas, each once."]);
+  assert.deepEqual([typed.mark, typed.reason], ["fail", "Binance USDT perpetuals such as BTCUSDT, each once."]);
   assert.doesNotMatch(JSON.stringify(cols), /LIVE_[A-Z_]+/);
   assert.match(model.checkBlocker({ view: closed, source: null }, false), /not answering/);
   assert.doesNotMatch(model.unavailableReason({ ...closed, reason: "LIVE_SOMETHING_NEW" }), /LIVE_/);
@@ -96,10 +96,10 @@ test("the candidate is the selected version: none selected, one Live cannot run,
   assert.match(model.checkBlocker({ view: view(), source: reading, edits: {}, environment: "live" }, true), /Waiting for the candidate/);
 });
 
-test("contracts are typed as words, default to the last research replay's, and invalid ones hold back the check", () => {
+test("contracts default to the last research replay's, and invalid ones hold back the check", () => {
   const two = columns(view(), checked(), { edits: { contracts: "btcusdt, ETHUSDT" } });
   assert.equal(row(two, "contracts").mark, "pass");
-  assert.equal(row(two, "contracts").source, "", "typed here, so no source line");
+  assert.equal(row(two, "contracts").source, "", "chosen here, so no source line");
   assert.match(row(two, "contracts").reason, /One strategy instance on each contract/);
   assert.match(row(two, "leverage").reason, /each contract's leverage/);
   assert.deepEqual(model.launchSymbols(source(found), { contracts: "btcusdt, ETHUSDT" }), ["BTCUSDT", "ETHUSDT"]);
@@ -126,7 +126,7 @@ test("contracts are typed as words, default to the last research replay's, and i
   assert.match(early.reason, /does not hold this month's yet: these are that replay's own contracts\./);
   const gone = row(columns(view(), null, { source: source(null, { lastSymbols: [], outside: ["A1USDT", "A2USDT", "A3USDT", "A4USDT", "A5USDT"] }) }), "contracts");
   assert.equal(gone.value, null);
-  assert.match(gone.reason, /A1USDT, A2USDT, A3USDT and 2 more\. Type others here/);
+  assert.match(gone.reason, /A1USDT, A2USDT, A3USDT and 2 more\. Choose others/);
 });
 
 test("a refusal for memory says how much is needed and free, as the host said it", () => {
@@ -351,6 +351,7 @@ test("the real account is held over every machine: another's run, and one that d
 async function page(state) {
   const { react, render } = hooks();
   const exports = await namespace("widgets/live/LiveLaunch.tsx", { stubs: {
+    "state/phone": { usePhone: () => false },
     react, "icons/Icon": { Icon: () => null }, "ui/IconButton": { IconButton: () => null },
     "widgets/live/LiveNoReply": { LiveNoReply: () => null },
     "state/paper": { usePaperRuns: () => null, useListingAt: () => null, activeRun: () => undefined, startPaper() {}, usePaperService: () => "absent", useStarting: () => false, useStartBlocked: () => null },

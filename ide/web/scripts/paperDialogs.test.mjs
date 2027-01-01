@@ -20,7 +20,7 @@ import { loader, namespace } from "./load.mjs";
       react,
       "radix-ui": { Dialog: parts, AlertDialog: parts },
       "state/atom": { useAtom: (a) => a.value },
-      "state/phone": { phoneNow: () => false }, "state/machines": NO_MACHINES, "lib/plane": { executionPlane: () => false },
+      "state/phone": { phoneNow: () => false, usePhone: () => false }, "ui/Contracts": { Contracts: () => null }, "state/machines": NO_MACHINES, "lib/plane": { executionPlane: () => false },
       "state/paperRunActions": { deletePaper() {}, stopPaper() {} }, "lib/paperApi": { ...await namespace("lib/paperApi.ts"), startDefaults: () => new Promise(() => {}) },
       // As state/paper.ts answers: the in-flight candidate's second start is refused at once.
       "state/paper": { startDialog: { value: "rsi@3", set() {} }, stopDialog: { value: null }, deleteDialog: { value: null }, useStartBlocks: () => () => null, useListingAt: () => null, useLifecycleBusy: () => null, refusal: { get: () => null, set() {} },
@@ -37,7 +37,7 @@ import { loader, namespace } from "./load.mjs";
     const content = () => dialog().find((node) => typeof node.props?.onKeyDown === "function");
     const start = () => dialog().find((node) => node.type?.name === "FormButton" && node.props.primary);
     const enter = { key: "Enter", metaKey: true, ctrlKey: false };
-    dialog().find((node) => node.type?.name === "Checkbox").props.onChange({ target: { checked: true } });
+    dialog().find((node) => node.type?.name === "Contracts").props.edit.lists[0].onPick();
     content().props.onKeyDown(enter);
     assert.equal(start().props.children, "Starting…");
     content().props.onKeyDown(enter);
@@ -72,7 +72,7 @@ import { loader, namespace } from "./load.mjs";
       react,
       "radix-ui": { Dialog: parts, AlertDialog: parts },
       "state/atom": { useAtom: (a) => a.value },
-      "state/phone": { phoneNow: () => false }, "state/machines": NO_MACHINES, "lib/plane": { executionPlane: () => false },
+      "state/phone": { phoneNow: () => false, usePhone: () => false }, "ui/Contracts": { Contracts: () => null }, "state/machines": NO_MACHINES, "lib/plane": { executionPlane: () => false },
       "state/paperRunActions": { deletePaper() {}, stopPaper() {} }, "lib/paperApi": { ...await namespace("lib/paperApi.ts"), startDefaults: () => new Promise(() => {}) },
       "state/paper": { startDialog: { value: "rsi@3", set() {} }, stopDialog: { value: null }, deleteDialog: { value: null },
         useStartBlocks: (candidate) => () => paper.startBlocked(listing, candidate), useListingAt: () => listing, useLifecycleBusy: () => null, usePaperRuns: () => listing, refusal,
@@ -85,7 +85,7 @@ import { loader, namespace } from "./load.mjs";
       seek(100);
       return walk(outer.type(outer.props));
     };
-    render().find((node) => node.type?.name === "Checkbox").props.onChange({ target: { checked: true } });
+    render().find((node) => node.type?.name === "Contracts").props.edit.lists[0].onPick();
     return { render, refusal, listing, stopping: paper.stopping, start: () => render().find((node) => node.type?.name === "FormButton" && node.props.primary) };
   }
 
@@ -154,7 +154,7 @@ import { loader, namespace } from "./load.mjs";
     const { namespace: page } = loader({ stubs: {
       "radix-ui": { Dialog: parts, AlertDialog: parts },
       "state/atom": { useAtom: (a) => a.value },
-      "state/phone": { phoneNow: () => false }, "state/machines": NO_MACHINES, "lib/plane": { executionPlane: () => false },
+      "state/phone": { phoneNow: () => false, usePhone: () => false }, "ui/Contracts": { Contracts: () => null }, "state/machines": NO_MACHINES, "lib/plane": { executionPlane: () => false },
       "state/paperRunActions": { deletePaper() {}, stopPaper() {} }, "lib/paperApi": { ...await namespace("lib/paperApi.ts"), startDefaults: () => new Promise(() => {}) },
       "state/paper": { startDialog: { value: null }, stopDialog: { value: clicked }, deleteDialog: { value: doomed }, useStartBlocks: () => () => null, useListingAt: () => null, useLifecycleBusy: () => locked, refusal: { get: () => null, set() {} },
         usePaperRuns: () => ({ runs: listed, running: 1, memory: null, starting: [] }),
