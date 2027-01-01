@@ -118,7 +118,7 @@ DEV = "/"  # with --dev-assets: what is not the page or under /api/ goes to the 
 SYMBOL = re.compile(r"[^\W_]+\Z")  # engine.config.SYMBOL: a contract as the market holds it, a non-ASCII coin included
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")  # a UTC day
 # A request to Live, this computer's or a remote machine's, in whatever form its target was sent.
-LIVE_PATH = re.compile(r"(?:[^/?#]+://[^/?#]*)?/api/(?:exec/(?:remote/[^/]*/)?)?live(?:[/?#]|\Z)")
+LIVE_PATH = re.compile(r"[^/?#]*(?://[^/?#]*)?/api/(?:exec/(?:remote/[^/]*/)?)?live(?:[/?#]|\Z)")
 STALE = timedelta(hours=26)  # market.health.STALE: a status older than this is a stuck command
 
 

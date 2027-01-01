@@ -736,6 +736,7 @@ class HttpTests(unittest.TestCase):
     def test_a_live_path_is_never_logged(self):
         for path, logged in (("/api/live/runs/SECRET", False), ("/api/exec/remote/box/live/runs/SECRET", False),
                              ("/api/exec/live/candidates/SECRET", False), ("http://here:1/api/live/SECRET", False),
+                             ("http:/api/live/SECRET", False),
                              ("/api/exec/remote/box/paper/runs/SECRET", True), ("/api/lively/SECRET", True),
                              ("/api/paper/SECRET?next=/api/live", True)):
             with self.subTest(path), mock.patch.object(sys, "stderr", io.StringIO()) as log:
