@@ -46,7 +46,7 @@ from engine import paper_checkpoint as checkpoint, signals
 from runtime.container import host_memory as _meminfo
 from paper import preparation
 from paper.memory import (BUDGET_DEFAULT, EGRESS_MEMORY, budget, live_reserve, mib, shortfall)
-from paper.recovery import bind, bound_terms, identity as recovery_identity, launched, operation, require_held, serialized
+from paper.recovery import PREPARING, bind, bound_terms, identity as recovery_identity, launched, operation, require_held, serialized
 
 
 # A runner's CPU limit, not a reservation: CPU is not admitted. A pool's warm-up must finish within 45 s of T; with 0.5
@@ -336,14 +336,12 @@ def _state(name: str) -> dict | None:
     return json.loads(found.stdout) if found.returncode == 0 else None
 
 
-def clear_stages() -> None:
-    """Remove the containers of recovery checks and comparisons run from this temporary directory. Only for a daemon that
-    starts, when none of its own runs: a stage's container is kept until the command that runs it removes it."""
-    stages = (preparation.STAGE, "trade-paper-compare-")
+def recovery_checks() -> list[str]:
+    """The containers of the recovery checks run from this temporary directory: each is kept until the command that runs it
+    removes it."""
     found = _checked("ps", "--all", "--filter", f"label={container.OWNER}={os.path.realpath(tempfile.gettempdir())}",
                      "--format", "{{.Names}}")
-    if left := [name for name in found.split() if name.startswith(stages)]:
-        _checked("rm", "--force", *left)
+    return [name for name in found.split() if name.startswith(preparation.STAGE)]
 
 
 def restart_egress(profile: db.LedgerProfile) -> dict[int, str]:
@@ -399,8 +397,8 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
           leverage: str = ACCOUNT_CONTRACT["default_leverage"], pool: bool = False) -> dict:
     """paper start: copy a published candidate's source from the research ledger `research` (at `research_at`,
     default its head), declare one run of it at a Binance leverage on the contracts prepare() chooses, once it has
-    checked them, and start its containers. The preparation, which takes as long as the recovery check does, holds no
-    lock, so other runs are stopped, sealed and resumed meanwhile (#6902)."""
+    checked them, and start its containers. The preparation, which takes as long as the recovery check does, holds a
+    lock of its own, so other runs are stopped, sealed and resumed meanwhile (#6902)."""
     leverage = preparation.leverage_given(leverage)
     if duration_seconds is not None and duration_seconds < 1:
         raise refuse("USAGE_ERROR", "--duration-seconds must be positive")
@@ -410,15 +408,16 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
         return prior
     # Every refusal that needs no write comes before the source copy, so a refused start leaves the Paper
     # database as it was (write_status not_written is then true).
-    identity, given = preparation.prepare(market, at, candidate, symbols, runtime, Room(profile, candidate), research=research,
-                              research_at=research_at, leverage=leverage, pool=pool)
-    return _admitted(profile, identity, given, op_id, asked, symbols)
+    with operation(profile, PREPARING):
+        identity, given = preparation.prepare(market, at, candidate, symbols, runtime, Room(profile, candidate), research=research,
+                                              research_at=research_at, leverage=leverage, pool=pool)
+        return _admitted(profile, identity, given, op_id, asked, symbols)
 
 
 @serialized
 def _admitted(profile: db.LedgerProfile, identity: dict, given: dict, op_id: str | None, asked: dict,
               symbols: list[str] | None) -> dict:
-    """Launch what start prepared, once what the preparation asked of this host without the lock still holds: the operation
+    """Launch what start prepared, once what the preparation asked of this host without the lifecycle lock still holds: the operation
     is not declared, its source does not run, and its memory fits."""
     if prior := _declared(profile, op_id, asked, symbols):
         return prior

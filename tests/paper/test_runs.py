@@ -21,7 +21,7 @@ from unittest import mock
 from deploy import release_host
 from runtime import container
 from ledger import db, strategies
-from paper import memory, preparation, recovery, runs
+from paper import memory, preparation, recovery, release as release_plane, runs
 from replay import room, unrecorded
 from tests.ledger.dolt import BINARY, IDENTITY, SKIP, Service, sha, source
 from shared import clock
@@ -574,6 +574,7 @@ class StartFailureTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(mock.patch.object(runs, "require_held"))  # without the cross-process lock
         self.enterContext(mock.patch.object(recovery, "operation", lambda *_: contextlib.nullcontext()))
+        self.enterContext(mock.patch.object(runs, "operation", lambda *_: contextlib.nullcontext()))
 
     def start(self, root, failing, sealing=None):
         profile = SimpleNamespace(database="paper", service_root=root.parent)
@@ -754,14 +755,15 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
         self.assertEqual((caught.code, caught.write_status), ("PAPER_RECOVERY_DIVERGES", "not_written"))
         self.assertEqual(self.copies(), 0)
 
-    def test_the_recovery_check_holds_no_lock_and_what_changed_meanwhile_is_asked_again(self):
+    def test_the_recovery_check_holds_back_a_release_alone_and_what_changed_meanwhile_is_asked_again(self):
         """#6902: a check of a quarter of an hour kept every other run from being stopped, sealed and resumed."""
-        present, free = [], []
+        present, free, held = [], [], []
 
         def checked(*_):
-            def other():
+            def other():  # another command: a thread has the locks it took
                 with recovery.operation(self.profile):
                     free.append(True)
+                held.append(refused(release_plane.barrier, self.profile).code)  # it stops the controller the start runs in
             with mock.patch.object(recovery, "WAIT_SECONDS", 0):
                 thread = threading.Thread(target=other)
                 thread.start()
@@ -770,7 +772,7 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
         with mock.patch.object(runs, "_source_running", lambda found, _: bool(present)), \
                 mock.patch.object(runs, "paused_runs", return_value=set()):
             caught = refused(self.start, checked=checked)
-        self.assertEqual((free, caught.code, self.copies()), ([True], "PAPER_RUN_ACTIVE", 0))
+        self.assertEqual((free, held, caught.code, self.copies()), ([True], ["PAPER_LIFECYCLE_BUSY"], "PAPER_RUN_ACTIVE", 0))
 
     def test_a_start_refused_for_memory_copies_no_source(self):
         caught = refused(self.start, admit="full")

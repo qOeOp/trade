@@ -1019,23 +1019,28 @@ class CompareOutputTests(unittest.TestCase):
                 mock.patch.object(serve, "SILENT_SECONDS", 1), mock.patch.object(serve, "CLI_SECONDS", 1):
             self.assertEqual(new_daemon(research="r").start({"candidate": "a@1"}), {"paper_id": 4})
 
-    def test_a_daemon_that_starts_clears_the_checks_an_earlier_one_was_stopped_in(self):
-        """#6902: a stage's container is removed by the command that runs it, so a killed one left it, with its directory."""
-        asked, runner = [], "trade-paper-0123456789ab-5-runner"
+    def test_the_routed_daemon_clears_the_checks_an_earlier_one_was_killed_in_and_none_begun_since(self):
+        """#6902: a stage's container is removed by the command that runs it, so a killed one left it, with its directory.
+        A release's candidate starts beside the daemon whose checks still run."""
+        asked, old, failing = [], "trade-paper-recovery-check-1a2b3c4d-native", [True, False]
+        runner = "trade-paper-0123456789ab-5-runner"
 
         def docker(*argv, **_):
             asked.append(argv)
-            if len(asked) == 1:
-                raise refuse("RUNTIME_UNAVAILABLE", "docker-api does not answer yet")
-            return f"trade-paper-recovery-check-1a2b3c4d-native\n{runner}\ntrade-paper-compare-k-3-audit\n" if argv[0] == "ps" else ""
-        with tempfile.TemporaryDirectory() as name, mock.patch.object(tempfile, "tempdir", name), \
-                mock.patch.object(runs, "_checked", docker), mock.patch.object(serve, "CLEAR_SECONDS", 0):
+            if argv[0] == "rm" and failing.pop(0):
+                raise refuse("RUNTIME_UNAVAILABLE", "docker-api did not answer")
+            return f"{old}\n{runner}\n" if argv[0] == "ps" else ""
+        daemon = new_daemon()
+        with tempfile.TemporaryDirectory() as name, mock.patch.object(tempfile, "tempdir", name), redirect_stderr(io.StringIO()), \
+                mock.patch.object(runs, "_checked", docker), mock.patch.object(serve, "CLEAR_SECONDS", 0), \
+                mock.patch.object(daemon, "active", side_effect=[False, True, True]) as active:
             for left in ("paper-recovery-check-x", "other"):
                 (Path(name) / left / "replay").mkdir(parents=True)
-            serve.clear_left(Path(name) / "none")
+            daemon.clear_checks()
             self.assertEqual([path.name for path in Path(name).iterdir()], ["other"])
-            self.assertIn(f"label=trade.temporary={Path(name).resolve()}", asked[1])
-        self.assertEqual(asked[2:], [("rm", "--force", "trade-paper-recovery-check-1a2b3c4d-native", "trade-paper-compare-k-3-audit")])
+            self.assertIn(f"label=trade.temporary={Path(name).resolve()}", asked[0])
+        self.assertEqual(([argv[0] for argv in asked], active.call_count), (["ps", "rm", "rm"], 3))
+        self.assertEqual(asked[1:], [("rm", "--force", old)] * 2)
 
     def test_the_market_copies_earlier_comparisons_left_go_and_nothing_else(self):
         """#6550: the comparisons of sealed runs, which no later one replaces, kept about 65,000 links each."""

@@ -63,7 +63,7 @@ SEAL_SECONDS = 15.0  # between looks for runs that ended on their own
 ORPHAN_SECONDS = 600  # a declared run with no containers this long after its start is sealed
 CLI_SECONDS = 900
 DEFAULTS_SECONDS = 180  # an uncalibrated example value: a page's start form waits on it, a minute for a pool as a month begins (market.universe.begun)
-CLEAR_SECONDS = 2  # between asks of a Docker that does not answer yet (clear_left)
+CLEAR_SECONDS = 2  # between tries of clear_checks
 MONTHS_SECONDS = 60  # between looks for a run whose next month of membership is due
 LOOPBACK = ("127.0.0.1", "::1", "localhost")
 # Docker writes this file into every container: there the daemon may listen beyond loopback.
@@ -347,6 +347,26 @@ class Daemon:
                 self.seal_found()
             except Exception as exc:  # the next pass tries again
                 print(f"paper sealing: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+
+    def clear_checks(self) -> None:
+        """Once, when this daemon is the routed one and so the only one that runs: remove the recovery checks an earlier
+        one was killed in (#6902), their directories and containers as listed then, before a start here has its own."""
+        left, said = None, None
+        while True:
+            try:
+                if self.active():
+                    if left is None:
+                        left = runs.recovery_checks()
+                        for scratch in Path(tempfile.gettempdir()).glob(f"{preparation.SCRATCH}*/"):
+                            shutil.rmtree(scratch, ignore_errors=True)
+                    if left:
+                        runs._checked("rm", "--force", *left)
+                    return
+            except Refusal as exc:
+                if str(exc) != said:
+                    print(f"paper recovery checks left: {exc}", file=sys.stderr, flush=True)
+                said = str(exc)
+            time.sleep(CLEAR_SECONDS)
 
     def keep_egress(self) -> None:
         """Its own thread: a run without its proxy gets no data, and a seal takes minutes."""
@@ -638,21 +658,6 @@ def shared_tmpdir() -> None:
                      missing=("TMPDIR",))
 
 
-def clear_left(root: Path) -> None:
-    """What an earlier daemon on this temporary directory was stopped in: recovery checks' directories, their and
-    comparisons' containers, which a killed command did not remove, asked until Docker answers, before this one's own
-    stages begin (#6902), then comparisons' market copies (sweep)."""
-    for scratch in Path(tempfile.gettempdir()).glob(f"{preparation.SCRATCH}*/"):
-        shutil.rmtree(scratch, ignore_errors=True)
-    while True:
-        try:
-            runs.clear_stages()
-            break
-        except Refusal:
-            time.sleep(CLEAR_SECONDS)
-    sweep(root)
-
-
 def serve(ledger: str | None, market: str | None, host: str, port: int, hosts: list[str], product: Path,
           runtime: str | None = None, research: str | None = None,
           release_route: Path | None = None, release_name: str | None = None, remote: Path | None = None) -> None:
@@ -668,6 +673,8 @@ def serve(ledger: str | None, market: str | None, host: str, port: int, hosts: l
     threading.Thread(target=daemon.seal_ended, daemon=True).start()
     threading.Thread(target=daemon.keep_egress, daemon=True).start()
     threading.Thread(target=daemon.keep_months, daemon=True).start()
-    threading.Thread(target=clear_left if inside else sweep, args=(daemon.requested.root,), daemon=True).start()
+    if inside:
+        threading.Thread(target=daemon.clear_checks, daemon=True).start()
+    threading.Thread(target=sweep, args=(daemon.requested.root,), daemon=True).start()
     print(f"paper runs of {daemon.profile.database} at http://{host}:{port}{PREFIX}/", file=sys.stderr, flush=True)
     server.serve_forever()
