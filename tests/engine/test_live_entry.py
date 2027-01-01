@@ -29,7 +29,7 @@ from nautilus_trader.infrastructure import RedisCacheConfig
 from nautilus_trader.model import (
     AccountType, BookType, CryptoPerpetual, Currency, ExecAlgorithmId, InstrumentId, MarkPriceUpdate, Money,
     OmsType, OrderSide, OrderStatus, OrderType, PositionId, PositionSide, Price, Quantity, QuoteTick,
-    StrategyId, Symbol, TimeInForce, Venue,
+    StrategyId, Symbol, TimeInForce, Venue, ClientId, ClientOrderId, TriggerType,
 )
 from nautilus_trader.risk import RiskEngineConfig
 from nautilus_trader.trading import ExecutionAlgorithm, ExecutionAlgorithmConfig, Strategy, StrategyConfig
@@ -1064,21 +1064,107 @@ class NativeEntryTests(unittest.TestCase):
                 self.assertEqual(refused(lambda: self.source.submit_order(order, position_id=position.id), error=Refusal).code, "ORDER_RULE")
             self.assertEqual(len(self.read_events("stop_denied")), denied)
 
-    def test_a_cancel_waits_until_binance_has_answered_its_stop(self):
+    def kept_cancel(self):
+        """A position of 0.500 and its stop of 0.300, whose cancel the source asked for before Binance answered the stop."""
         position = self.owned_position()
         small = self.source.order_factory.stop_market(self.iid, OrderSide.SELL, Quantity.from_str("0.300"), Price.from_str("90.00"), reduce_only=True)
         self.source.submit_order(small, position_id=position.id)
-        cache, cid = self.engine.cache, small.client_order_id
-        self.assertIn(cache.order(cid).status, live_connection.UNANSWERED)
         for _ in range(2):
-            self.source.cancel_order(cid)
-            self.assertIn(cache.order(cid).status, live_connection.UNANSWERED)  # not PENDING_CANCEL: nothing was sent
-        self.assertEqual([row["client_order_id"] for row in self.read_events("stop_cancel_held")], [str(cid)])
+            self.source.cancel_order(small.client_order_id)
+            self.assertIn(self.status(small), live_connection.UNANSWERED)  # not PENDING_CANCEL: nothing was sent
+        self.assertEqual([row["client_order_id"] for row in self.read_events("stop_cancel_held")], [str(small.client_order_id)])
+        return position, small
+
+    def status(self, order):
+        return self.engine.cache.order(order.client_order_id).status
+
+    def test_a_cancel_waits_until_binance_has_answered_its_stop(self):
+        _, small = self.kept_cancel()
         self.advance("99.00", "100.00")
         self.advance("99.00", "100.00")
-        self.assertEqual(cache.order(cid).status, OrderStatus.CANCELED)
-        self.assertEqual(self.session.early_cancels, set())
+        self.assertEqual((self.status(small), self.session.early_cancels), (OrderStatus.CANCELED, set()))
         self.assertFalse(self.session.stopping or self.session.failed)
+
+    def test_the_sources_own_exit_does_not_wait_for_the_kept_cancel(self):
+        position, small = self.kept_cancel()
+        self.source.submit_order(close := self.reduction("0.500"), position_id=position.id)
+        self.advance("99.00", "100.00")
+        self.assertEqual(self.status(close), OrderStatus.FILLED)
+        self.assertTrue(self.engine.cache.position(position.id).is_closed)
+        self.advance("99.00", "100.00")
+        self.assertEqual((self.status(small), self.session.early_cancels), (OrderStatus.CANCELED, set()))
+        self.assertFalse(self.session.stopping or self.session.failed)
+
+    def test_a_stop_that_ends_while_its_cancel_is_kept_has_none_sent(self):
+        for ended in (OrderStatus.FILLED, OrderStatus.REJECTED):
+            source, cid = Mock(), ClientOrderId("O-1")
+            with self.subTest(ended=ended), patch.object(live_connection, "native_cache") as cache:
+                cache.return_value.order.return_value = SimpleNamespace(status=ended, is_open=False)
+                self.session.early_cancels.add(cid)
+                live_connection.answered_stop(self.session, source, SimpleNamespace(client_order_id=cid))
+                source.cancel_order.assert_not_called()
+                self.assertEqual(self.session.early_cancels, set())
+
+    def test_every_form_of_a_cancel_waits_and_none_holds_back_another_order(self):
+        position = self.owned_position()
+        working = self.stop("0.100")
+        make = lambda: self.source.order_factory.stop_market(self.iid, OrderSide.SELL, Quantity.from_str("0.100"), Price.from_str("90.00"), reduce_only=True)
+        forms = (lambda cid: self.source.cancel_order(cid, ClientId("BINANCE")), lambda cid: self.source.cancel_orders([cid]),
+                 lambda cid: self.source.cancel_all_orders(self.iid, OrderSide.SELL))
+        for number, form in enumerate(forms):
+            with self.subTest(form=number):
+                self.source.submit_order(late := make(), position_id=position.id)
+                form(late.client_order_id)
+                self.assertIn(self.status(late), live_connection.UNANSWERED)
+                self.assertEqual(self.status(working), OrderStatus.ACCEPTED if number < 2 else OrderStatus.PENDING_CANCEL)
+                self.advance("99.00", "100.00")
+                self.advance("99.00", "100.00")
+                self.assertEqual(self.status(late), OrderStatus.CANCELED)
+        self.assertEqual((self.status(working), len(self.read_events("stop_cancel_held"))), (OrderStatus.CANCELED, 3))
+
+    def test_a_market_exit_takes_a_kept_cancel_over(self):
+        position, small = self.kept_cancel()
+        self.source.market_exit()
+        for _ in range(4):
+            self.advance("99.00", "100.00")
+        self.assertEqual(self.session.early_cancels, set())
+        self.assertTrue(self.engine.cache.position(position.id).is_closed and self.engine.cache.order(small.client_order_id).is_closed)
+
+    def test_a_stop_sent_after_a_cancel_that_still_waits_is_denied_alone(self):
+        position, small = self.kept_cancel()
+        make = lambda: self.source.order_factory.stop_market(self.iid, OrderSide.SELL, Quantity.from_str("0.500"), Price.from_str("90.00"), reduce_only=True)
+        self.source.submit_order(early := make(), position_id=position.id)
+        self.assertEqual((self.status(early), self.read_events("stop_denied")[0]["canceling"]), (OrderStatus.DENIED, "0.300"))
+        self.advance("99.00", "100.00")
+        self.advance("99.00", "100.00")
+        self.source.submit_order(whole := make(), position_id=position.id)
+        self.advance("99.00", "100.00")
+        self.assertEqual((self.status(small), self.status(whole)), (OrderStatus.CANCELED, OrderStatus.ACCEPTED))
+
+    def test_an_early_stop_with_any_other_breach_ends_the_run(self):
+        position, _ = self.replaced_stop()
+        def stop(side=OrderSide.SELL, **more):
+            return self.source.order_factory.stop_market(self.iid, side, Quantity.from_str("0.500"), Price.from_str("90.00"), reduce_only=True, **more)
+        for name, order, caps in (("trigger", stop(trigger_type=TriggerType.MARK_PRICE), {}), ("side", stop(OrderSide.BUY), {}),
+                                  ("cap", stop(), {str(self.iid): Decimal("0.400")})):
+            with self.subTest(breach=name), patch.dict(order_rules.MARKET_CAPS, caps):
+                self.assertEqual(refused(lambda: self.source.submit_order(order, position_id=position.id), error=Refusal).code, "ORDER_RULE")
+        self.assertEqual(self.read_events("stop_denied"), [])
+
+    def test_a_stop_never_answered_with_its_cancel_kept_ends_the_run_in_time(self):
+        self.kept_cancel()
+        self.check(0)
+        self.check(live_session.PROTECTION_NS / 1e9)
+        self.assertFalse(self.session.stopping)
+        self.check(live_session.PROTECTION_NS / 1e9 + 1)
+        self.assertEqual([row["reason"] for row in self.read_events("stopping")], ["protection_missing"])
+
+    def test_a_run_that_stops_sends_no_kept_cancel_of_its_own(self):
+        _, small = self.kept_cancel()
+        self.session.stopping = True
+        self.advance("99.00", "100.00")
+        self.assertEqual(self.status(small), OrderStatus.ACCEPTED)  # its protection until the run is flat
+        self.assertEqual(self.session.early_cancels, set())
 
     def test_only_an_unanswered_stop_of_a_trading_run_keeps_its_cancel(self):
         self.owned_position()

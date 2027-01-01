@@ -470,7 +470,7 @@ def _gate_messages(run: dict, name: str) -> list[tuple[str, str]]:
             symbol, at = row.get("symbol"), int(row["observed_ns"])
             if at - denied.get(symbol, 0) > STOPS_APART_NS:  # an entry in many parts denies several within a second
                 result.append((key, f"{name}: a stop on {symbol or 'a contract'} was not sent, because the one it replaces was "
-                                    "still being canceled. The strategy sends the full stop once that ends; a position "
+                                    "still being canceled. The run goes on and the strategy was told; a position "
                                     "without one for about 90 seconds ends the run, which closes its positions."))
             denied[symbol] = at
         elif event == "entries_opened" and noticed:

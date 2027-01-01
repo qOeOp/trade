@@ -288,13 +288,16 @@ read, and under any other code the run fails.
 cancel the first part's stop and send a larger one while Binance has answered neither. Two things then differ from a replay,
 where both are answered at once. Neither changes an order's side, size, trigger or price:
 
-- A cancel of a stop Binance has not answered yet waits until it has (`stop_cancel_held`): one that arrives first is refused.
+- A cancel of a stop Binance has not answered yet, in whichever form the source sends it, waits until it has
+  (`stop_cancel_held`): one that arrives first is refused. A market exit does not wait.
 - A stop sent while the one it replaces is still being canceled is denied alone and the run goes on, by the owner's decision of
-  2027-01-01. It holds only where the position's stops, without those whose cancel Binance has not answered, leave room for
-  the new one; any other breach of the order rules ends the run. The run journals `stop_denied` and you get a notice; the
+  2027-01-01. It holds only where the position's stops, without those whose cancel Binance has not answered or still waits,
+  leave room for the new one; any other breach of the order rules ends the run. The run journals `stop_denied` and you get a notice; the
   source receives the `OrderDenied`.
 
-Live sends no stop of its own: the source sends the whole one once the cancel is answered. If it does not, or the cancel is
+Live sends no stop of its own, and a source that acts on that `OrderDenied` does what no replay of it did: one that closes
+the position then, closes it; one that sends a stop again from within the callback ends the run (`ORDER_RULE`). One that sends
+the new stop on the old one's `OrderCanceled` never meets it. Any other sends the whole stop itself once the cancel is answered. If it does not, or the cancel is
 refused or never answered, the position is short of its stop and the run ends after about 90 seconds (`protection_missing`),
 closing its positions.
 

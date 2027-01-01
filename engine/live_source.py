@@ -7,7 +7,7 @@ from pathlib import Path
 import time
 from datetime import UTC, datetime
 from typing import Any
-from nautilus_trader.model import BarType
+from nautilus_trader.model import BarType, OrderSide
 from nautilus_trader.trading import Strategy
 from engine import boundary, delisting, feed, flow, index_read, strategy as strategy_runtime, unsent, warmup_read, warmup_venue
 from engine.live_venue import VENUES
@@ -18,7 +18,7 @@ from engine import live_bars, live_commands as commands, live_connection, live_s
 from engine.live_records import contract, owned, strategy_ids
 from engine.live_refused import NOT_TAKEN, nothing_to_close, refused_reduction
 from engine.live_session import PendingEntry, Session
-from engine.order_rules import CODE, MARKET_EXIT_DENIAL, OrderRules, denied_exiting, native_cache, strategy_ns
+from engine.order_rules import CODE, MARKET_EXIT_DENIAL, OrderRules, denied_exiting, native_cache, strategy_ns, unclosed
 from engine.load import LoadedStrategy, load_strategy
 from engine.membership import MONTHS, Membership, month_end_ns, opening
 
@@ -91,7 +91,7 @@ class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delisti
         if order.is_reduce_only:
             commands.require_order_identity(self._live, order, strategy_ids(self._live.manifest)[symbol])
             position = self._live_owned_position(position_id)
-            if client_id is None and not params and live_connection.early_stop(self._live, self, order, position):
+            if live_connection.early_stop(self._live, self, order, position, client_id, params):
                 return None
             return super().submit_order(order, position_id=position.id, client_id=client_id, params=params)
         pending = PendingEntry(order, functools.partial(self._runner_submit_held, strategy_ns(self)), client_id,
@@ -142,9 +142,27 @@ class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delisti
             raise
 
     def cancel_order(self, client_order_id, client_id=None, params=None):
-        if client_id is None and not params and live_connection.early_cancel(self._live, self, client_order_id):
+        if not params and live_connection.early_cancel(self._live, self, client_order_id):
             return None
         return super().cancel_order(client_order_id, client_id, params)
+
+    def cancel_orders(self, client_order_ids, client_id=None, params=None):
+        ids = list(client_order_ids)
+        rest = ids if params else [cid for cid in ids if not live_connection.early_cancel(self._live, self, cid)]
+        return super().cancel_orders(rest, client_id, params) if rest or not ids else None
+
+    def cancel_all_orders(self, instrument_id, order_side=None, client_id=None, strategy_only=True, params=None):
+        if strategy_only and not params:
+            found = [order for order in unclosed(native_cache(self), {"instrument_id": instrument_id, "strategy_id": Strategy.strategy_id.__get__(self)})
+                     if order_side in (None, OrderSide.NO_ORDER_SIDE, order.side)]
+            if kept := {order.client_order_id for order in found if live_connection.early_cancel(self._live, self, order.client_order_id)}:
+                # Natively it would cancel those too: the others one by one, and the entries that wait unsent.
+                self._unsent_cancel(lambda order: order.instrument_id == instrument_id and order_side in (None, OrderSide.NO_ORDER_SIDE, order.side))
+                for order in found:
+                    if order.client_order_id not in kept and not order.is_pending_cancel:
+                        self.cancel_order(order.client_order_id, client_id)
+                return None
+        return super().cancel_all_orders(instrument_id, order_side, client_id, strategy_only, params)
 
     def _live_owned_position(self, position_id):
         cache = native_cache(self)
@@ -411,7 +429,7 @@ def live_source(loaded: LoadedStrategy, session: Session, *, source_module: str 
             if _original:
                 _original(self, event)
             if _kind == "order":
-                live_connection.answered_stop(self._live, self, event.client_order_id)
+                live_connection.answered_stop(self._live, self, event)
         callbacks[name] = wrapped
     callbacks["clock"] = property(lambda self: LiveClock(Strategy.clock.__get__(self, type(self)), self))
     # type() otherwise infers this extracted module. Preserve the entry point's
