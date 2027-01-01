@@ -703,6 +703,27 @@ class RoundOrderTests(unittest.TestCase):
         status, _ = self.run_round(memory, monthly_=failed)
         self.assertEqual(memory.stopped["*"]["code"], "DATA_TESTS_FAILED")
 
+    def test_a_failure_between_imports_that_would_recur_stops_its_kind_and_reads_unhealthy(self):
+        """#6982: a corrupt file met outside a contract's own import left its kind waiting, healthy, for ever."""
+        for kind, failure, code in (("klines", refusal("CHECK_FAILED"), "CHECK_FAILED"), ("trades", OSError(5, "I/O error"), "OSError")):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as temp:
+                def failing(*args, failure=failure):
+                    raise failure
+                memory = follow.Memory()
+                status, _ = self.run_round(memory, **{{"klines": "klines_", "trades": "monthly_"}[kind]: failing})
+                self.assertEqual(list(memory.stopped), [(kind, "*")])
+                self.assertEqual({(entry["state"], entry["refusal"]["code"]) for entry in status["kinds"][kind].values()},
+                                 {("stopped", code)})
+                health.write_status(path := Path(temp) / "status.json", status)
+                said: list = []
+                self.assertEqual(health.check(path, datetime.fromisoformat(status["at"]), said.append), 1)
+                self.assertIn(f"{kind}/", said[0])
+        for kind in follow.WHOLE[1:]:  # those a backfill keeps
+            with self.subTest(kind=kind):
+                memory, kinds = follow.Memory(), {kind: {"*": {"rows": 0}}}
+                follow._backfill(kind, memory, kinds, print, Mock(side_effect=refusal("CHECK_FAILED")))
+                self.assertEqual(list(memory.stopped), [(kind, "*")])
+
     def test_holes_are_tried_in_the_first_round_of_each_month(self):
         memory = follow.Memory()
         _, holes = self.run_round(memory)
@@ -1490,6 +1511,23 @@ class ScopeFileTests(unittest.TestCase):
                               clock=lambda: clock[0], sleep=sleep, rounds=1)
         self.assertIn("running_since", running[0])
         self.assertNotIn("scope_refusal", running[0], "the round running on the mended file says nothing is wrong")
+
+    def test_a_file_whose_inode_alone_was_renumbered_is_no_change(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "scope.json"
+            path.write_text(json.dumps(ranges.scope_record(scope())))
+            file, real = ranges.ScopeFile(path, None), Path.stat
+
+            def renumbered(path, *args, **kwargs):  # as Docker Desktop's bind mounts do (#5337)
+                found = real(path, *args, **kwargs)
+                return SimpleNamespace(st_ino=found.st_ino + 1, st_ctime_ns=found.st_ctime_ns,
+                                       st_mtime_ns=found.st_mtime_ns, st_size=found.st_size)
+            with patch.object(Path, "stat", renumbered):
+                self.assertFalse(file.changed())
+                self.assertFalse(follow.Memory(scope_read=(path, file.seen)).superseded())
+            os.utime(path)
+            self.assertTrue(file.changed())
+
 
 class LongRoundScopeTests(unittest.TestCase):
     def test_a_range_written_during_a_round_longer_than_its_next_round_starts_the_next(self):

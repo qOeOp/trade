@@ -69,12 +69,13 @@ def read_scope(path: Path) -> Scope:
 
 
 def stamp(path: Path | None) -> tuple[int, int, int] | None:
-    """What tells a rewritten scope file from the one last read: None while there is none."""
+    """What tells a rewritten scope file from the one last read: None while there is none. Not its inode, which Docker
+    Desktop's bind mounts renumber for an unchanged file (market.files._stamp, #5337)."""
     try:
         found = path.stat() if path is not None else None
     except OSError:
         return None
-    return None if found is None else (found.st_ino, found.st_mtime_ns, found.st_size)  # a rename is a new inode
+    return None if found is None else (found.st_ctime_ns, found.st_mtime_ns, found.st_size)
 
 
 class ScopeFile:
