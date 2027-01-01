@@ -360,8 +360,8 @@ protective orders until flat.
   An entry Binance had accepted whose cancel is refused throughout is the exception: Nautilus books it canceled after 30
   seconds, and the run ends on the final account read (`LIVE_ACCOUNT_NOT_FLAT`) without naming it.
 - **An order proven not to be at Binance** in the same way, a stop too, does not leave the outcome unknown. With every position closed and
-  none left in Binance's account the stop waits for that proof until 100 seconds after the order was sent. A run that failed for that
-  order's silence alone (`protection_missing`, `submission_unresolved`) then ends `clean_stop` with `source_failed` and exit status 0: the
+  none left in Binance's account the stop waits for that proof until 100 seconds after the order was sent. A run that failed for the
+  silence of such orders alone (`protection_missing`, `submission_unresolved`) then ends `clean_stop` with `source_failed` and exit status 0: the
   account is free without a `reconcile`.
 - A clean stop requires the completed native state and a fresh exchange observation to agree. Unknown outcomes retain the
   account slot and private originals.
@@ -370,10 +370,11 @@ protective orders until flat.
 (at once, when a start inherits it), with entries closed until it is settled and two comparisons agree. After 120 seconds the run fails through the STOP path
 (`submission_unresolved`), which closes the positions it knows ("The STOP path"), unless it is an **entry proven not to be at
 Binance**: that one is lost alone (`entry_denied`, `entry_never_arrived`) and the run goes on, its later starts too. The proof is two
-rounds of reads at least 60 seconds apart, the first 30 seconds after the submission: Binance does not know the order's client ID, the
+rounds of reads begun at least 60 seconds apart, each over within 10 seconds, the first 30 seconds after the submission: Binance does not know the order's client ID, the
 contract's orders since then do not hold it, no open order is it, and the contract's position is the run's. A failed or partial read does not
 count; one that shows something else begins the proof anew. Nautilus keeps the order `SUBMITTED`, so one that fills after all
-is booked and its source sends its stop; until then it counts towards the 3 times equity. A held start asks for those it inherited,
+is booked, its source sends its stop, and entries close until two comparisons agree; until then it counts towards the 3 times equity.
+A stop that closes the run, and the start that finishes one, prove it once more first. A held start asks for those it inherited,
 without the 120-second bound.
 
 **A native rejection or denial fails the run** through the STOP path (`native_order_failure`), but for the entries the gate

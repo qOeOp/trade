@@ -395,7 +395,7 @@ def entry_differences(session, snapshot: dict) -> dict:
     source = session.any_source()
     if source is None:
         return {}
-    found = compare(snapshot, native_cache(source), session.manifest, session.absent.orders)
+    found = compare(snapshot, native_cache(source), session.manifest)
     if "response" in found:
         raise Refusal("LIVE_ACCOUNT_RESPONSE", "the venue did not supply complete position and order observations")
     return {name: found[name] for name in ("positions", "stale_orders", "unknown_orders") if name in found}

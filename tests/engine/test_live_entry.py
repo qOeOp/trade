@@ -1977,7 +1977,7 @@ class NativeEntryTests(unittest.TestCase):
             self.assertFalse(self.session.stopping, change)
         more = [SimpleNamespace(**vars(sent) | {"client_order_id": "O-target", "order_type": OrderType.LIMIT})]
         observe(1003.0)
-        self.assertTrue(self.session.stopping and self.session.failed)
+        self.assertEqual((self.session.stopping, self.session.failed, self.session.absent.cause), (True, False, {"O-stop", "O-target"}))  # a failure until proven
         [row] = self.read_events("protection_missing")
         self.assertEqual(row["positions"], [str(position.id)])
         sent.status, sent.venue_order_id, sent.venue_order_ids = OrderStatus.ACCEPTED, "71", ["71"]

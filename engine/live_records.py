@@ -24,7 +24,14 @@ NEVER_ARRIVED = "entry_never_arrived"  # entry_denied's detail of an entry prove
 
 
 def never_arrived(rows: list[dict]) -> set[str]:
-    return {row["client_order_id"] for row in rows if row.get("event") == "entry_denied" and row.get("detail") == NEVER_ARRIVED}
+    """The entries lost for good: one Binance answered after all is not."""
+    lost: set[str] = set()
+    for row in rows:
+        if row.get("event") == "entry_denied" and row.get("detail") == NEVER_ARRIVED:
+            lost.add(row["client_order_id"])
+        elif row.get("event") == "order":
+            lost.discard(row["native"].get("client_order_id"))
+    return lost
 
 
 def journal(output: Path) -> list[dict]:

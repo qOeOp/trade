@@ -11,6 +11,7 @@ from engine import live_absent, live_records
 from engine.live_errors import LiveRefusal
 from engine.live_venue import BinanceReadOnly, Credentials
 
+OBSERVE = live_absent.observe
 CID = "01a2cecd-2a2a-7257-9a50-fad7e281024c"
 
 
@@ -25,13 +26,14 @@ class AbsentTests(unittest.TestCase):
         self.order, self.rounds, self.differ = order(), [], []
         self.cache = mock.Mock(order=lambda cid: self.order)
         self.cache.positions_open.return_value = []
-        self.session = SimpleNamespace(absent=live_absent.Absent(), submitted={CID: [0.0, 0.0]}, mode="run", stopping=False, group=[CID],
+        self.session = SimpleNamespace(absent=live_absent.Absent(), submitted={CID: [0.0, 0.0]}, mode="run", stopping=False, interrupting=False, rewarming=False, group=[CID],
                                        persistence_late=False, account_reader=None, manifest={"symbols": ["BTCUSDT"], "run_id": "r"})
         self.snapshot = {"orders": [], "algo_orders": [], "positions": []}
-        for name, value in (("require_clock", mock.Mock()), ("observe", self.observe)):
-            self.enterContext(mock.patch.object(live_absent, name, value))
+        self.clock = self.enterContext(mock.patch.object(live_absent, "require_clock"))
+        self.enterContext(mock.patch.object(live_absent, "observe", self.observe))
         self.enterContext(mock.patch.object(live_absent.live_connection, "position_differences", lambda *_: self.differ))
         self.denied = self.enterContext(mock.patch.object(live_absent.live_connection, "record_denial"))
+        self.closed = self.enterContext(mock.patch.object(live_absent.live_connection, "close_entries"))
 
     def observe(self, _reader, _symbols, orders):
         self.rounds.append((Future(), orders))
@@ -68,6 +70,10 @@ class AbsentTests(unittest.TestCase):
         self.assertFalse(self.proven())
         self.round(110.0, True)
         self.assertTrue(self.proven())
+        self.session.absent, self.clock.side_effect = live_absent.Absent(), LiveRefusal("LIVE_CLOCK", "x")
+        self.round(30.0, True)
+        self.assertEqual(self.session.absent.first, {})
+        self.clock.side_effect = None
         for contrary in ("answer", "listed", "position"):
             with self.subTest(contrary):
                 self.session.absent, self.differ = live_absent.Absent(), []
@@ -113,6 +119,60 @@ class AbsentTests(unittest.TestCase):
         self.round(90.0, True)
         self.assertEqual((self.session.absent.orders, self.denied.called), ({CID}, False))  # a stop's proof is not journalled
 
+    def test_a_read_for_the_flat_account_does_not_delay_the_round_that_is_due_soon(self):
+        self.session.stopping = True
+        live_absent.tick(self.session, self.cache, 27.0)
+        self.assertEqual(self.rounds, [])
+        self.round(30.0, True)
+        self.assertTrue(self.session.absent.flat)
+        self.snapshot["positions"] = [{"symbol": "BTCUSDT", "positionSide": "LONG", "positionAmt": "1"}]
+        self.round(90.0, True)
+        self.assertFalse(self.session.absent.flat)
+
+    def test_no_round_is_judged_while_the_cache_answers_late(self):
+        self.round(30.0, True)
+        self.session.persistence_late = True
+        live_absent.tick(self.session, self.cache, 90.0)
+        self.assertEqual(len(self.rounds), 1)
+
+    def test_a_round_that_took_long_proves_nothing(self):
+        reader, seconds = mock.Mock(), iter((0.0, live_absent.ROUND_SECONDS + 0.1))
+        reader.snapshot.return_value = {}
+        with mock.patch.object(live_absent.time, "monotonic", side_effect=lambda: next(seconds)):
+            self.assertRaises(LiveRefusal, OBSERVE(reader, ["BTCUSDT"], [("BTCUSDT", "x", False, 1)]).result, 5)
+
+    def test_one_that_arrives_after_all_closes_entries_and_is_lost_no_more(self):
+        self.session.absent.load({CID}, "run")
+        live_absent.tick(self.session, self.cache, 1.0)
+        self.assertEqual((self.session.absent.orders, self.closed.called), ({CID}, False))
+        self.order.venue_order_id = 7
+        live_absent.tick(self.session, self.cache, 2.0)
+        self.assertEqual((self.session.absent.orders, self.closed.call_args.args[1]), (set(), "unverified"))
+
+    def test_a_closing_stop_and_the_start_that_finishes_it_prove_a_lost_entry_once_more(self):
+        """It may have filled with nobody listening: what the stop does not wait for, it does not close."""
+        for mode in ("run", "finish", "held"):
+            with self.subTest(mode):
+                self.session.absent, self.session.mode, self.session.stopping = live_absent.Absent(), mode, mode != "held"
+                self.rounds.clear()
+                self.session.absent.load({CID}, mode)
+                self.session.submitted = {} if mode == "run" else {CID: [1.0, 1.0]}
+                live_absent.tick(self.session, self.cache, 1.0)
+                self.assertEqual(self.session.absent.orders, set())
+                if mode == "held":
+                    self.assertEqual(self.rounds, [])  # asked for and withdrawn as any order without an answer
+                    continue
+                self.session.submitted = {CID: [1.0, 1.0]}
+                if not self.rounds:
+                    live_absent.tick(self.session, self.cache, 2.0)
+                self.rounds[0][0].set_result((2.0, self.snapshot, [True]))
+                live_absent.tick(self.session, self.cache, 3.0)
+                self.assertEqual((self.session.absent.orders, self.denied.called), ({CID}, False))  # told once
+        self.session.absent, self.session.mode, self.session.stopping, self.session.interrupting = live_absent.Absent(), "run", True, True
+        self.session.absent.load({CID}, "run")
+        live_absent.tick(self.session, self.cache, 1.0)
+        self.assertEqual(self.session.absent.orders, {CID})  # an interruption leaves it to the next start
+
     def test_binance_must_say_it_twice_and_a_partial_list_says_nothing(self):
         reader, name = BinanceReadOnly(Credentials("k", "s")), live_absent.at_binance(CID)
         other = {"clientOrderId": "web_1"}
@@ -131,6 +191,8 @@ class AbsentTests(unittest.TestCase):
         self.assertTrue(live_records.unanswered(rows))
         rows.append({"event": "entry_denied", "detail": live_records.NEVER_ARRIVED, "client_order_id": CID})
         self.assertEqual((live_records.never_arrived(rows), live_records.unanswered(rows)), ({CID}, False))
+        rows.append({"event": "order", "native": {"type": "OrderFilled", "client_order_id": CID}})
+        self.assertEqual(live_records.never_arrived(rows), set())
 
 
 if __name__ == "__main__":

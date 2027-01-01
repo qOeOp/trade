@@ -42,6 +42,14 @@ class NeverArrivedTests(unittest.TestCase):
             run.stop()
             self.assertEqual((run.wait_exit(), run.events()[-1]["event"], run.venue.position(SYMBOL, "LONG")), (0, "clean_stop", 0))
 
+    def test_a_stop_after_a_lost_entry_checks_once_more_and_ends_clean(self):
+        with Loopback(wallet="1000") as run:
+            lost_beside_a_position(run)
+            run.stop()
+            self.assertEqual(run.wait_exit(), 0, run.log()[-3000:])
+            end = run.events()[-1]
+            self.assertEqual((end["event"], end["source_failed"], len(run.named("entry_denied"))), ("clean_stop", False, 1))
+
     def test_a_lost_stop_closes_its_position_and_the_run_ends_with_the_account_free(self):
         with Loopback() as run:
             run.start()

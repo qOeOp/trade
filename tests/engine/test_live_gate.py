@@ -890,6 +890,24 @@ class GateTests(unittest.TestCase):
         self.assertEqual(verdicts()[-1], ("held_uncovered", [], [], False, True))
         self.assertEqual(len(verdicts()), 5)
 
+    def test_an_order_proven_absent_is_no_difference_until_binance_lists_it_or_a_position_differs(self):
+        """#6771: then Binance is asked for it natively, which books what was not heard of it."""
+        lost = SimpleNamespace(**vars(order(None, OrderStatus.SUBMITTED, self.strategy)) | {"client_order_id": "6ba7b810-9dad-41d1-80b4-00c04fd430c8"})
+        cache, absent = Cache([], [lost]), {lost.client_order_id}
+        snapshot = dict(self.snapshot, orders=[], algo_orders=[], positions=[])
+        listed = dict(snapshot, orders=[{"symbol": SYMBOL, "orderId": 5, "clientOrderId": ENCODED}])
+        self.assertIn("in_flight", live_connection.compare(snapshot, cache, self.session.manifest))
+        self.assertEqual(live_connection.compare(snapshot, cache, self.session.manifest, absent), {})
+        found = live_connection.compare(listed, cache, self.session.manifest, absent)
+        self.assertEqual((set(found), found["in_flight"]), ({"in_flight"}, {SYMBOL: [lost.client_order_id]}))
+        cache = SimpleNamespace(orders_inflight=lambda instrument_id=None: [lost])
+        for found, asked in (({}, 0), ({"foreign": "x"}, 0), ({"in_flight": {SYMBOL: ["x"]}}, 1), ({"positions": [{"symbol": SYMBOL}]}, 1)):
+            for orders in (set(), absent):
+                with self.subTest(found=found, absent=orders), mock.patch.object(live_connection.Strategy, "query_order") as query:
+                    self.session.absent.orders = orders
+                    live_connection.appeared(self.session, cache, found)
+                    self.assertEqual(query.call_count, asked * bool(orders))
+
     def test_a_held_start_withdraws_the_entries_it_inherited_and_keeps_the_stops(self):
         self.session.mode = "held"
         keeper = mock.Mock()

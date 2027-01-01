@@ -49,7 +49,6 @@ def source_outcome(session: Session, cache) -> None:
         order.status in (OrderStatus.REJECTED, OrderStatus.DENIED) and str(order.client_order_id) not in excused
         for order in cache.orders())
     session.failed = session.failed or denied
-    session.absent.alone = session.absent.alone and not denied
     if not session.sources:
         return
     try:
@@ -62,12 +61,11 @@ def source_outcome(session: Session, cache) -> None:
             # Of this instance's findings, as many of each text as it added while handling the gate's denials.
             gated_count += sum((Counter(part) & session.gate_findings.get(str(source.strategy_id), Counter())).values())
         session.failed = session.failed or len(found) > gated_count
-        session.absent.alone = session.absent.alone and len(found) <= gated_count
         session.event("source_findings", strict=False, evidence="source_self_report",
                       denied_or_rejected_native_orders=denied, findings=[value[:1000] for value in found[:100]],
                       finding_count=len(found), entry_gate_findings=gated_count)
     except Exception as exc:
-        session.failed, session.absent.alone = True, False
+        session.failed = True
         session.event("source_findings", strict=False, evidence="source_self_report",
                       denied_or_rejected_native_orders=denied, failure_type=type(exc).__name__)
 
@@ -275,7 +273,8 @@ class Observer(Strategy):
         positions = owned(self.cache.positions_open, session.manifest)
         pending = owned(lambda strategy_id: pending_orders(self.cache, strategy_id, session.absent.orders), session.manifest)
         entries = [order for order in pending if not order.is_reduce_only]
-        session.cancel_open(self.cache, entries, now)
+        session.cancel_open(self.cache, [order for order in entries if str(order.client_order_id) not in session.absent.lost
+                                         or order.venue_order_id is not None], now)
         if session.interrupting or session.rewarming:
             # Positions and their reduce-only exchange orders stay; only entries, which nothing would protect, go.
             timed_out = session.stop_at is not None and now - session.stop_at > STOP_GRACE_SECONDS

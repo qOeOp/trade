@@ -208,10 +208,16 @@ class Session:
                 raise Refusal("LIVE_JOURNAL_UNAVAILABLE", "the private journal cannot persist lifecycle evidence") from None
             return False
 
-    def begin_stop(self, reason: str, *, source_reason: str | None = None) -> None:
-        unanswered = reason in ("protection_missing", "submission_unresolved")
-        self.absent.alone = self.absent.alone and (unanswered or reason in UNFAILED) if self.stopping else unanswered and not self.failed
-        self.failed = self.failed or reason not in UNFAILED  # also when a stop has begun already
+    @property
+    def marked_failed(self) -> bool:
+        """What the run's records say: also when nothing but an order's silence failed it (Absent.cause)."""
+        return self.failed or bool(self.absent.cause)
+
+    def begin_stop(self, reason: str, *, source_reason: str | None = None, silent: set[str] | None = None) -> None:
+        if silent and not self.stopping:
+            self.absent.cause = silent  # a failure unless they are proven absent (live_absent.exit_status)
+        else:
+            self.failed = self.failed or reason not in UNFAILED  # also when a stop has begun already
         if not self.stopping:
             self.stopping, self.stop_at = True, time.monotonic()
             self.event("stopping", reason=reason, source_reason=source_reason, strict=False)
@@ -287,7 +293,7 @@ class Session:
     def stop_verifies(self) -> bool:
         """Whether a run's stop seen before its connected start is verified waits for that read and ends through the
         STOP path, as one seen after it (#4136): an operator's STOP or the lapsed duration ends a flat run clean."""
-        return self.mode == "run" and self.stopping and not (self.interrupting or self.failed)
+        return self.mode == "run" and self.stopping and not (self.interrupting or self.marked_failed)
 
     def finish_stop(self) -> None:
         """Once its account is verified, a start that finishes an earlier start's stop takes the STOP path for it."""
@@ -320,7 +326,7 @@ class Session:
         Binance (`unplaced`) is late at once, unless another stop is closing the position, or another stop or a market close of it
         is on its way."""
         try:
-            uncovered, unplaced = {}, set()
+            uncovered, unplaced, silent = {}, set(), {}
             for position in owned(cache.positions_open, self.manifest):
                 if symbol_of(position.instrument_id) in self.settlement.unbooked:
                     continue  # proven settled: Binance holds nothing there to protect (engine.live_settlement)
@@ -335,6 +341,8 @@ class Session:
                     if gone else orders
                 if not protection.covered(held, listed):
                     _, closing = uncovered[str(position.id)] = protection.filling(held, orders)
+                    silent[str(position.id)] = {str(order.client_order_id) for order in protection.orders_of(cache, position.id)
+                                                if order.is_reduce_only and order.status == OrderStatus.SUBMITTED}
                     if self.unplaced and not closing:
                         sent = {str(order.client_order_id) for order in protection.orders_of(cache, position.id)
                                 if order.is_reduce_only and (order.order_type.name == "MARKET" and not order.is_closed
@@ -348,7 +356,9 @@ class Session:
         late = sorted(unplaced.union(self.gaps.update(round(now * 1_000_000_000), uncovered)))
         if late:
             self.event("protection_missing", strict=False, positions=late)
-            self.begin_stop("protection_missing")
+            # Nothing but silence: each of them has a stop or close that Binance never answered.
+            self.begin_stop("protection_missing", silent=set().union(*(silent[found] for found in late)) if all(
+                silent.get(found) for found in late) else None)
 
     def check_excess(self, cache, now: float) -> None:
         """Journal once each position whose resting stops hold more than it (none of it left included) while another
@@ -389,7 +399,7 @@ class Session:
                 if live_absent.lost_alone(self, found[cid]):
                     continue
                 self.event("submission_unresolved", strict=False, client_order_id=cid, seconds=int(now - since))
-                self.begin_stop("submission_unresolved")
+                self.begin_stop("submission_unresolved", silent={cid})
             if now - asked >= SUBMISSION_QUERY_SECONDS:
                 times[1] = now
                 order = found[cid]

@@ -238,11 +238,11 @@ class BinanceReadOnly:
         return sum(rest_pace.weight(path, symbol) + (path in self.PRIVATE) for path, symbol in reads)
 
     def wait_room(self, symbols: list[str], *, fees: bool = False, clock: bool = False, wallet: bool = False,
-                  settlements: int = 0) -> None:
+                  settlements: int = 0, orders: int = 0) -> None:
         """Wait until Binance's minute has room for an observation's reads (engine.live_observation): a snapshot's, or
-        wallet()'s, and clock()'s three with `clock`. Its reads then wait no more."""
+        wallet()'s, clock()'s three with `clock`, and holds_none's for `orders` (each two signed reads, one of 5). Its reads then wait no more."""
         rest_pace.room(self.origin, self.weight(symbols, fees=fees, wallet=wallet, settlements=settlements)
-                       + 3 * clock)
+                       + 3 * clock + 8 * orders)
 
     def heard(self, used: int) -> None:
         """Keep the weight Binance reports, and judge by it whether this run is alone on its IP (#6758)."""

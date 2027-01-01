@@ -17,9 +17,10 @@ from engine.live_errors import LiveRefusal as Refusal
 from engine.live_records import NEVER_ARRIVED, owned
 from engine.live_venue import require_clock, venue_legs
 
-# Two rounds of reads, the first this long after the submission and the second this long after the first. Binance refuses a
+# Two rounds of reads, the first begun this long after the submission and the second this long after the first. Binance refuses a
 # request older than its recvWindow (5 s), again in its matching engine (-5028): the rest is for reads that lag behind it.
 FIRST_SECONDS, APART_SECONDS, AGAIN_SECONDS = 30, 60, 10
+ROUND_SECONDS = 10  # a round that took longer proves nothing: its answers could be close to the other round's
 STOP_NS = 100 * 10**9  # on a flat account a stop waits for the proof until this long after the order was sent
 # Binance forgets an order that ended unfilled after three days: "does not exist" then proves nothing.
 OLDEST_NS = 2 * 86_400 * 10**9
@@ -29,13 +30,24 @@ ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 @dataclass
 class Absent:
     orders: set[str] = field(default_factory=set)  # proven and left out of what the run waits for, those of earlier starts too
-    proven: set[str] = field(default_factory=set)  # proven by this start
-    first: dict[str, float] = field(default_factory=dict)  # order -> when its first good round was read
+    lost: set[str] = field(default_factory=set)  # the entries journalled as lost, by any start
+    cause: set[str] = field(default_factory=set)  # the orders whose silence alone began the stop: a failure while one is not proven
+    proven: set[str] = field(default_factory=set)  # proven and not yet left out
+    first: dict[str, float] = field(default_factory=dict)  # order -> when its first good round began
     read: Future | None = None  # the round under way
     asked: tuple[list[str], bool] = ([], False)  # its orders, and whether a stop had closed every position when it began
     last: float = float("-inf")  # when it was asked
-    flat: bool = False  # a read after a stop's last close found no position at Binance
-    alone: bool = False  # the run failed for nothing but an order without an answer (engine.live)
+    flat: bool = False  # the last round, begun after a stop's last close, found no position at Binance
+    again: bool = False  # a closing stop has asked for one more round for every order proven before it
+
+    def load(self, lost: set[str], mode: str) -> None:
+        """The entries earlier starts lost. A start that trades leaves them out; one that finishes a stop has each proven once
+        more, as a stop does; a held start follows them as any order without an answer, and withdraws one that is there."""
+        self.lost = lost
+        if mode == "run":
+            self.orders = set(lost)
+        elif mode == "finish":
+            self.first = dict.fromkeys(lost, float("-inf"))
 
 
 def at_binance(client_order_id: str) -> str | None:
@@ -58,10 +70,13 @@ def observe(reader, symbols: list[str], orders: list[tuple[str, str, bool, int]]
 
     def read():
         try:
-            reader.wait_room(symbols, clock=True)
+            reader.wait_room(symbols, clock=True, orders=sum(1 + conditional for _, _, conditional, _ in orders))
             began, clock = time.monotonic(), reader.clock()
             snapshot = {**reader.snapshot(symbols), "clock": clock}
-            future.set_result((began, snapshot, [reader.holds_none(*order) for order in orders]))
+            answers = [reader.holds_none(*order) for order in orders]
+            if time.monotonic() - began > ROUND_SECONDS:
+                raise Refusal("LIVE_OBSERVATION_STALE", "the reads for an order without an answer took too long")
+            future.set_result((began, snapshot, answers))
         except BaseException as exc:
             future.set_exception(exc)
 
@@ -77,7 +92,15 @@ def tick(session, cache, now: float) -> None:
     """Drive the rounds for the orders without an answer (Session.submitted); beside a stop, take what they proved at once."""
     state, waiting = session.absent, session.submitted or {}
     state.first = {cid: at for cid, at in state.first.items() if cid in waiting}
-    state.proven &= waiting.keys() | state.orders
+    state.proven &= waiting.keys()
+    for cid in [cid for cid in state.orders if not silent(cache.order(cid))]:
+        state.orders.discard(cid)  # it was there after all, or the cache no longer keeps it
+        if cache.order(cid) is not None and not session.stopping:
+            live_connection.close_entries(session, "unverified", withdraw=False, client_order_id=cid)
+    if session.stopping and not (session.interrupting or session.rewarming or state.again):
+        # It may have filled unheard since: the stop closes what it finds only if it still waits for the order.
+        state.again, state.first = True, state.first | dict.fromkeys(state.orders, float("-inf"))
+        state.orders = set()
     if session.mode not in ("run", "finish") or session.persistence_late:
         return
     if state.read is not None:
@@ -85,7 +108,7 @@ def tick(session, cache, now: float) -> None:
             return
         judge(session, cache)
     if session.stopping:
-        for cid in state.proven - state.orders:
+        for cid in list(state.proven):
             lose(session, cache.order(cid))
     waiting = {cid: times for cid, times in waiting.items() if cid not in state.proven}
     if not waiting:
@@ -93,7 +116,9 @@ def tick(session, cache, now: float) -> None:
     closed = session.stopping and not owned(cache.positions_open, session.manifest)
     due = [cid for cid, (since, _) in waiting.items()
            if (now - state.first[cid] >= APART_SECONDS if cid in state.first else now - since >= FIRST_SECONDS)]
-    if not (due or closed and not state.flat) or now - state.last < AGAIN_SECONDS:
+    # A read for the flat account alone must not hold back a round that is due soon, which reads it too.
+    soon = min(state.first[cid] + APART_SECONDS if cid in state.first else since + FIRST_SECONDS for cid, (since, _) in waiting.items())
+    if not (due or closed and not state.flat and soon - now > ROUND_SECONDS) or now - state.last < AGAIN_SECONDS:
         return
     orders, asked = [], []
     for cid in due:
@@ -117,7 +142,7 @@ def judge(session, cache) -> None:
         require_clock(snapshot)
         listed = {client for rows in live_refused.venue_orders(snapshot, session.manifest["symbols"]).values() for _, client in rows}
         differ = {row["symbol"] for row in live_connection.position_differences(snapshot, cache, session.manifest)}
-        state.flat = state.flat or closed and not any(venue_legs(snapshot).values())
+        state.flat = closed and not any(venue_legs(snapshot).values())
     except (Refusal, KeyError, TypeError, ValueError, ArithmeticError):
         return
     for cid, none in zip(asked, answers, strict=True):
@@ -133,8 +158,10 @@ def judge(session, cache) -> None:
 def lose(session, order) -> None:
     """Leave a proven order out of what the run waits for; an entry is journalled and told as one denied alone."""
     cid = str(order.client_order_id)
+    session.absent.proven.discard(cid)
     session.absent.orders.add(cid)
-    if not order.is_reduce_only:
+    if not order.is_reduce_only and cid not in session.absent.lost:
+        session.absent.lost.add(cid)
         session.group[:] = [found for found in session.group if str(found) != cid]  # it holds no other entry back
         live_connection.record_denial(session, order, NEVER_ARRIVED)
 
@@ -142,10 +169,15 @@ def lose(session, order) -> None:
 def lost_alone(session, order) -> bool:
     """At the bound of an unanswered order (Session.follow_submissions): whether it is an entry proven absent, which alone is
     lost. A stop or a close without an answer ends the run as before."""
-    if order.is_reduce_only or str(order.client_order_id) not in session.absent.proven:
+    if str(order.client_order_id) not in session.absent.proven or order.is_reduce_only:
         return False
     lose(session, order)
     return True
+
+
+def exit_status(session) -> int:
+    """Of a run that ended clean: a failure but when it failed for the silence of orders proven absent since (the owner, 2027-01-01)."""
+    return 1 if session.failed or session.absent.cause - session.absent.orders else 0
 
 
 def awaited(session, cache, pending: list) -> bool:
