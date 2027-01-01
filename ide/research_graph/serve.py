@@ -9,7 +9,7 @@ page's backtest, `/api/trial`, at a full ledger commit) and `market bars --timef
 daily bars (its backtest candles, `/api/bars`, whole UTC days at a market day, YYYY-MM-DD, on the market
 profile given or the active one), `market coverage` for the contracts the market directory holds bars of
 (`/api/market/local`) and `market state` for the market's newest day and files, so this module imports no product package but `shared.http` (and, through product.py, `shared.page_steps`). Product processes start only while
-the container's memory has room for their peak (`HEAVY` for a read of research data, `HISTORY` for `research history`,
+the container's memory has room for their peak (`GRAPH` for a graph, `HISTORY` for `research history`, `HEAVY` for another read of research data,
 `LIGHT` for a ledger head, status or line list), so a page's burst of reads fits it and further reads wait their turn; the kernel kills a product process
 before this server or the overview, and such a read is answered `OUT_OF_MEMORY`, which a page may ask again. While
 a page without `at` is open the head is read every `poll` seconds (a research mirror's from its controller, the
@@ -29,7 +29,7 @@ A head whose history does not continue the one read before (the old head is not 
 With --execution-plane (the release host) the graph, every read behind it and `/api/market/local` answer
 RESEARCH_ON_WORKSTATION. Nothing is written anywhere.
 
-The product's command line is `product.Product` (that module sets `HEAVY`, `HISTORY` and `LIGHT`) and what is held of
+The product's command line is `product.Product` (that module sets `GRAPH`, `HEAVY`, `HISTORY` and `LIGHT`) and what is held of
 the ledger is `hub.Hub` (that module sets `CACHED`, `KEPT` and `STATUS_SECONDS`); this module holds the routes, the
 forwarding and the checks.
 

@@ -1,5 +1,5 @@
 """The product as `ide.py serve` reaches it: its command line on one ledger and market profile (Product), each process
-started only while the container's memory leaves room for its peak (`HEAVY`, `HISTORY`, `LIGHT`), the refusal a command
+started only while the container's memory leaves room for its peak (`GRAPH`, `HEAVY`, `HISTORY`, `LIGHT`), the refusal a command
 prints, and a research mirror's head read from its controller."""
 from __future__ import annotations
 
@@ -21,11 +21,13 @@ from shared import page_steps
 
 
 RESEARCH = "/api/research/"
-# A product read's peak memory the kernel cannot reclaim, as the production Web container's OOM tables showed it: a read
-# of research data (graph, comparison, trial, bars) 430 MiB anon (2026-11-19), `research history` 767 MiB (2026-12-06,
-# #4821; two never run at once there). A ledger head, status or line list: a `ledger sql` holds 78 MiB at most.
-HEAVY, HISTORY = 450 * 2**20, 768 * 2**20
+# A product read's peak memory the kernel cannot reclaim. A graph's draw 781 MiB anon and kernel (2027-01-02, #6999: the
+# largest of six lines, 43 to 781; the version count does not predict it), with room for a line to grow; any other read
+# of research data (multiple testing, comparison, trial, bars) 336 MiB at most that day, 430 on 2026-11-19; `research history` 767
+# MiB (2026-12-06, #4821). A ledger head, status or line list: a `ledger sql` holds 78 MiB at most.
+GRAPH, HEAVY, HISTORY = 900 * 2**20, 450 * 2**20, 768 * 2**20
 LIGHT = 96 * 2**20
+PEAKS: dict[tuple[str, ...], int] = {("research", "graph"): GRAPH, ("research", "history"): HISTORY}
 LIGHT_READS = (("ledger", "sql"), ("ledger", "service"), ("line", "list"), ("market", "state"))
 # Room left for this server and the overview to grow past what they held when last measured.
 MARGIN = 64 * 2**20
@@ -99,7 +101,7 @@ def mirror_head(url: str) -> Callable[[], str]:
 class Product:
     """The product's command line on one ledger profile and a market profile (None: the active one), run with the
     product's own environment (`.venv`, which `uv sync` makes). A product process starts while the memory it may
-    reach (`HEAVY`, `HISTORY` for `research history`, or `LIGHT` for a light read) fits in what `memory` (the container's limit and what its processes
+    reach (`PEAKS` for a graph or `research history`, `LIGHT` for a light read, else `HEAVY`) fits in what `memory` (the container's limit and what its processes
     hold) leaves after `MARGIN` and the processes already running, or when none runs; the rest wait their turn, and
     the 600 s a process is given starts when it starts, so waiting changes neither an answer nor a refusal. What the
     container holds is read when no product process runs, so it is never a running read's memory. Each process
@@ -131,7 +133,7 @@ class Product:
 
     def run(self, *arguments: str) -> dict:
         argv = [str(self.root / ".venv" / "bin" / "python"), "-m", "cli.main", *arguments]
-        cost = LIGHT if arguments[:2] in LIGHT_READS and "--readings" not in arguments else HISTORY if arguments[:2] == ("research", "history") else HEAVY
+        cost = LIGHT if arguments[:2] in LIGHT_READS and "--readings" not in arguments else PEAKS.get(arguments[:2], HEAVY)
         self._start(cost)
         try:
             with subprocess.Popen(argv, cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:

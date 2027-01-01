@@ -943,7 +943,7 @@ class HttpTests(unittest.TestCase):
 STAND_IN = """import json, os, signal, sys, time
 from pathlib import Path
 what, mark = sys.argv[1], Path(sys.argv[-1])
-if sys.argv[1:3] == ["research", "history"]:  # held like any other read, priced as `research history`
+if what == "research":  # held like any other read, priced as the command named
     what = "hold"
     sys.argv[2] = sys.argv[3]
 if what == "hold":
@@ -1028,6 +1028,16 @@ class ProductReadsTests(unittest.TestCase):
         product = serve.Product(self.root, "copy", memory=lambda: (1536 * MiB, 444 * MiB))
         answers = self.burst(product, [("research", "history", str(n), str(self.marks)) for n in range(2)], 1)
         self.assertEqual(sorted(answer["read"] for answer in answers), ["0", "1"])
+
+    def test_a_graph_runs_beside_another_read_only_where_its_larger_peak_fits(self):
+        # #6999: a draw holds up to 781 MiB where a comparison holds 300; 1400 MiB has room for two comparisons, not for both.
+        for limit, together in ((1400, 1), (1600, 2)):
+            with self.subTest(limit=limit):
+                self.marks = Path(tempfile.mkdtemp())
+                product = serve.Product(self.root, "copy", memory=lambda: (limit * MiB, 100 * MiB))
+                reads = [("research", what, str(n), str(self.marks)) for n, what in enumerate(("graph", "comparison"))]
+                answers = self.burst(product, reads, together)
+                self.assertEqual(sorted(answer["read"] for answer in answers), ["0", "1"])
 
     def test_one_read_runs_at_a_time_when_the_container_has_no_room_for_one(self):
         product = serve.Product(self.root, "copy", memory=lambda: (1024 * MiB, 900 * MiB))
