@@ -13,7 +13,7 @@ from unittest import mock
 from nautilus_trader.common import SocketState
 from nautilus_trader.model import BarType, InstrumentId, OrderSide, OrderStatus, OrderType, PositionSide, Quantity, TimeInForce
 
-from engine import live, live_bars, live_commands as commands, live_connection, live_held, live_observation, live_session, live_settlement, live_source
+from engine import boundary, live, live_bars, live_commands as commands, live_comparison, live_connection, live_held, live_observation, live_session, live_settlement, live_source
 from engine.live_errors import LiveRefusal
 from engine.membership import Membership
 from engine.live_records import strategy_ids
@@ -86,11 +86,11 @@ class GateTests(unittest.TestCase):
                                                   {"symbol": SYMBOL, "positionSide": "SHORT", "positionAmt": "0"}],
                         orders=[], algo_orders=[{"symbol": SYMBOL, "algoId": 71, "actualOrderId": None}])
         with mock.patch("engine.live_venue.time.time_ns", return_value=snapshot["observed_ns"]):
-            self.assertEqual(live_connection.compare(snapshot, Cache([position], [stop]), self.session.manifest), {})
+            self.assertEqual(live_comparison.compare(snapshot, Cache([position], [stop]), self.session.manifest), {})
             # A triggered conditional order lists its actual order: either ID matches.
             triggered = dict(snapshot, algo_orders=[{"symbol": SYMBOL, "algoId": 70, "actualOrderId": 71}])
-            self.assertEqual(live_connection.compare(triggered, Cache([position], [stop]), self.session.manifest), {})
-            found = live_connection.compare(dict(snapshot, orders=[{"symbol": SYMBOL, "orderId": 5}]),
+            self.assertEqual(live_comparison.compare(triggered, Cache([position], [stop]), self.session.manifest), {})
+            found = live_comparison.compare(dict(snapshot, orders=[{"symbol": SYMBOL, "orderId": 5}]),
                                             Cache([], [stop, order(None, OrderStatus.SUBMITTED, self.strategy),
                                                        order("9", OrderStatus.FILLED, self.strategy, closed=True)]),
                                             self.session.manifest)
@@ -99,13 +99,13 @@ class GateTests(unittest.TestCase):
         self.assertEqual(found["in_flight"], {SYMBOL: ["O-None"]})
         self.assertNotIn("native_only", found)
         with mock.patch("engine.live_venue.time.time_ns", return_value=snapshot["observed_ns"]):
-            gone = live_connection.compare(dict(snapshot, algo_orders=[]), Cache([position], [stop]), self.session.manifest)
-            foreign = live_connection.compare(dict(snapshot, positions=[
+            gone = live_comparison.compare(dict(snapshot, algo_orders=[]), Cache([position], [stop]), self.session.manifest)
+            foreign = live_comparison.compare(dict(snapshot, positions=[
                 *snapshot["positions"], {"symbol": "ETHUSDT", "positionSide": "LONG", "positionAmt": "1"}]),
                 Cache([position], [stop]), self.session.manifest)
         self.assertEqual(gone, {"native_only": {SYMBOL: ["71"]}})
         with mock.patch("engine.live_venue.time.time_ns", return_value=snapshot["observed_ns"] + 31 * 10**9):
-            slow = live_connection.compare(snapshot, Cache([position], [stop]), self.session.manifest)
+            slow = live_comparison.compare(snapshot, Cache([position], [stop]), self.session.manifest)
         self.assertEqual(slow, {"observation": ["LIVE_OBSERVATION_STALE"]})  # read again; not a held reason
         self.assertEqual(foreign, {"foreign": ["LIVE_ACCOUNT_NOT_FLAT"]})
 
@@ -134,7 +134,7 @@ class GateTests(unittest.TestCase):
                 self.session.connection = live_connection.Connection()
                 snapshot = dict(self.snapshot, orders=[at_venue] if "orderId" in at_venue else [],
                                 algo_orders=[] if "orderId" in at_venue else [at_venue])
-                self.assertEqual(live_connection.compare(snapshot, Cache([], [held]), self.session.manifest), found)
+                self.assertEqual(live_comparison.compare(snapshot, Cache([], [held]), self.session.manifest), found)
                 live_connection.judge(self.session, Cache([], [held]), snapshot)
                 # What check_protection reads a stop's trigger from (#5482): regular orders only, not conditional ones.
                 self.assertEqual(self.session.matching, {"9"} if "orderId" in at_venue else set())
@@ -648,6 +648,62 @@ class GateTests(unittest.TestCase):
         self.assertEqual([row["socket"] for row in self.events() if row["event"] == "connection_lost"],
                          ["BINANCE user", "BINANCE user"])
 
+    def test_after_a_reconnect_a_bar_or_every_trading_contracts_mark_price_is_waited_for(self):
+        state, self.session.manifest["symbols"] = self.session.connection, [SYMBOL, "ETHUSDT", "SOLUSDT"]
+        observer, observe = SimpleNamespace(cache=Cache()), mock.patch.object(live_observation, "observe_account")
+        with mock.patch.object(live_connection.time, "monotonic", return_value=1000.0):
+            self.socket(SocketState.DISCONNECTED)
+            self.socket(SocketState.CONNECTED)
+        marks, state.last_compare = self.session.marks, 0.0
+        for marked, trading, expected in (
+                ({}, None, False),
+                ({SYMBOL: 1003.0, "ETHUSDT": 1003.0}, None, False),
+                ({SYMBOL: 1003.0, "ETHUSDT": 1003.0, "SOLUSDT": 999.0}, None, False),
+                ({SYMBOL: 1003.0, "ETHUSDT": 1003.0, "SOLUSDT": 1001.5}, None, False),  # perhaps queued before the drop
+                ({SYMBOL: 1003.0, "ETHUSDT": 1003.0, "SOLUSDT": 1003.0}, None, True),
+                ({SYMBOL: 1003.0, "ETHUSDT": 1003.0}, {SYMBOL, "ETHUSDT"}, True),
+                ({}, set(), False)):  # no contract trades: nothing shows that data comes
+            with self.subTest(marked=marked, trading=trading), observe as read:
+                marks.clear()
+                marks.update({symbol: (at, None) for symbol, at in marked.items()})
+                state.trading, state.last_compare, state.observation = None if trading is None else frozenset(trading), 0.0, None
+                self.assertEqual(live_connection.fed(self.session), expected)
+                live_connection.tick(self.session, observer, 1004.0)
+                self.assertEqual(read.called, expected)  # without them the first check waits
+                state.last_compare, state.observation = 0.0, None
+                live_connection.tick(self.session, observer, 1006.0)
+                self.assertTrue(read.called)  # but not for long
+        marks.clear()
+        state.trading, state.bar_since_reconnect = None, True
+        self.assertTrue(live_connection.fed(self.session))
+
+    def test_a_kline_due_since_a_drop_over_its_close_keeps_entries_closed_though_prices_come(self):
+        close = 30_000_000 * 60 * 10**9
+        source = SimpleNamespace(_runner_klines={"bars": {str(BAR), str(HOUR)}, "flows": set()})
+        with mock.patch.object(live_connection.time, "monotonic", return_value=1000.0):
+            self.socket(SocketState.DISCONNECTED)
+            self.socket(SocketState.CONNECTED)
+        self.session.sources = {SYMBOL: source}
+        self.session.marks[SYMBOL] = (1003.0, None)
+        for minute, hour, at, expected in (
+                (close, close, 35, True), (close - 60 * 10**9, close, 35, False), (close, close - 3600 * 10**9, 35, False),
+                (close, close, 61, False)):
+            source._runner_closes = {"came": {str(BAR): minute, str(HOUR): hour}}
+            with self.subTest(minute=minute, hour=hour, at=at), \
+                    mock.patch.object(live_connection.time, "time_ns", return_value=close + at * 10**9):
+                self.assertEqual(live_connection.fed(self.session), expected)
+                self.assertTrue(boundary.current(source, close + at * 10**9, lambda _: False))  # it sends none of a contract that does not trade
+
+    def test_a_read_begun_before_the_reconnect_is_not_the_first_of_the_two(self):
+        with mock.patch.object(live_connection.time, "monotonic", return_value=1000.0):
+            self.socket(SocketState.DISCONNECTED)
+            self.socket(SocketState.CONNECTED)
+        self.session.connection.bar_since_reconnect = True
+        with mock.patch.object(live_connection, "compare", return_value={}):
+            for begun, agreed in ((999, None), (1001, 1001 * 10**9)):
+                live_connection.judge(self.session, Cache(), dict(self.snapshot, monotonic_ns=begun * 10**9))
+                self.assertEqual(self.session.connection.agreed, agreed)
+
     def test_a_contract_not_trading_is_read_every_minute_and_reopens_after_two_agreeing_reads(self):
         def read(status, observed_ns):
             snapshot = json.loads(json.dumps(self.snapshot))
@@ -752,7 +808,7 @@ class GateTests(unittest.TestCase):
 
     def test_a_settlement_too_new_to_count_is_no_disagreement(self):
         cache, compared = Cache([self.phantom_position()]), []
-        with mock.patch.object(live_settlement, "prove"), mock.patch.object(live_connection, "require_clock"), \
+        with mock.patch.object(live_settlement, "prove"), mock.patch.object(live_comparison, "require_clock"), \
                 mock.patch.object(live_connection, "compare", side_effect=lambda *_: compared.append(1) or {}):
             for young, count in ((True, 0), (False, 1)):
                 self.session.settlement.young = young
@@ -943,7 +999,7 @@ class GateTests(unittest.TestCase):
         self.assertFalse(live_connection.rewarm_pending(self.session, cache))
         snapshot = dict(self.snapshot, positions=[], orders=[], algo_orders=[{"symbol": SYMBOL, "algoId": 71}])
         with mock.patch("engine.live_venue.time.time_ns", return_value=snapshot["observed_ns"]):
-            self.assertEqual(live_connection.compare(snapshot, cache, self.session.manifest), {})
+            self.assertEqual(live_comparison.compare(snapshot, cache, self.session.manifest), {})
 
     def test_a_held_read_that_is_not_flat_is_judged_and_a_failed_read_is_not(self):
         self.session.mode = "held"
@@ -1040,15 +1096,15 @@ class GateTests(unittest.TestCase):
                 {"symbol": SYMBOL, "positionSide": "SHORT", "positionAmt": "0"},
                 {"symbol": "ETHUSDT", "positionSide": "LONG", "positionAmt": "1"}]  # outside the run: not judged here
         manifest, cache = self.session.manifest, Cache([self.phantom_position()])
-        self.assertEqual(live_connection.position_differences(dict(self.snapshot, positions=held), cache, manifest), [])
-        gone = live_connection.position_differences(dict(self.snapshot, positions=[]), cache, manifest)
+        self.assertEqual(live_comparison.position_differences(dict(self.snapshot, positions=held), cache, manifest), [])
+        gone = live_comparison.position_differences(dict(self.snapshot, positions=[]), cache, manifest)
         self.assertEqual(gone, [{"symbol": SYMBOL, "venue": {"LONG": "0", "SHORT": "0"},
                                  "native": {"LONG": "0.002", "SHORT": "0"}}])
         other = SimpleNamespace(**{**vars(self.phantom_position()), "strategy_id": "EXTERNAL"})
-        self.assertEqual(live_connection.position_differences(dict(self.snapshot, positions=[]), Cache([other]),
+        self.assertEqual(live_comparison.position_differences(dict(self.snapshot, positions=[]), Cache([other]),
                                                               manifest), [])  # not the instance's own: `foreign`
         with self.assertRaises(KeyError):
-            live_connection.position_differences(dict(self.snapshot, positions=[{"symbol": SYMBOL}]), cache, manifest)
+            live_comparison.position_differences(dict(self.snapshot, positions=[{"symbol": SYMBOL}]), cache, manifest)
 
     def test_a_phantom_is_a_cache_position_while_binance_holds_nothing_at_all(self):
         cache = Cache([self.phantom_position()])
@@ -1067,7 +1123,7 @@ class GateTests(unittest.TestCase):
             return dict(self.snapshot, monotonic_ns=self.snapshot["monotonic_ns"] + seconds * 10**9)
 
         with mock.patch("engine.live_venue.time.time_ns", side_effect=lambda: self.snapshot["observed_ns"]), \
-                mock.patch.object(live_connection, "require_clock"):
+                mock.patch.object(live_comparison, "require_clock"):
             live_connection.judge(self.session, cache, read(0))
             self.assertFalse(self.session.venue_flat)
             live_connection.judge(self.session, cache, read(10))  # too soon: a fill in flight could still explain it
@@ -1093,7 +1149,7 @@ class GateTests(unittest.TestCase):
             answer = LiveRefusal("LIVE_ACCOUNT_UNAVAILABLE", "HTTP 503") if failed else \
                 dict(self.snapshot, monotonic_ns=self.snapshot["monotonic_ns"] + seconds * 10**9)
             with mock.patch.object(live_observation, "observed_account", side_effect=[answer]), \
-                    mock.patch.object(live_connection, "require_clock"):
+                    mock.patch.object(live_comparison, "require_clock"):
                 live_connection.tick(self.session, observer, seconds)
             return self.session.venue_flat
 
@@ -1618,12 +1674,12 @@ class GateTests(unittest.TestCase):
         snapshot["symbols"] = {**snapshot["symbols"], "ETHUSDT": {**snapshot["symbols"][SYMBOL], "config": [
             {**snapshot["symbols"][SYMBOL]["config"][0], "symbol": "ETHUSDT"}]}}
         with mock.patch("engine.live_venue.time.time_ns", return_value=snapshot["observed_ns"]):
-            agreed = live_connection.compare(snapshot, Contracts([position(ids["ETHUSDT"], eth)], [stop]),
+            agreed = live_comparison.compare(snapshot, Contracts([position(ids["ETHUSDT"], eth)], [stop]),
                                              self.session.manifest)
             # The BTCUSDT instance holding the ETHUSDT position is not the run's ETHUSDT position.
-            crossed = live_connection.compare(snapshot, Contracts([position(ids[SYMBOL], eth)], [stop]),
+            crossed = live_comparison.compare(snapshot, Contracts([position(ids[SYMBOL], eth)], [stop]),
                                               self.session.manifest)
-            unknown = live_connection.compare(dict(snapshot, orders=[{"symbol": "ETHUSDT", "orderId": 5}]),
+            unknown = live_comparison.compare(dict(snapshot, orders=[{"symbol": "ETHUSDT", "orderId": 5}]),
                                               Contracts([position(ids["ETHUSDT"], eth)], [stop]), self.session.manifest)
         self.assertEqual(agreed, {})
         self.assertEqual(crossed["foreign"], ["P-ETHUSDT-PERP.BINANCE"])

@@ -41,12 +41,7 @@ def kline_lost(session, source) -> None:
     contract that Binance does not list as TRADING, or whose minutes stopped too, has none to send (engine.boundary.lost).
     Each is journalled once."""
     state = session.connection
-
-    def trades(iid: str) -> bool:
-        symbol = symbol_of(iid)
-        return not (symbol in state.halted or symbol in session.settlement.ended or
-                    state.trading is not None and symbol not in state.trading)
-    for kind, _, came, due in boundary.lost(source, trades):
+    for kind, _, came, due in boundary.lost(source, lambda iid: live_connection.trades(session, symbol_of(iid))):
         if state.bars.get((source._live_symbol, kind), -1) >= due - MILLISECOND_NS:
             continue  # it came; a flat run after a gap hands the source no bar
         if (kind, due) in state.lost:

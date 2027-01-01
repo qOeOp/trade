@@ -20,7 +20,9 @@ positions and the Observer can still stop.
 
 Entries reopen only when every socket is connected again and two comparisons of the venue (REST) with the native cache,
 COMPARE_SPACING_SECONDS apart, both agree: the strategy's positions and open orders, the account modes, nothing foreign,
-and a live bar received since the reconnect with no bar missing. Native reconciliation (open orders every 18 s,
+and no bar missing, with a live bar received since the reconnect or a mark price, which Binance pushes every second,
+from every contract that trades (fed; the owner, 2027-01-01; #6704): the next bar ends the wait of an entry decided on
+the one before it. Native reconciliation (open orders every 18 s,
 positions every 20 s) repairs what a reconnect's replay misses; two agreeing reads a cycle apart are the barrier rc7 does
 not provide. Orders at the venue the cache does not know are canceled at once with every order on the contract, and
 entries stay closed for the rest of the run, as they do after a missing bar. An order the cache knows may have changed
@@ -39,21 +41,24 @@ import re
 import time
 from typing import Any
 
-from nautilus_trader.model import ClientId, OrderStatus, PositionSide, TimeInForce
+from nautilus_trader.model import ClientId, TimeInForce
 from nautilus_trader.common import SocketState
 from nautilus_trader.trading import Strategy
 
-from engine import delisting, live_observation, live_refused, live_settlement, protection
+from engine import boundary, delisting, live_observation, live_refused, live_settlement, protection
+from engine.live_comparison import compare, disputed, settle_stale
 from engine.live_errors import LiveRefusal as Refusal
 from engine.config import symbol_of
 from engine.live_records import contract as contract_id, journal, keep, owned, pending_orders, strategy_ids
-from engine.live_venue import require_account_mode, require_clock, require_flat, require_own_symbol, venue_legs
+from engine.live_venue import require_flat
 from engine.live_observation import GTD_SENT_NS, expired, in_time
 from engine.order_rules import native_cache, unclosed
 from engine.realtime import RENEW_AFTER_SECONDS, RENEW_SECONDS
 
 COMPARE_SPACING_SECONDS = 31  # while reads are answered, a native check of positions (20 s) and of open orders (18 s) falls between
 COMPARE_RETRY_SECONDS = 10
+MARK_QUEUE_SECONDS = 2  # a mark price handed on this soon after a reconnect may have come before the drop
+MARK_WAIT_SECONDS = 6  # the first comparison waits this long for the mark prices: without them it has to be made again
 PERIODIC_SECONDS = 300
 LOST_SECONDS = 60  # a socket down this long is a notice (design §3.7)
 HELD_SECONDS = 600  # entries held closed this long by a failing check is a notice (design §3.2.4)
@@ -68,8 +73,6 @@ PHANTOM_READS = 10  # flat reads that end a phantom however many failed between 
 ORPHAN_NS = 600 * 10**9  # flat after a missing bar, reduce-only orders still at Binance this long: a notice
 ORPHAN_SLACK_NS = COMPARE_RETRY_SECONDS * 10**9  # reads PERIODIC_SECONDS apart land a little early or late
 HOLD_NS = 60_000_000_000  # an entry is held unsent at most this long after its decision
-# Native order states whose venue state may still be changing; a comparison seeing one is not yet consistent.
-IN_FLIGHT = frozenset({OrderStatus.SUBMITTED, OrderStatus.PENDING_UPDATE, OrderStatus.PENDING_CANCEL})
 
 
 @dataclass
@@ -358,24 +361,6 @@ def rewarm(session) -> None:
     session.begin_stop("rewarming")
 
 
-def position_differences(snapshot: dict, cache, manifest: dict) -> list[dict]:
-    """The contracts of the run on which Binance's positions per side differ from the instance's own in the native
-    cache. A read whose position rows cannot be judged raises KeyError, TypeError, ValueError or ArithmeticError."""
-    strategies = strategy_ids(manifest)
-    legs = venue_legs(snapshot)
-    venue = {symbol: {side: legs.get((symbol, side), Decimal(0)) for side in ("LONG", "SHORT")} for symbol in strategies}
-    found = []
-    for symbol, strategy in strategies.items():
-        native = {"LONG": Decimal(0), "SHORT": Decimal(0)}
-        for position in cache.positions_open(instrument_id=contract_id(symbol)):
-            if position.strategy_id == strategy:
-                native["LONG" if position.side == PositionSide.LONG else "SHORT"] += position.quantity.as_decimal()
-        if venue[symbol] != native:
-            found.append({"symbol": symbol, "venue": {side: str(value) for side, value in venue[symbol].items()},
-                          "native": {side: str(value) for side, value in native.items()}})
-    return found
-
-
 def entry_differences(session, snapshot: dict) -> dict:
     """compare's `positions`, `stale_orders` and `unknown_orders` for an entry's own account read
     (engine.live_commands.dispatch_entry): an entry is not sent while Binance's positions differ from the native cache's
@@ -413,71 +398,6 @@ def venue_flat_exit(session, cache, snapshot: dict) -> None:
     session.venue_flat = True
     session.event("venue_flat", strict=False, observation=observation, native_positions=True)
     session.begin_stop("venue_flat")
-
-
-def compare(snapshot: dict, cache, manifest: dict) -> dict:
-    """What the venue's REST read and the native cache disagree on, contract by contract; empty when they agree.
-    `unknown_orders` maps each contract to the venue's orders on it the cache does not know; `stale_orders`, to those
-    it knows only as a closed order's or by a former ID (the read may be older than the cache)."""
-    found: dict = {}
-    strategies = strategy_ids(manifest)
-    for check, name in ((require_account_mode, "account_mode"), (require_own_symbol, "foreign"),
-                        (lambda read, _: require_clock(read), "clock")):
-        try:
-            check(snapshot, manifest)
-        except Refusal as exc:
-            # A slow or incomplete read says nothing about the account: the check reads again.
-            transient = exc.code in {"LIVE_OBSERVATION_STALE", "LIVE_ACCOUNT_RESPONSE"}
-            found.setdefault("observation" if transient else name, []).append(exc.code)
-    try:
-        differences = position_differences(snapshot, cache, manifest)
-        at_venue = live_refused.venue_orders(snapshot, strategies)
-    except (KeyError, TypeError, ValueError, ArithmeticError):
-        return {"response": ["LIVE_ACCOUNT_RESPONSE"]}
-    if differences:
-        found["positions"] = differences
-    for symbol, strategy in strategies.items():
-        instrument = contract_id(symbol)
-        for position in cache.positions_open(instrument_id=instrument):
-            if position.strategy_id != strategy:
-                found.setdefault("foreign", []).append(str(position.id))
-        ids: set[str] = set()  # of working orders
-        in_flight: set[str] = set()  # in-flight orders' venue and client IDs (one may have no venue ID yet)
-        for order in unclosed(cache, {"instrument_id": instrument}):
-            current = None if order.venue_order_id is None else str(order.venue_order_id)
-            if order.status == OrderStatus.INITIALIZED:
-                continue
-            if order.status in IN_FLIGHT or current is None:
-                in_flight.update({str(order.client_order_id), current or ""} - {""})
-                found.setdefault("in_flight", {}).setdefault(symbol, []).append(str(order.client_order_id))
-                continue
-            if order.strategy_id != strategy:
-                found.setdefault("foreign", []).append(str(order.client_order_id))
-            ids.add(current)
-        former: set[str] | None = None  # closed orders', and every order's former ones: read only for an unmatched row
-        for row, client in at_venue[symbol]:
-            if row & ids or row & in_flight or client in in_flight:
-                continue
-            if former is None:  # Cache.orders builds each order the run ever sent on the contract
-                former = set()
-                for order in cache.orders(instrument_id=instrument):
-                    former.update(map(str, order.venue_order_ids))
-                    if order.is_closed and order.venue_order_id is not None:
-                        former.add(str(order.venue_order_id))
-            found.setdefault("stale_orders" if row & former else "unknown_orders", {}).setdefault(
-                symbol, []).append(sorted(row))
-        missing = sorted(ids - set().union(*(row for row, _ in at_venue[symbol])))
-        if missing:
-            found.setdefault("native_only", {})[symbol] = missing
-    return found
-
-
-def disputed(found: dict) -> set[str] | None:
-    """The contracts a disagreement is about; None when any of it is about the read or the account."""
-    by_contract = [found.get(name, {}) for name in ("in_flight", "native_only", "stale_orders")]
-    if len(found) > sum(map(bool, by_contract)) + ("positions" in found):
-        return None
-    return {row["symbol"] for row in found.get("positions", ())}.union(*by_contract)
 
 
 def tick(session, observer, now: float) -> None:
@@ -543,7 +463,8 @@ def tick(session, observer, now: float) -> None:
     interval = live_settlement.pace(session) if session.settlement.awaited else \
         (COMPARE_RETRY_SECONDS if state.agreed is None or not checking else COMPARE_SPACING_SECONDS) \
         if checking or state.suspect else CONTRACT_SECONDS if state.halted else PERIODIC_SECONDS
-    if now - state.last_compare >= interval or not all(refused.flat for refused in session.refused_closes.values()):
+    unfed = state.reconnected is not None and now - state.reconnected < MARK_WAIT_SECONDS and not fed(session)
+    if now - state.last_compare >= interval and not unfed or not all(refused.flat for refused in session.refused_closes.values()):
         state.last_compare = now
         state.observation = live_observation.observe_account(session, "compare")
     elif not state.closed:
@@ -609,19 +530,6 @@ def contract(session, snapshot: dict) -> None:
     deny_scheduled(session)
 
 
-def settle_stale(state: Connection, found: dict) -> None:
-    """A stale order that the previous complete read already showed was not changing then: it is an unknown one. One read
-    runs at a time, so this one began after the previous was judged."""
-    if "response" in found:
-        return  # says nothing about orders
-    previous, state.stale_orders = state.stale_orders, found.pop("stale_orders", {})
-    for symbol, rows in state.stale_orders.items():
-        before = {identity for row in previous.get(symbol, ()) for identity in row}
-        for row in rows:
-            name = "unknown_orders" if before.intersection(row) else "stale_orders"
-            found.setdefault(name, {}).setdefault(symbol, []).append(row)
-
-
 def missing_orders(session, cache, found: dict) -> None:
     """The run's working orders that two complete reads in a row did not list (#6603): an order that ended while the user
     stream was down stays accepted in the cache, as rc7's open-order check passes over what it misses. Such a stop no
@@ -654,6 +562,25 @@ def missing_orders(session, cache, found: dict) -> None:
                 Strategy.query_order(session.owner(strategies[symbol]), order)
 
 
+def trades(session, symbol: str) -> bool:
+    """Whether Binance still sends prices of the contract, as far as its lists and reads have shown."""
+    state = session.connection
+    return not (symbol in state.halted or symbol in session.settlement.ended or
+                state.trading is not None and symbol not in state.trading)
+
+
+def fed(session) -> bool:
+    """The market's data came again since the last reconnect: a bar, whose gap would show (engine.live_bars), or, while no
+    kline due by now is missing, a mark price of every contract that trades."""
+    state = session.connection
+    if state.reconnected is None or state.bar_since_reconnect:
+        return True
+    symbols = [symbol for symbol in session.manifest["symbols"] if trades(session, symbol)]
+    return bool(symbols) and all(symbol in session.marks and session.marks[symbol][0] > state.reconnected + MARK_QUEUE_SECONDS
+                                 for symbol in symbols) and all(
+        boundary.current(source, time.time_ns(), lambda iid: trades(session, symbol_of(iid))) for source in session.sources.values())
+
+
 def judge(session, cache, snapshot: dict) -> None:
     state = session.connection
     live_refused.settle_refused(session, cache, snapshot)
@@ -670,8 +597,8 @@ def judge(session, cache, snapshot: dict) -> None:
     settle_stale(state, found)
     missing_orders(session, cache, found)
     live_refused.unlisted_stops(session, cache, snapshot, found)
-    if state.reconnected is not None and not state.bar_since_reconnect:
-        found.setdefault("bars", []).append("no bar since the reconnect")
+    if not fed(session):
+        found.setdefault("bars", []).append("no bar since the reconnect, nor a mark price of every contract")
     rewarming = rewarm_pending(session, cache)
     checking = bool(state.closed) and set(state.closed) <= RECOVERABLE or rewarming
     observation = None
@@ -686,6 +613,8 @@ def judge(session, cache, snapshot: dict) -> None:
         orphans(session, cache, snapshot["monotonic_ns"])
         if not checking:
             return
+        if state.reconnected is not None and snapshot["monotonic_ns"] < state.reconnected * 10**9:
+            return  # begun before the connection was back: not one of the two
         if state.agreed is None:
             state.agreed = snapshot["monotonic_ns"]
         elif snapshot["monotonic_ns"] - state.agreed >= (COMPARE_SPACING_SECONDS - 1) * 1_000_000_000:

@@ -139,6 +139,13 @@ def latest(source, bar_type) -> int | None:
     return _state(source)["came"].get(str(bar_type))
 
 
+def current(source, now: int, trades: Callable[[str], bool]) -> bool:
+    """Whether every kline the source subscribed to that closed by `now` has come, of the contracts that trade (`lost`)."""
+    return all((latest(source, kind) or -1) >= now // (step := warmup.period_ns(period)) * step
+               for kind in strategy_runtime.klines_of(source)["bars"]
+               if (period := parts(kind)[1]) and trades(str(parts(kind)[0])))
+
+
 def missed(source) -> dict[str, int]:
     """Paper's (engine.paper_klines): bar type -> the latest close of a longer kline the source decided without, until it is
     handed that one or a later one."""
