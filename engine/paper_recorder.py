@@ -133,7 +133,7 @@ class Recorder(DataActor):
         iid = str(bar.bar_type.instrument_id)
         missing = bar_gap(self.last_bar.get(iid), bar.ts_event)
         if missing:
-            paper_journal.journal("data_gap", instrument_id=iid, missing_bars=missing, after_ts=self.last_bar[iid],
+            paper_journal.market("data_gap", instrument_id=iid, missing_bars=missing, after_ts=self.last_bar[iid],
                     before_ts=bar.ts_event)
         self.last_bar[iid] = bar.ts_event
         paper_journal.MARKET.bar(bar)
@@ -170,7 +170,7 @@ class Recorder(DataActor):
             record = {"instrument_id": iid, "settlement_ns": settled.ts_event, "stream_rate": str(settled.rate),
                       "mark": str(mark[1]) if mark else None, "mark_ts": mark[0] if mark else None,
                       "positions": positions}
-            paper_journal.journal("funding_settlement", **record)
+            paper_journal.market("funding_settlement", **record)
 
     def _check_terms(self) -> None:
         """TERMS_CHANGED: each loaded contract has the market's terms and the rates its leverage is set from."""
@@ -274,6 +274,7 @@ class Recorder(DataActor):
     def on_stop_timer(self, _event):
         session = paper_journal.SESSION
         paper_journal.record_kline_events()
+        paper_journal.flush()
         self._protection()
         if not paper_journal.STOP.is_set():
             try:

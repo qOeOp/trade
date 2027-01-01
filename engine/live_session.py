@@ -186,6 +186,7 @@ class Session:
         if event in {"clean_stop", "reconciled_flat"} and (
                 self.persistence_failed or self.journal_failed or self.connection_failed):
             raise Refusal("LIVE_JOURNAL_UNAVAILABLE", "failed persistence cannot publish a clean terminal event")
+        self.evidence.flush()
         try:
             row = {"event": event, "run_id": self.manifest["run_id"], "observed_ns": time.time_ns(), **fields}
             with (self.output / "events.jsonl").open("ab+") as stream:
