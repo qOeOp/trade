@@ -1,0 +1,4 @@
+- Fixed — Live: a run can be reconciled while another retained run's records, or a stray file in the Live directory, cannot be read; starting or checking a run, and saving or removing a key, are refused then as before (#6949). Those read the retained runs once, not twice (#6970).
+- Fixed — Live: a daily comparison the host has no memory for no longer reads the run's whole journal into the Live control (#6950).
+- Fixed — Live: the daily Telegram summary is sent for the day a run ended flat with a journal that cannot be read, when no other run was active that day (#6951).
+- Fixed — Live: a chart's kline that Binance sends incomplete or unreadable is refused (`LIVE_ACCOUNT_RESPONSE`), not kept and shown (#6953).

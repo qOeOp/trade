@@ -108,27 +108,27 @@ def _append(root: Path, environment: str, event: str, credential_ref: str) -> No
 UNRESOLVED = "an active or unresolved execution still requires its credentials"
 
 
-def _runs(root: Path, environment: str | None = None) -> list[tuple[str, Path, dict, list[dict], str]]:
-    """Each retained run of this version with its prepared credential reference (state.earlier: no other is read); of
-    `environment` only when given."""
+Run = tuple[str, Path, dict, list[dict], str]
+
+
+def _runs(root: Path, *, only: str | None = None) -> list[Run]:
+    """Each retained run of this version with its prepared credential reference (state.earlier: no other is read), or
+    the one named `only` whatever else runs/ holds."""
     result = []
     try:
-        for item in state.retained(root):
-            run_dir, manifest = runs.ownership_manifest(root, item.name)
+        for name in [item.name for item in state.retained(root)] if only is None else {only} & {*state.listed(root)}:
+            run_dir, manifest = runs.ownership_manifest(root, name)
             events = runs.host_events(run_dir)
             prepared = [row for row in events if row.get("event") == "prepared"]
             if len(prepared) != 1:
                 raise ValueError
-            credential_ref = _ref(prepared[0].get("credential_ref"))
-            if environment is not None and manifest["config"]["environment"] != environment:
-                continue
-            result.append((item.name, run_dir, manifest, events, credential_ref))
+            result.append((name, run_dir, manifest, events, _ref(prepared[0].get("credential_ref"))))
     except (OSError, ValueError, KeyError, TypeError, LiveRefusal):
         raise state.fail("LIVE_CREDENTIAL_BUSY", "retained Live execution ownership is unknown") from None
     return result
 
 
-def _in_use(root: Path, item: tuple[str, Path, dict, list[dict], str], active: str | None) -> bool:
+def _in_use(root: Path, item: Run, active: str | None) -> bool:
     run_id, directory, manifest, rows, _ = item
     if active == run_id:
         return True
@@ -156,11 +156,11 @@ def _require_idle(root: Path, environment: str, *, credential_ref: str | None = 
     blocking = None
     try:
         active = runs.active_run(root)
-        if active is not None and active not in {item[0] for item in _runs(root)}:
+        retained = _runs(root)
+        if active is not None and active not in {item[0] for item in retained}:
             raise ValueError
-        retained = _runs(root, environment)
         for item in retained:
-            if credential_ref is not None and item[4] != credential_ref:
+            if item[2]["config"]["environment"] != environment or credential_ref is not None and item[4] != credential_ref:
                 continue
             if _in_use(root, item, active):
                 blocking = item
@@ -171,13 +171,14 @@ def _require_idle(root: Path, environment: str, *, credential_ref: str | None = 
         raise state.fail("LIVE_CREDENTIAL_BUSY", UNRESOLVED)
 
 
-def _require_known(root: Path) -> None:
-    """Every retained run and the account slot read whole: a new effect never proceeds beside unknown ownership."""
+def _require_known(root: Path) -> list[Run]:
+    """Every retained run, they and the account slot read whole: a new effect never proceeds beside unknown ownership."""
     try:
-        retained = {item[0] for item in _runs(root)}
+        retained = _runs(root)
         active = runs.active_run(root)
-        if active is not None and active not in retained:
+        if active is not None and active not in {item[0] for item in retained}:
             raise ValueError
+        return retained
     except (OSError, ValueError, KeyError, TypeError, LiveRefusal):
         raise state.fail("LIVE_CREDENTIAL_BUSY", UNRESOLVED) from None
 
@@ -202,7 +203,7 @@ def _listing(root: Path, environment: str) -> list[dict]:
     if not rows:
         return []
     current = _current(rows)
-    retained = _runs(root, environment)
+    retained = [item for item in _runs(root) if item[2]["config"]["environment"] == environment]
     removed = {row["credential_ref"] for row in rows if row["event"] == "removed"}
     return [{"credential_ref": row["credential_ref"], "observed_ns": str(row["observed_ns"]),
              "selected": current == row["credential_ref"], "removed": row["credential_ref"] in removed,
@@ -289,14 +290,14 @@ def prepare_path_locked(root: Path, environment: str, expected_ref: str) -> Path
 def run_path_locked(root: Path, run_id: str, mode: str) -> Path:
     if mode not in MODES:
         raise state.fail("LIVE_MODE", "unknown Live operation")
-    matches = [item for item in _runs(root) if item[0] == run_id]
+    # A reconciliation takes no new effect: it reads its own run, whatever became of the others.
+    matches = [item for item in (_runs(root, only=run_id) if mode == "reconcile" else _require_known(root))
+               if item[0] == run_id]
     if len(matches) != 1:
         raise state.fail("LIVE_CREDENTIAL_UNMANAGED", "this run has no managed credential version")
     runs.read_manifest(root, run_id)  # the run itself needs its declared inputs whole
     credential_ref, environment = matches[0][4], matches[0][2]["config"]["environment"]
     rows = events_locked(root, environment)
-    if mode != "reconcile":
-        _require_known(root)
-        if _current(rows) != credential_ref:
-            raise state.fail("LIVE_CREDENTIAL_CHANGED", "the selected credential changed; prepare the run again")
+    if mode != "reconcile" and _current(rows) != credential_ref:
+        raise state.fail("LIVE_CREDENTIAL_CHANGED", "the selected credential changed; prepare the run again")
     return _require_present(root, environment, credential_ref, rows)

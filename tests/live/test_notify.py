@@ -462,6 +462,7 @@ class Sending(Base):
             with self.subTest(found["host"], evidence=found["evidence"]):
                 self.assertEqual(notify.summary([found, flat], "2026-11-09").splitlines()[-2:],
                                  [f"Open positions (no recorded close): {held}", count])
+                self.assertEqual(bool(notify.summary([found], "2026-11-09")), count == fills, "alone (#6951)")
 
     def test_a_demo_run_is_named_demo_and_summarised_apart_from_the_real_account(self):
         demo = {"config": {"environment": "demo"}}

@@ -101,4 +101,6 @@ def active(run: dict, day: str) -> bool:
     times = [timestamp(minute) for minute, _ in minutes or []]
     times += [timestamp(row.get("observed_ns")) for row in run.get("restarts") or []]
     times.append(timestamp((run.get("terminal") or {}).get("observed_ns")))
+    if _ended_unread(run, day):  # its lifecycle's last row, its archive, tells the day it ended
+        times.append(timestamp(_evidence(run, "lifecycle").get("observed_ns")))
     return day in (run.get("daily_fills") or {}) or any(type(ns) is int and native_reports.utc_day(ns) == day for ns in times)
