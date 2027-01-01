@@ -16,8 +16,7 @@ component, id, proof or remedy.
   reproduction; the probe's source, and the refuter's, in a collapsed block without local paths); reach (who,
   doing what in normal use, meets it); consumer and decision; action (`fix`, `remove`, `skill`, `authority`, `measure`);
   cost already paid, with its evidence (`none`, `minutes`, `hours`, `wrong output`; `unknown` when not measured),
-  and what it could cost, apart; a required line `Source / lens: SOURCE (ITEM)` on every `agent-finding` issue (so `scan`
-  does not count it as `unread`), SOURCE one of `doctor`, `attach`, `user`,
+  and what it could cost, apart; a line `Source / lens: SOURCE (ITEM)`, SOURCE one of `doctor`, `attach`, `user`,
   `user-bot` and ITEM the `lenses.md` item that found it or, for the last two, should have (`scan` counts them; the
   user's bot writes `Source / lens: user-bot`, without one).
 - Minor findings are one issue per audit, titled so. A finding with no reach written is minor.

@@ -21,7 +21,7 @@ The steps of a themed or full audit that a focused diagnosis skips.
    product makes) gets one more down every other path into the same state (cancel,
    market exit, close, warm-up, restart). Suspects of yours still open after the
    passes you probe yourself; no agent is briefed with them.
-5. **Challenge quiet choices.** Each full or slimming audit takes several choices that raised no alarm, beside the
+5. **Challenge quiet choices.** Each full, slimming or architecture audit takes several choices that raised no alarm, beside the
    first passes. A fresh sub-agent designs from the need before reading the code; a run on a scratch copy measures
    the difference. Verdict: keep (with the premise whose failure reopens it), change, remove, or cannot tell. The
    `docs/plans/doctor/index.zh.md` list is challenged only when its stated reason fails.
