@@ -470,7 +470,7 @@ Binance ban that also refuses the deletion of the listen key still ends the run 
 | any other start of an armed run | refused `LIVE_COLD_RESTART` |
 
 A start again reads the account first and checks the clock. On a flat account it then reads every contract's commission, which
-takes minutes with 69 contracts or more, and the account once more. It checks the account modes (`resuming`), builds the source,
+takes minutes with 68 contracts or more, and the account once more. It checks the account modes (`resuming`), builds the source,
 warms up and trades. One that holds or finishes a stop reads no commission.
 With anything open it **holds** (`resuming` with `held`): no source, no entries, the account read every 30 seconds (sooner while a settlement is awaited) until it is
 flat (its stops, or a close at Binance); then that start ends (`venue_flat_while_held`, exit 3) and the next one trades. STOP

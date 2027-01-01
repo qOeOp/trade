@@ -201,7 +201,7 @@ class AbsentTests(unittest.TestCase):
         for known, rows, expected in ((None, [other], True), ({"orderId": 1}, [], False), (None, [{"clientOrderId": name}], False),
                                       (None, [other] * 1000, None), (None, {"code": 1}, None), (None, [{}], None)):
             with self.subTest(rows=str(rows)[:40], known=known), mock.patch.object(
-                    reader, "_read", side_effect=lambda path, _: known if path == "/fapi/v1/order" else rows):
+                    reader, "_read", side_effect=lambda path, *_: known if path == "/fapi/v1/order" else rows):
                 if expected is None:
                     self.assertRaises(LiveRefusal, reader.holds_none, "BTCUSDT", name, False, 10**12)
                 else:
