@@ -24,7 +24,7 @@ import urllib.request
 
 from engine import binance_ban, rest_pace
 from engine.contract_terms import terms_changed, venue_inactive, venue_terms
-from engine.live_errors import LiveRefusal as Refusal
+from engine.live_errors import EntryRefusal, LiveRefusal as Refusal
 
 CLOCK_AHEAD_MS = 1000  # The venue's own limit.
 CLOCK_BEHIND_MS = 2500  # Half of the 5000 ms recvWindow that native requests use, leaving the rest for transit.
@@ -414,7 +414,9 @@ def require_admission(snapshot: dict, manifest: dict, budget: Decimal | None, *,
     whose status, terms and minimum size are checked: every contract of the run by default, an entry's own for an
     entry (the user, 2026-11-13). `first` is the USDT wallet of the run's first arming: a refusal on the floor names
     what is gone since. `terms` are the terms each contract is held to: the market's at the run's market day by default,
-    which it traded on when it was armed, or those a start has loaded (engine.contract_terms.loaded_terms)."""
+    which it traded on when it was armed, or those a start has loaded (engine.contract_terms.loaded_terms).
+    The floor and a contract's minimum size are refused last (EntryRefusal), once nothing else is found: they cost
+    a running run its entry alone."""
     from engine.order_rules import ENTRY_EQUITY_MULTIPLE  # Nautilus: only the runner admits, the control never
     require_account_mode(snapshot, manifest)
     try:
@@ -445,15 +447,15 @@ def require_admission(snapshot: dict, manifest: dict, budget: Decimal | None, *,
             raise Refusal("LIVE_ACCOUNT_RESPONSE", "the venue did not report a finite USDT available balance")
         if usdt["marginAvailable"] is not True:
             raise Refusal("LIVE_ACCOUNT_MODE", "the venue does not report USDT as usable margin (marginAvailable)")
-        cash = min(wallet, available) if flat else wallet
-        if cash < budget:
-            gone = f"; the wallet is down {first - wallet} USDT since the run's first arming with {first}" \
-                if first is not None and wallet < first else ""
-            raise Refusal("LIVE_FUNDS", f"the run's cash floor, {budget} USDT, exceeds the USDT wallet, {wallet}"
-                          + (f", or its available balance, {available}" if flat else "") + gone)
         equity = wallet + Decimal(usdt["unrealizedProfit"])
         if not equity.is_finite():
             raise Refusal("LIVE_ACCOUNT_RESPONSE", "the venue did not report a finite USDT unrealized result")
+        small, cash = None, min(wallet, available) if flat else wallet
+        if cash < budget:
+            gone = f"; the wallet is down {first - wallet} USDT since the run's first arming with {first}" \
+                if first is not None and wallet < first else ""
+            small = EntryRefusal("LIVE_FUNDS", "entry_wallet_low", f"the run's cash floor, {budget} USDT, exceeds the USDT wallet, {wallet}"
+                                 + (f", or its available balance, {available}" if flat else "") + gone, equity)
         for symbol in manifest["symbols"] if symbols is None else symbols:
             details = snapshot["symbols"][symbol]
             row = details["instrument"]
@@ -471,12 +473,14 @@ def require_admission(snapshot: dict, manifest: dict, budget: Decimal | None, *,
             if not mark.is_finite() or mark <= 0:
                 raise Refusal("LIVE_ACCOUNT_RESPONSE", f"the venue did not report a positive mark price of {symbol}")
             if max(minimum, lot * mark) > ENTRY_EQUITY_MULTIPLE * equity:
-                raise Refusal("LIVE_MINIMUM_SIZE", f"the venue minimum of {symbol} exceeds the entry limit of 3 times "
-                                                   "USDT equity")
+                small = small or EntryRefusal("LIVE_MINIMUM_SIZE", "entry_minimum_too_large",
+                                              f"the venue minimum of {symbol} exceeds the entry limit of 3 times USDT equity", equity)
         if flat:
             require_flat(snapshot)
         else:
             require_own_symbol(snapshot, manifest)
+        if small:
+            raise small
         return equity
     except Refusal:
         raise

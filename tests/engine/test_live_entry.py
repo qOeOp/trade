@@ -994,9 +994,10 @@ class NativeEntryTests(unittest.TestCase):
         entry, stop = self.engine.cache.order(self.owned_position().opening_order_id), self.stop()
         said = live_source_runtime.NOT_TAKEN + "Binance error {} (HTTP 400): x"
         alone = {said.format(code): detail for code, detail in (
-            (-2019, "entry_margin_insufficient"), (-2021, "entry_trigger_passed"), (-4142, "entry_trigger_passed"), (-5022, "entry_would_trade"))}
+            (-2019, "entry_margin_insufficient"), (-2021, "entry_trigger_passed"), (-4142, "entry_trigger_passed"), (-5022, "entry_would_trade"), (-4016, "entry_price_outside_band"),
+            (-4131, "entry_counterparty_outside_band"), (-2027, "entry_over_position_limit"), (-4164, "entry_under_minimum"))}
         for order, reason, ends in (*((entry, reason, False) for reason in alone), *((stop, reason, True) for reason in alone),
-                                    (entry, said.format(-4131), True), (entry, said.format(-20211), True),
+                                    *((entry, said.format(code), True) for code in (-4024, -2014, -2015, -1022, -4061, -2023, -20211, -41640)),
                                     (entry, "Order would immediately trigger.", True),  # not known to be Binance's answer to the submit
                                     (entry, "REJECTED", True),  # a conditional entry's end once triggered: no cause to tell
                                     (entry, "INFLIGHT_TIMEOUT", True)):  # Binance may hold it
@@ -1960,6 +1961,37 @@ class NativeEntryTests(unittest.TestCase):
                 self.assertEqual(self.read_events("entry_refused")[-1]["code"], "LIVE_BUDGET")
                 self.assertTrue(self.session.stopping and self.session.failed)
                 self.assertIsNone(self.engine.cache.order(entry.client_order_id))
+        self.assertEqual(self.read_events("entry_denied"), [])
+
+    def test_an_account_too_small_for_an_entry_costs_the_entry_alone_above_the_brakes_line(self):
+        """#6933; the owner, 2027-01-02. The run armed with 100 USDT: a floor of 85, and the brake's line at 85."""
+        self.owned_position()
+        stop = self.stop()
+        instrument = self.reader.snapshot_value["symbols"]["BTCUSDT"]
+        for detail, quantity, mark, facts in (("entry_wallet_low", "0.100", "100", {"wallet": "84", "unrealized": "10"}),
+                                              ("entry_minimum_too_large", "0.100", "300001", {}),
+                                              ("entry_minimum_too_large", "2.900", "300001", {"wallet": "86", "unrealized": "8"})):
+            with self.subTest(detail), patch.dict(instrument["mark"], markPrice=mark):
+                entry = self.grown(quantity, **facts)
+                self.assertEqual([self.engine.cache.order(order.client_order_id).status for order in (entry, stop)],
+                                 [OrderStatus.DENIED, OrderStatus.ACCEPTED])
+                self.assertEqual(self.read_events("entry_denied")[-1]["detail"], detail)
+                self.assertFalse(self.session.stopping or self.session.failed)
+        with patch.dict(instrument["mark"], markPrice="100"):
+            self.assertEqual(self.engine.cache.order(self.grown("0.100").client_order_id).status, OrderStatus.FILLED)  # covered again
+
+    def test_a_small_wallet_hides_neither_the_brake_nor_another_finding(self):
+        self.owned_position()
+        for name, quantity, facts, reason, failed in (("at the brake's line", "0.100", {"wallet": "84", "unrealized": "1"}, "drawdown", False),
+                                                      ("over 3 times equity", "2.900", {"wallet": "84", "unrealized": "10"}, "entry_admission_failed", True)):
+            with self.subTest(name):
+                self.session.stopping = self.session.failed = False
+                entry = self.grown(quantity, **facts)
+                self.assertTrue(self.session.stopping)
+                self.assertEqual((self.read_events("stopping")[-1]["reason"], self.session.failed), (reason, failed))
+                self.assertIsNone(self.engine.cache.order(entry.client_order_id))
+                self.session.pending_entries.clear()
+                live_connection.live_observation.drop_observation(self.session)
         self.assertEqual(self.read_events("entry_denied"), [])
 
     def test_a_clock_entry_without_a_gate_still_ends_the_run(self):

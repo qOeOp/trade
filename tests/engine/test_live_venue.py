@@ -293,6 +293,18 @@ class LiveAdmissionTest(unittest.TestCase):
         self.assertEqual(refused(require_admission, observation, manifest, Decimal("850"),
                                  error=Refusal).code, "LIVE_FUNDS")
 
+    def test_a_small_account_is_refused_only_when_nothing_else_is_found(self):
+        observation, manifest = fixture()
+        observation["account"]["assets"][0].update(walletBalance="84", unrealizedProfit="10")
+        ask = lambda: refused(require_admission, observation, manifest, Decimal("85"), flat=False, symbols=["BTCUSDT"], error=Refusal)
+        self.assertEqual((ask().code, ask().detail, ask().equity), ("LIVE_FUNDS", "entry_wallet_low", Decimal("94")))
+        observation["symbols"]["BTCUSDT"]["instrument"]["filters"][0]["notional"] = "51"
+        self.assertEqual(ask().code, "TERMS_CHANGED")
+        observation, manifest = fixture()
+        observation["account"]["assets"][0].update(walletBalance="84")
+        observation["positions"] = [{"symbol": "ETHUSDT", "positionSide": "LONG", "positionAmt": "1"}]
+        self.assertEqual(ask().code, "LIVE_ACCOUNT_NOT_FLAT")
+
     def test_minimum_notional_and_lot_both_must_fit_three_times_equity(self):
         # Wallet 100 USDT: the limit is 300.
         for minimum, mark in [("300.01", "76000"), ("50", "300010")]:
