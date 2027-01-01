@@ -1,5 +1,6 @@
 """Native readback is checked after the FIFO marker, including adapter error and representation cases."""
 import copy
+import functools
 from decimal import Decimal
 import json
 from pathlib import Path
@@ -14,7 +15,8 @@ from engine.paper_redis import NativeCache
 
 
 def account(events, flag=True, total="100 USDT", margin="4 USDT"):
-    return SimpleNamespace(events=[SimpleNamespace(to_dict=lambda event=event: copy.deepcopy(event)) for event in events],
+    return SimpleNamespace(events=[SimpleNamespace(event_id=event["event_id"], to_dict=lambda event=event: copy.deepcopy(event))
+                                   for event in events],
                            calculate_account_state=flag, balance_total=lambda _: total, balance_free=lambda _: "96 USDT",
                            balance_locked=lambda _: "4 USDT", margins=lambda: {"BTC": margin},
                            account_margins=dict)
@@ -71,6 +73,33 @@ class NativeReadbackTests(unittest.TestCase):
         NativeCache._native([held])
         self.assertLess(tracemalloc.get_traced_memory()[1], 100 * one)
 
+    def test_a_native_account_events_text_holds_every_field_of_its_dict(self):
+        """#6917: a cut compares the texts. Each field of a state changed alone changes its text; an upgrade whose text leaves
+        one out fails here."""
+        from nautilus_trader.model import AccountState
+        row = {"type": "AccountState", "account_id": "BINANCE-001", "account_type": "MARGIN", "base_currency": "USDT",
+               "balances": [{"type": "AccountBalance", "total": "100.00", "locked": "4.00", "free": "96.00", "currency": "USDT"}],
+               "margins": [{"type": "MarginBalance", "initial": "1.00", "maintenance": "3.00", "currency": "USDT",
+                            "instrument_id": "BTCUSDT-PERP.BINANCE"}],
+               "reported": False, "event_id": "ee61f1e0-8cfe-4b78-93cf-b527fe3adda0", "info": {}, "ts_event": 1, "ts_init": 2}
+        state = AccountState.from_dict(copy.deepcopy(row))
+        self.assertEqual({name: type(value) for name, value in state.to_dict().items()}, {name: type(value) for name, value in row.items()})
+        self.assertEqual([set(state.to_dict()[part][0]) for part in ("balances", "margins")], [set(row[part][0]) for part in ("balances", "margins")])
+        changes = [((), "account_id", "BINANCE-002"), ((), "account_type", "CASH"), ((), "base_currency", "BTC"), ((), "reported", True),
+                   ((), "event_id", "ee61f1e0-8cfe-4b78-93cf-b527fe3adda1"), ((), "info", {"a": 1}), ((), "ts_event", 3), ((), "ts_init", 3),
+                   ((), "balances", []), ((), "margins", []), (("balances", 0), "currency", "BTC"), (("margins", 0), "currency", "BTC"),
+                   (("margins", 0), "initial", "1.00000001"), (("margins", 0), "maintenance", "3.00000001"),
+                   (("margins", 0), "instrument_id", "ETHUSDT-PERP.BINANCE"), (("balances", 0), "locked", ("5.00", "95.00")),
+                   (("balances", 0), "total", ("101.00", "97.00"))]
+        for path, name, value in changes:
+            with self.subTest(path=path, name=name):
+                changed = copy.deepcopy(row)
+                holder = functools.reduce(lambda part, key: part[key], path, changed)
+                holder.update({name: value[0], "free": value[1]} if isinstance(value, tuple) else {name: value})
+                made = AccountState.from_dict(changed)
+                self.assertNotEqual(made.to_dict(), state.to_dict())
+                self.assertNotEqual(repr(made), repr(state))
+
     def test_an_unfilled_orders_liquidity_side_is_not_compared_and_a_filled_ones_is(self):
         # rc7's Sandbox sets MAKER on a resting limit order without an event; Redis rebuilds it from its events.
         def order(filled, side, status="EXPIRED"):
@@ -98,7 +127,7 @@ class NativeReadbackTests(unittest.TestCase):
         with mock.patch("engine.redis_child.command") as save, \
                 mock.patch.object(checkpoint, "publish") as publish:
             with self.assertRaisesRegex(checkpoint.Refusal, "readback differs"):
-                backend._freeze(marker, {"accounts": ['{"a":"native owner state"}'], "orders": [], "positions": []})
+                backend._freeze(marker, [account([{"event_id": "a"}])], {"orders": [], "positions": []})
         save.assert_not_called()
         publish.assert_not_called()
 
