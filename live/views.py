@@ -447,7 +447,8 @@ def _minute_results(rows):
 # entry (entry_held and the like) is live.compare's, but for an entry denied alone for one of these: the user is told (#6816, #6845, #6873).
 TOLD_DENIALS = frozenset({"entry_account_incomplete", "entry_position_smaller", "entry_equity_fell",
                           "entry_margin_insufficient", "entry_trigger_passed", "entry_would_trade"})
-GATE_EVENTS = CLOSINGS | {"entries_opened", "account_unread", "account_read", "orphan_orders", "stops_exceed_position", "contract_settled"}
+GATE_EVENTS = CLOSINGS | {"entries_opened", "account_unread", "account_read", "orphan_orders", "stops_exceed_position", "contract_settled",
+                           "stop_denied"}
 # Every reason a gate event names: the withdrawing ones, and a contract not TRADING (its staged entries are denied,
 # none withdrawn).
 GATE_REASONS = WITHDRAWING_REASONS | {"contract_status"}
