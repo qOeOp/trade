@@ -768,7 +768,7 @@ class FetchTests(unittest.TestCase):
         declared = (("1-MINUTE", 2), ("5-MINUTE", 3))
         for name, at, held, limit in (("late", hour + 7 * minute, None, 45), ("held", hour + 7 * minute, True, 55),
                                       ("not held", hour + 7 * minute, False, 45), ("closes at T", hour + 5 * minute, True, 55),
-                                      ("minute not primed", hour + 5 * minute, True, 45),
+                                      ("closes at T, primed late", hour + 5 * minute, True, 45),
                                       ("closes at T + 1 min", hour + 4 * minute, True, 55), ("hour", hour + 59 * minute, True, 45)):
             with self.subTest(name):
                 history.clear()
@@ -778,11 +778,12 @@ class FetchTests(unittest.TestCase):
                 with mock.patch.object(actor, "subscribe_bars"), mock.patch.object(actor, "subscribe_mark_prices") as marks:
                     if held is not None:
                         actor.hold(IID, at, declared[:1 + held])
-                    if name != "minute not primed":  # its minute is subscribed only at T + 3 s, and goes first
-                        actor.following[str(IID)] = (at, source)
-                    with mock.patch.object(history, "ACTORS", [actor]):
-                        source._warming_follow()
-                    self.assertEqual(marks.call_args_list, [] if held is None else [mock.call(IID)])
+                        marks.assert_called_once_with(IID)
+                        if "primed late" not in name:
+                            actor.closing.append((IID, at, declared[:1 + held]))
+                    actor.follow(source, IID, at)
+                    with mock.patch.object(warmup_venue.WarmupActor, "clock", mock.Mock(**{"timestamp_ns.return_value": at + 3_000 * NS})):
+                        actor.hold_closed()
                 self.assertEqual(source._warming_limit(), limit * history.SECOND_NS)
 
     def test_the_first_live_bar_refuses_what_is_still_warming(self):
@@ -836,13 +837,32 @@ class FetchTests(unittest.TestCase):
             actor.holding.clear()
             actor.hold(IID, at + minute, declared)  # T closes a five-minute kline, not an hourly one
             self.assertEqual([call.args[0] for call in subscribe.call_args_list], kinds[1:])
-            actor.hold(IID, at + minute, declared, closed=True)
-            self.assertEqual([call.args[0] for call in subscribe.call_args_list], kinds[::-1])
             subscribe.reset_mock()
             actor.holding.clear()
             with mock.patch.object(warmup_venue, "STREAMS", 1):  # one free: the minutes' own are not taken
                 actor.hold(IID, at, declared)
             self.assertEqual([call.args[0] for call in subscribe.call_args_list], kinds[:1])
+
+    def test_klines_that_closed_at_t_are_subscribed_after_every_contracts_minutes(self):
+        """#6904: from T + 3 s, once; a contract whose prime failed has its minutes subscribed then, and they go first."""
+        self.addCleanup(history.clear)
+        at, declared = 1_767_225_600_000 * NS + 5 * 60_000 * NS, (("1-MINUTE", 2), ("5-MINUTE", 3))
+        actor, iids, now = warmup_venue.WarmupActor(), [InstrumentId.from_str(f"{name}USDT-PERP.BINANCE") for name in ("BTC", "ETH")], [0]
+        for iid in iids:
+            warmup_venue.Warming._warming_setup(warmup_venue.Warming(), f"R1-{iid}", iid, at, declared, 0, mock.Mock())
+        with (mock.patch.object(actor, "subscribe_bars") as subscribe, mock.patch.object(actor, "subscribe_mark_prices"),
+              mock.patch.object(warmup_venue.WarmupActor, "clock", mock.Mock(**{"timestamp_ns.side_effect": lambda: now[0]}))):
+            for iid in iids:
+                actor.hold(iid, at, declared)
+                actor.closing.append((iid, at, declared))
+            actor.follow(mock.Mock(), iids[0], at)
+            for now[0] in (at, at + 3_000 * NS):
+                actor.hold_closed()
+            actor.follow(mock.Mock(), iids[1], at)
+            actor.hold_closed()
+            actor.hold_closed()
+        self.assertEqual([str(call.args[0]) for call in subscribe.call_args_list],
+                         [f"{iid}-{period}-LAST-EXTERNAL" for period in ("1-MINUTE", "5-MINUTE") for iid in iids])
 
     def test_the_read_at_t_waits_for_its_contracts_prime(self):
         """A node started after T - 45 s primes at once: the read at T + 15 s must not write the Catalog beside it."""
@@ -1029,6 +1049,16 @@ class FetchTests(unittest.TestCase):
                     late.hold.assert_not_called()
                     state["priming"] = primed
             actor.hold.assert_called_once_with(IID, at, declared)
+            actor.closing.append.assert_called_once_with((IID, at, declared))
+            clock.timestamp_ns.return_value = at - 40 * history.SECOND_NS  # primed late: those closing at T are the source's (#6904)
+            tardy = mock.Mock()
+            with (mock.patch.object(history, "ACTORS", [tardy]), mock.patch.object(warmup_venue.POOL, "submit"),
+                  mock.patch.object(warmup_venue, "Strategy", SimpleNamespace(cache=cache))):
+                primed, state["priming"] = state["priming"], None
+                source._warming_prime()
+                state["priming"] = primed
+            tardy.hold.assert_called_once_with(IID, at, declared)
+            tardy.closing.append.assert_not_called()
             if follows_now:
                 actor.follow.assert_called_once_with(source, IID, at)
             else:
