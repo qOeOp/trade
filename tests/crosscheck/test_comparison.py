@@ -987,6 +987,16 @@ class Attribution(unittest.TestCase):
         found = compared([*again, *own], [*first, *again], late=(3,), skip=(1,), on=lambda bars: ([*first, *again, *own], None))
         self.assertEqual([group.get("cause") for group in found["groups"]], ["late_bar", None, "missing_bar"])
 
+    def test_a_group_that_differs_in_a_fee_alone_bounds_a_missing_bar_as_an_equal_one_does(self):
+        """#6944: with the account's own fee rates, a later trade of the replay alone took the missing bar's cause away."""
+        own, again, late = (bracket(name, close_of(i), close_of(i), "P" + name) for name, i in (("o", 3), ("g", 10), ("z", 20)))
+        for commission in (None, "0.09 USDT"):
+            paid = [{**event, "commission": commission} if commission and event.get("commission") else event for event in again]
+            found = compared([*own, *paid], [*again, *late], skip=(1,), on=lambda bars: ([*own, *again, *late], None))
+            with self.subTest(commission=commission):
+                self.assertEqual([group.get("cause") for group in found["groups"]],
+                                 ["missing_bar", "consequence" if commission else None, "unexplained"])
+
     def test_differences_follow_the_first_until_a_group_agrees_again(self):
         run = bracket("a", close_of(1), close_of(1), "A") + bracket("b", close_of(10), close_of(10), "B")
         run += bracket("c", close_of(20), close_of(20), "C")

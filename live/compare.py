@@ -371,14 +371,14 @@ def noticed(events: list[dict]) -> dict[str, int]:
 def delistings(pack: Mapping, end: int) -> dict[str, list]:
     """{symbol: [its delisting time (ns), None]} of each contract whose scheduled delisting, as journalled, came before
     `end`. A postponement is not journalled (engine.membership.Membership.listed): a contract the run received a minute
-    with volume of that opened after it was not delisted then."""
+    with volume of that opened a minute or more after it, past a delisting's stray trades, was not delisted then."""
     when: dict[str, int | None] = {row["symbol"]: row.get("scheduled_ms") for row in pack["events"]
                                    if row.get("event") == "delisting_scheduled"}
     gone = {symbol: at * shared.MILLISECOND_NS for symbol, at in when.items()
             if at is not None and at * shared.MILLISECOND_NS < end}
     traded = {symbol for row in pack["market"] if gone and row.get("kind") == "bar"
               and (symbol := symbol_of(row["instrument_id"])) in gone and Decimal(row["volume"])
-              and row["ts_event"] - shared.MINUTE_NS + shared.MILLISECOND_NS >= gone[symbol]}
+              and row["ts_event"] - 2 * shared.MINUTE_NS + shared.MILLISECOND_NS >= gone[symbol]}
     return {symbol: [at, None] for symbol, at in gone.items() if symbol not in traded}
 
 
