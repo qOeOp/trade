@@ -1846,7 +1846,7 @@ class LiveTests(unittest.TestCase):
 
     def stopped_at(self, session, order, *, stop_at: int, silent=None, answers=True) -> int | None:
         """The second in which a flat run's stop, begun at `stop_at`, ends the node, with `order` unanswered since 0."""
-        session.node, began = mock.Mock(), live.time.monotonic()
+        session.node, began = mock.Mock(), float(int(live.time.monotonic()))  # whole seconds: no rounding moves the end
         cache = native_cache_mock()
         cache.positions_open.return_value, cache.order = [], lambda _: order
         cache.orders.return_value = cache.orders_inflight.return_value = [order]
