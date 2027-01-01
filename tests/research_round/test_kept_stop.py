@@ -36,8 +36,9 @@ class Keeper(KeptStop, PassedStop, Script):
         self.keep_stop(self.cache.position_id(event.client_order_id))
 
     def on_order_canceled(self, event):
-        self.stop_cancels.discard(event.client_order_id)
-        self.keep_stop(self.cache.position_id(event.client_order_id))
+        if event.client_order_id in self.stop_cancels:
+            self.stop_cancels.discard(event.client_order_id)
+            self.keep_stop(self.cache.position_id(event.client_order_id))
 
     def submit_stop(self, position):
         self.submit_order(self.order_factory.stop_market(INSTRUMENT_ID, OrderSide.SELL, position.quantity,
@@ -49,10 +50,12 @@ class Keeper(KeptStop, PassedStop, Script):
 
 
 class Closer(Keeper):
-    """Its stop's trigger is passed already, so it closes instead."""
+    """Its stop's trigger is passed already, so it closes instead, at `price`."""
+
+    price = "99.00"
 
     def submit_stop(self, position):
-        self.submit_order(self.order_factory.limit(INSTRUMENT_ID, OrderSide.SELL, position.quantity, Price.from_str("99.00"),
+        self.submit_order(self.order_factory.limit(INSTRUMENT_ID, OrderSide.SELL, position.quantity, Price.from_str(self.price),
                                                    time_in_force=TimeInForce.IOC, reduce_only=True), position_id=position.id)
 
     def on_stop(self):
@@ -65,6 +68,16 @@ class KeptStopReplayTests(unittest.TestCase):
                                                             Price.from_str("101.50")))
         _, orders, source = replay(entry, script=Closer, volume=RISING)
         self.assertEqual((orders, source.denied), ([("LIMIT", "FILLED", "1.000")] * 2, []))
+
+    def test_a_close_that_fills_in_part_or_not_at_all_is_sent_again_once_a_bar(self):
+        entry = on_second_bar(lambda factory: factory.limit(INSTRUMENT_ID, OrderSide.BUY, Quantity.from_str("30.000"),
+                                                            Price.from_str("101.50")))
+        for price in ("99.00", "150.00"):
+            with self.subTest(price=price):
+                _, orders, source = replay(entry, script=type("Probe", (Closer,), {"price": price}), volume=RISING)
+                self.assertEqual(source.denied, [])
+                self.assertIn(("LIMIT", "CANCELED"), {order[:2] for order in orders})
+                self.assertLessEqual(len(orders), 1 + 2 * len(RISING))
 
     def test_after_a_partial_exit_the_stop_is_cut_only_beside_another_position_on_its_side(self):
         for beside in (False, True):

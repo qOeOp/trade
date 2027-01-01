@@ -18,8 +18,9 @@ HANDLERS = '''    def keep(self, event):
     on_order_accepted = keep
 
     def on_order_canceled(self, event):
-        self.stop_cancels.discard(event.client_order_id)
-        self.keep(event)
+        if event.client_order_id in self.stop_cancels:
+            self.stop_cancels.discard(event.client_order_id)
+            self.keep(event)
 
     def on_order_cancel_rejected(self, event):
         self.stop_cancels.discard(event.client_order_id)
