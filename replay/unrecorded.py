@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 import time
 
-from registration import inputs as registration_inputs, seams as registration_seams, warmup
+from registration import inputs as registration_inputs, runner as registration_runner, seams as registration_seams, warmup
 from replay import entry, seams
 from runtime import container
 from runtime.identity import LAYOUT
@@ -46,9 +46,12 @@ class Unrecorded:
     def export(self) -> dict:
         """Its inputs, exported fresh, so that they go with it (registration.inputs.cleanup): on the Paper host the
         temporary directory persists."""
-        return entry._export(self.market, self.at, self.argv, True, None, lambda: warmup.declared_klines(
-            registration_seams.current.resolve_runtime(self.runtime), [(self.source, self.entry_class)]), self.membership_end, self.terms_day,
-                             self.settlements, self.notices, self.bars)[1]
+        given = registration_runner.runner_inputs(list(self.argv))
+        return registration_inputs.market_inputs(
+            self.market, self.at, given["window"], given["selection"], given.get("lifecycle_bundle"), True, None,
+            membership_end=self.membership_end, terms_day=self.terms_day, settlements=self.settlements, notices=self.notices,
+            bars=self.bars, tracks=given["tracks"], klines=lambda: warmup.declared_klines(
+                registration_seams.current.resolve_runtime(self.runtime), [(self.source, self.entry_class)]))
 
     def inspect(self, identity: Mapping, exported: Mapping) -> Mapping:
         return registration_seams.current.inspect_runtime(identity, list(self.argv), exported, None,

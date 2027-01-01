@@ -14,8 +14,7 @@ import sys
 
 from engine.config import METRICS_RHYTHMS, instrument_id, symbol_of, utc_text
 from engine.tracks import FLAGS, TRACKS
-from crosscheck import fed
-from crosscheck.causes import TRAIL_TERMS
+from crosscheck import causes, fed
 from crosscheck.comparison import FUNDING_INTERVAL_NS, MILLISECOND_NS, MINUTE_NS, SPAN, compare
 from shared import locks, paths
 from shared.errors import Refusal
@@ -144,10 +143,19 @@ def archive(market: dict, at: str | None, symbols: list[str], start: int, end: i
 
 def archive_marks(market: dict, market_day: str, symbol: str, start: int, end: int) -> dict[int, Decimal]:
     """{minute: the close of its archived MARK bar, as a replay values it} in [start, end)."""
+    return {row[0] * MILLISECOND_NS: Decimal(row[5]) for row in _marks(market, market_day, symbol, start, end)}
+
+
+def archive_ranges(market: dict, market_day: str, symbol: str, minutes: Collection[int]) -> dict[int, tuple[Decimal, Decimal]]:
+    """{minute: the low and high of its archived MARK bar} at these minutes."""
+    return {row[0] * MILLISECOND_NS: (Decimal(row[4]), Decimal(row[3])) for row in _marks(
+        market, market_day, symbol, min(minutes), max(minutes) + MINUTE_NS) if row[0] * MILLISECOND_NS in minutes}
+
+
+def _marks(market: dict, market_day: str, symbol: str, start: int, end: int) -> list[list]:
     from market import read
-    rows = read.stored_bars(market, market_day, symbol, "MARK", "1m", utc_text(start), utc_text(end), None,
+    return read.stored_bars(market, market_day, symbol, "MARK", "1m", utc_text(start), utc_text(end), None,
                             funding=False)["bars"]["rows"]
-    return {row[0] * MILLISECOND_NS: Decimal(row[5]) for row in rows}
 
 
 def history_start(start: int, received: Mapping[str, Mapping[str, Mapping]]) -> int:
@@ -271,7 +279,8 @@ def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Ma
     `terms_day` (the run's own, which the replay trades on), the warm-up
     and the custom data (crosscheck.fed) the archive gives and the fees the market assumes. `held`: as `replay`'s. A difference that
     bars the run missed or received with other values may explain is judged by one more replay on its own bars, into
-    `output`/received, from the window's start (crosscheck.causes.judged); one that is refused or fails its audit explains nothing."""
+    `output`/received, from the window's start (crosscheck.causes.judged), and what follows a late bar in a Paper run by one with
+    each bar when it came, into `output`/late (causes.followed); one that is refused or fails its audit explains nothing."""
     from market import files, instrument
     opened = files.open_market(market, "reader")
     replay_terms = {symbol: instrument.terms(opened, terms_day, symbol) for symbol in symbols}
@@ -295,10 +304,10 @@ def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Ma
                                        leverage, starting_balance, output / "replay", name, timeout, received, memory,
                                        terms_day, held=held, settlements=settlements, notices=run.get("noticed") or None)
 
-    def on(bars: dict[str, dict[int, dict | None]]) -> tuple[list[dict] | None, Path | None]:
+    def on(bars: dict[str, dict[int, dict | None]], stage: str = "received") -> tuple[list[dict] | None, Path | None]:
         try:
             status, made, theirs = replay(market, market_day, source, entry_class, image_ref, symbols, start, end,
-                                          leverage, starting_balance, output / "received", f"{name}-received", timeout,
+                                          leverage, starting_balance, output / stage, f"{name}-{stage}", timeout,
                                           received, memory, terms_day, settlements=settlements,
                                           notices=run.get("noticed") or None, bars=bars)
         except Refusal as exc:  # the comparison stands without it
@@ -309,6 +318,7 @@ def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Ma
     marks = functools.cache(lambda symbol: archive_marks(market, market_day, symbol, start, end))
     return output, replayed, compare(run, events, archived, reports, start, end, archived_warmup=archived_warmup,
                                      archived_rows=archived_rows, archived_marks=marks, on=on,
+                                     archived_ranges=functools.partial(archive_ranges, market, market_day),
                                      replay_terms=replay_terms, replay_fees={"maker": instrument.ASSUMED["maker_fee"],
                                                                             "taker": instrument.ASSUMED["taker_fee"]})
 
@@ -323,10 +333,7 @@ def after_another(groups: Sequence[Mapping], group: Mapping) -> Mapping | None:
                    for row in other["orders"] if row["stage"] for side in (row["run"], row["replay"])
                    if side and (row["stage"] == "decision" or side["fill"]))
 
-    entry = group["orders"][group["first"]] if group.get("first") is not None else {}
-    if entry.get("class") != "quantity" or group["stage"] != "decision" or entry["role"] != "entry" or any(
-            entry["run"].get(term) != entry["replay"].get(term)
-            for term in ("price", "trigger", *TRAIL_TERMS)):
+    if not causes.size_alone(group):
         return None
     earlier = [other for other in groups if other["instrument"] != group["instrument"] and other.get("first") is not None
                and other.get("cause") not in (None, "unexplained", "consequence") and seen(other) < group["at_ns"]

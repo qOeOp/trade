@@ -130,6 +130,9 @@ def reproduce(trial_id: int, output: Path, *, ledger: db.LedgerProfile, market, 
                     "(usually a market rebuilt since the run, else a changed exporter)")
             if fingerprints is not None:  # without one nothing was compared: the failed stage is the cause to find
                 why += ", so the difference may come from the input, not the engine"
+        if set(differing) & set(reproduction.RESULT_TABLES):
+            why += ("; a source whose instances act on state they share on the bar that writes it can also differ between "
+                    "any two replays, on the same input and image")
         # The reproduction's own trial and capture were committed before this check.
         raise refuse("REPRODUCTION_MISMATCH", f"run {trial_id} is not reproduced in {output}: {why} (trial "
                                               f"{reproduction_id}, native exit {native_exit}, audit exit "

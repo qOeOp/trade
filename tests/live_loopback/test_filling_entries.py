@@ -18,7 +18,8 @@ SYMBOLS = tuple(f"C{number:02d}USDT" for number in range(8))
 # reads. Most take two or three, so a run that works needs about half (#6673).
 READ_WEIGHT = BinanceReadOnly(Credentials("", "")).weight(list(SYMBOLS)) + 3 + rest_pace.weight("/fapi/v2/account", False)
 WHOLE_SECONDS = 60 + 60 * math.ceil(len(SYMBOLS) * ENTRY_READS / (rest_pace.ACCOUNT_WEIGHT_PER_MINUTE // READ_WEIGHT))
-# An account read's reads after its positions: their time is when a fill leaves the read behind the native cache.
+# An account read's reads after its positions: their time is when a fill leaves the read behind the native cache. Together they
+# take longer than one part of a fill is from the next, so a read of a contract still filling always meets one.
 AFTER_POSITIONS = ("/fapi/v1/exchangeInfo", "/fapi/v1/symbolConfig", "/fapi/v1/premiumIndex")
 # Command 2 with its stop sent once the entry has filled whole: an exit fits what its position holds.
 PARTS = SOURCE.replace('Quantity.from_str("0.002")', 'Quantity.from_str("0.005")').replace(
@@ -35,7 +36,7 @@ class FillingEntryTests(unittest.TestCase):
         answer = run.venue.answer
 
         def answered(method, path, params):
-            time.sleep(0.4 if path in AFTER_POSITIONS else 0.05)
+            time.sleep(0.4 * apart if path in AFTER_POSITIONS else 0.05)
             status, body = answer(method, path, params)
             if path == "/fapi/v3/positionRisk":
                 extra(body)

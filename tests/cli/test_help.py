@@ -145,6 +145,13 @@ class UsageRefusalTests(unittest.TestCase):
             with self.subTest(argv=argv):
                 self.assertEqual(self.refused(*argv)["message"], f"the following arguments are required: {option}")
 
+    def test_the_graph_draws_the_closing_tests_runs_only_when_asked(self):
+        for asked in ([], ["--holdout"]):
+            args, _ = main.build_parser().parse_known_args(["research", "graph", "--line", "rsi-1", *asked])
+            with mock.patch.object(graph, "research_graph") as drawn, mock.patch.object(research_commands, "research_profile"):
+                research_commands.research_graph(args)
+            self.assertEqual(drawn.call_args.kwargs["holdout"], bool(asked))
+
     def test_a_count_option_takes_one_and_refuses_less(self):
         args, _ = main.build_parser().parse_known_args(["market", "import", "--month", "2024-01", "--workers", "1"])
         self.assertEqual(args.workers, 1)

@@ -77,14 +77,21 @@ def development_sharpe(facts: Mapping) -> float | None:
     return measures.derive_measures(facts, wanted=("sharpe_365",))["sharpe_365"]["value"]
 
 
-def _gap_reading(conn: db.LedgerConnection, record: Mapping, recommended: str | None, through: int | None) -> dict:
+def _approach_changed_through(conn: db.LedgerConnection, line_id: int) -> int | None:
+    """The newest trial an `approach_change` judgment of the line names, superseded ones included."""
+    (through,), = conn.rows("SELECT MAX(s.trial_id) FROM judgment j JOIN judgment_subject s ON s.judgment_id = "
+                            "j.judgment_id WHERE j.line_id = %s AND j.decision = 'approach_change'", (line_id,))
+    return through
+
+
+def gap(conn: db.LedgerConnection, record: Mapping, recommended: str | None) -> dict:
     """The recommended candidate's development Sharpe and how many of the line's sealed research runs since one
     raised it.
 
     The reference is the development Sharpe of the recommended candidate's latest passed research run with economic
     evidence on the line's development window; each later such run with a higher one becomes the reference. Counted
     are the line's sealed research runs (any status: one without economic evidence never raises it) after the
-    reference run and after `through`, the newest trial an `approach_change` judgment names."""
+    reference run and after the newest trial an `approach_change` judgment names."""
     found: dict = {"reference_trial": None, "development_sharpe": None, "runs_without_narrowing": None,
                    "null_reason": None}
     if recommended is None:
@@ -114,7 +121,7 @@ def _gap_reading(conn: db.LedgerConnection, record: Mapping, recommended: str | 
     if reference is None:
         found.update(reference_trial=reference_trial, null_reason="the recommended run's development Sharpe is missing")
         return found
-    since = max(reference_trial, through or 0)
+    since = max(reference_trial, _approach_changed_through(conn, record["line_id"]) or 0)
     (runs,), = conn.rows("SELECT COUNT(*) FROM run r JOIN trial t ON t.trial_id = r.trial_id WHERE t.purpose = "
                          "'research' AND t.line_id = %s AND r.trial_id > %s", (record["line_id"], since))
     found.update(reference_trial=reference_trial, development_sharpe=reference, runs_without_narrowing=int(runs))
@@ -129,7 +136,7 @@ def iteration(conn: db.LedgerConnection, record: Mapping, recommended: str | Non
       whose change is no retune; a root is a core). A retune changes only numbers (rules_of equal) or trades its
       parent's path (same_path: a sizing change written as code, or a rule that never fires). A run without cycles
       trades no path: nothing sized there tells a sizing change from a rule.
-    - `gap` (_gap_reading): the recommended candidate's development Sharpe and `runs_without_narrowing`, after
+    - `gap` (gap): the recommended candidate's development Sharpe and `runs_without_narrowing`, after
       `approach_changed_through` (the newest trial an `approach_change` judgment names, superseded ones
       included).
     - `untouched_duties`: the duties no registration of the line names in changed_duties; `recommended_default_duties`:
@@ -230,10 +237,8 @@ def iteration(conn: db.LedgerConnection, record: Mapping, recommended: str | Non
     found: dict = {"recommended": recommended,
                    "retunes": [{"core": core, "count": len(ids), "registrations": ids} for core, ids in by_core.items()]}
     recommended_sha = sha_of.get(recommended) if recommended else None
-    (through,), = conn.rows("SELECT MAX(s.trial_id) FROM judgment j JOIN judgment_subject s ON s.judgment_id = "
-                            "j.judgment_id WHERE j.line_id = %s AND j.decision = 'approach_change'", (line_id,))
-    found["approach_changed_through"] = through
-    found["gap"] = _gap_reading(conn, record, recommended, through)
+    found["approach_changed_through"] = _approach_changed_through(conn, line_id)
+    found["gap"] = gap(conn, record, recommended)
     changed = set().union(*(item["duties"] for item in registrations.values()))
     found["untouched_duties"] = sorted(strategies.DUTIES - changed)
     firsts = [(item["grid"][0], parent_of[item["grid"][0]]) for item in registrations.values()

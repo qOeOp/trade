@@ -23,7 +23,9 @@ from engine.order_rules import unclosed
 NOT_TAKEN = "submit-order-error: "
 REDUCE_ONLY_REFUSED = "Binance error -2022 "  # "ReduceOnly Order is rejected."; read from the loopback venue only
 REDUCE_ONLY_DENIED = "REDUCE_ONLY_WOULD_INCREASE_POSITION"  # Nautilus's reason for a close of a position it holds closed
-MARGIN_REFUSED = "Binance error -2019 "  # "Margin is insufficient."; read from the loopback venue only
+# Binance's codes for an entry refused alone (lost_alone), from its list of error codes and the loopback venue only: "Margin is
+# insufficient.", "Order would immediately trigger." and its conditional orders' own, and a post-only order that would trade.
+LOST_ALONE = {-2019: "entry_margin_insufficient", -2021: "entry_trigger_passed", -4142: "entry_trigger_passed", -5022: "entry_would_trade"}
 MARGIN_DENIED = "INITIAL_MARGIN_EXCEEDS_FREE_BALANCE"  # Nautilus's reason for one order (no order list reaches it)
 # A close of the source's refused for having nothing to close is judged within this long, a comparison under way and its own
 # included, once the native cache answers (Session.persistence_late); then it fails the run (settle_refused).
@@ -47,12 +49,17 @@ def refused_reduction(event) -> bool:
         name == "OrderRejected" and reason.startswith(NOT_TAKEN + REDUCE_ONLY_REFUSED)
 
 
-def short_of_margin(event) -> bool:
-    """Whether a refusal says that the account's margin does not cover the order: Nautilus's denial, or Binance's
-    -2019. A conditional entry whose margin Binance checks only when it triggers ends as "REJECTED" in rc7, with no cause to tell."""
+def lost_alone(event) -> str | None:
+    """Why a refusal costs the run no more than the order, when that is an entry (`entry_denied`'s detail), or None: its margin is
+    not covered, by Nautilus's denial or Binance's -2019 (#6845), or by Binance's code the price passed its trigger or would fill a
+    post-only order at once (#6873). A conditional order Binance refuses only once it has triggered ends as "REJECTED" in rc7, with
+    no cause to tell."""
     name, reason = type(event).__name__, str(getattr(event, "reason", ""))
-    return name == "OrderDenied" and reason.startswith(MARGIN_DENIED) or \
-        name == "OrderRejected" and reason.startswith(NOT_TAKEN + MARGIN_REFUSED)
+    if name == "OrderDenied" and reason.startswith(MARGIN_DENIED):
+        return "entry_margin_insufficient"
+    if name == "OrderRejected" and reason.startswith(NOT_TAKEN):
+        return next((detail for code, detail in LOST_ALONE.items() if reason.startswith(f"{NOT_TAKEN}Binance error {code} ")), None)
+    return None
 
 
 def nothing_to_close(session, cache, event) -> bool:

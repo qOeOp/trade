@@ -224,9 +224,10 @@ An active contract whose export holds no quote in some UTC month of its trading 
 window end or its termination) is `QUOTES_MISSING`, naming each such month: there bar execution is off, so a month
 without quotes would replay without matching. The quotes count in the consumed
 events. The summary names the environment (`execution`) and its limitations state the model, which is
-declared, not the exchange's: equity is valued at the cached best bid/ask, not the mark price; the
-maintenance margin is fixed at the position's average entry price; fills take the best price with no
-depth; the quotes themselves are an inference from trades (see `market/README.md`).
+declared, not the exchange's: the liquidation values positions at the cached best bid/ask, not the mark price
+(the reported equity and exposures use the mark, as in bars); the maintenance margin is fixed at the position's average
+entry price; fills take the best price with no depth; the quotes themselves are an inference from trades (see
+`market/README.md`).
 
 The effective configuration (`--describe`) holds `runtime_contract`, `execution_bar_minutes`,
 `market_root`, `market_day`, `universe_path`, `universe_sha256` (the membership file's bytes),
@@ -635,6 +636,7 @@ uv run --frozen python -m cli.main replay precheck --ledger "$LEDGER" --market-d
 uv run --frozen python -m cli.main source review --ledger "$LEDGER" --candidate acceptance@1 \
   --runtime "$(jq -r .image_ref "$STRATEGY_WORKDIR/precheck.json")" \
   --trial-id "$(jq -r .trial_id "$STRATEGY_WORKDIR/precheck.json")" --verdict passed \
+  --brief-code "$(sed -n 's/.*--brief-code \([0-9a-f]*\).*/\1/p' "$STRATEGY_WORKDIR/precheck/review/brief.md")" \
   --items "$STRATEGY_WORKDIR/items.json" --reviewer paired-acceptance
 uv run --frozen python -m cli.main line select --ledger "$LEDGER" --start acceptance@1 --slug paired-acceptance
 uv run --frozen python -m cli.main replay explore --ledger "$LEDGER" --line paired-acceptance \
