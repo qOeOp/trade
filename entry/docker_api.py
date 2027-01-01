@@ -37,9 +37,9 @@ SETUP = "trade-setup"  # the setup container's fixed name (§4.2): while it runs
 JOIN_SECONDS = 30  # a Docker API step, at most; less when the call has less time left (_left)
 FOLLOWS = "TRADE_ENTRY_FOLLOWS=1"  # tells deploy/setup.py that this entry finds services of another name after the move
 KIND, KEPT = "trade.setup", ("prepare", "check")  # the setup container's label: the action of one kept to be read
-KEPT_SECONDS = 600  # how long an entry tool's ended setup waits to be read before the services' upgrade takes the name,
-# and how long a check's outcome is told as the present one (Setup.old)
+KEPT_SECONDS = 600  # how long an entry tool's ended setup is its outcome, unread, to everyone (_unread)
 START_SECONDS = 2 * JOIN_SECONDS  # a setup container's creation and start: two steps
+NAME_TRIES, NAME_SECONDS = 5, 1  # a start asks again for a name that is being freed
 
 
 def _docker(socket_path: str, method: str, path: str, body: dict | None = None,
@@ -163,8 +163,8 @@ def start_setup(socket_path: str, release: Release, task: str, home: tuple[Path,
     services' own upgrade (Setup.kind), a prepare. `home`, the data directory and its owner (uid:gid), else both read
     from the running services: the env file compose names, mcp's user. It stays once it ends. A name already taken is
     left to its holder: a running setup (another session's), one another call created less than START_SECONDS ago, and
-    an entry tool's unread outcome, but against the services' own upgrade, and a check's against a new check, only for
-    KEPT_SECONDS after it ended. Another that never started or ended is removed. RuntimeError when Docker refuses a step."""
+    an entry tool's unread outcome (_unread). Another that never started or ended is removed, and a name its holder
+    gives up meanwhile is asked for again. RuntimeError when Docker refuses a step."""
     call = _caller(socket_path)
 
     data, user = home or services_home(call)
@@ -190,18 +190,22 @@ def start_setup(socket_path: str, release: Release, task: str, home: tuple[Path,
                                  # dockerd as root
                                  "Mounts": [{"Type": "bind", "Source": str(data), "Target": str(data)}]}}
     created = call("POST", f"/containers/create?name={SETUP}", definition, ok=(201, 409))
-    if '"Id"' not in created:  # 409: the name is taken, the lock between sessions, unless what holds it never started
+    for _ in range(NAME_TRIES):  # 409: the name is taken, the lock between sessions, unless what holds it never started
+        if '"Id"' in created:
+            break
         held = json.loads(call("GET", f"/containers/{SETUP}/json", ok=(200, 404)) or "{}")
-        ended, kind = held.get("State", {}).get("Status"), (held.get("Config", {}).get("Labels") or {}).get(KIND)
-        if ended == "created" and _since(held.get("Created")) < START_SECONDS:
-            return  # its call starts it now (#6825)
-        if ended not in ("created", "exited", "dead") or (  # running: that session's
-                ended != "created" and kind in KEPT
-                and (action and not action == kind == "check" or _since(held["State"].get("FinishedAt")) < KEPT_SECONDS)):
-            return  # an entry tool's outcome, unread: it stays for that tool, but not for ever
-            # against the services' own upgrade, which nothing else would start (#5842), nor against a new check (Setup.old)
-        call("DELETE", f"/containers/{held['Id']}?force=1", ok=(204, 404))  # by id: never a later session's
-        created = call("POST", f"/containers/create?name={SETUP}", definition, ok=(201,))
+        status, kind = held.get("State", {}).get("Status"), (held.get("Config", {}).get("Labels") or {}).get(KIND)
+        if status is None or status == "removing":  # another session removed it meanwhile (#6979)
+            time.sleep(NAME_SECONDS)
+        elif (status not in ("created", "exited", "dead")  # running: that session's
+              or status == "created" and _since(held.get("Created")) < START_SECONDS  # its call starts it now (#6825)
+              or status != "created" and _unread(kind, _since(held["State"].get("FinishedAt")), action)):
+            return
+        else:
+            call("DELETE", f"/containers/{held['Id']}?force=1", ok=(204, 404, 409))  # by id: never a later session's
+        created = call("POST", f"/containers/create?name={SETUP}", definition, ok=(201, 409))
+    if '"Id"' not in created:
+        raise RuntimeError(f"the name {SETUP} stays taken: {created[:300]}")
     container = json.loads(created)["Id"]
     try:
         call("POST", f"/containers/{container}/start", ok=(204,))
@@ -216,6 +220,14 @@ def _since(stamp: str | None) -> float:
     with suppress(TypeError, ValueError):
         return time.time() - datetime.fromisoformat(stamp or "").timestamp()
     return float("inf")
+
+
+def _unread(kind: str | None, age: float, action: str | None) -> bool:
+    """Whether a setup of `kind` that ended `age` seconds ago is still an outcome its tool is to read, which a start of
+    `action` (None: the services' own upgrade) leaves alone: an entry tool's, for KEPT_SECONDS. Then a check's says what
+    `prepare` would have done, not what it would do now (#6829), and nothing else would start the services' upgrade
+    (#5842). A prepare's is told at any age to the entry tools: dropping it would start an install."""
+    return kind in KEPT and (age < KEPT_SECONDS or kind == "prepare" and action is not None)
 
 
 @dataclass(frozen=True)
@@ -233,11 +245,9 @@ class Setup:
     def running(self) -> bool:
         return self.state["state"] == "running"
 
-    @property
-    def old(self) -> bool:
-        """A check's outcome that says what `prepare` would have done then, not now (#6829). A prepare's is told at any
-        age: dropping it would start an install."""
-        return self.kind == "check" and self.age > KEPT_SECONDS
+    def holds(self, action: str | None) -> bool:
+        """Whether it keeps a start of `action` off: it runs, or is an unread outcome."""
+        return self.running or _unread(self.kind, self.age, action)
 
 
 def setup_container(socket_path: str) -> Setup | None:
