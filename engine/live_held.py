@@ -14,6 +14,8 @@ from engine.live_venue import require_flat, venue_legs
 
 
 HELD_READ_SECONDS = 30
+HELD_FAILED_READS = 3  # in a row: what protects the positions is then not known, and the user is told
+TOLD_AGAIN_SECONDS, LASTING_READS = 3600, 20  # reads that fail now and then are told at most this often, unless so many in a row
 # Binance's names of the order types engine.protection counts as stops, as its native names.
 VENUE_STOPS = {"STOP_MARKET": "STOP_MARKET", "STOP": "STOP_LIMIT", "TRAILING_STOP_MARKET": "TRAILING_STOP_MARKET"}
 
@@ -57,19 +59,34 @@ def held_cover(snapshot: dict) -> dict:
             "entries": sorted(entries, key=lambda row: (row["symbol"], row["side"]))}
 
 
+UNREADABLE: dict = {"holding": None, "positions": [], "entries": [], "entries_kept": False, "unreadable": True}
+
+
+def held_failed(session, code: str, now: float) -> None:
+    """A read failed or answered without the account (`code`). The HELD_FAILED_READS-th in a row is journalled as an
+    unreadable answer, unless that was the latest verdict; the next read judged then says what it shows (#6912)."""
+    state = session.connection
+    state.held_failures += 1
+    if (state.held_failures >= HELD_FAILED_READS and state.held_cover != UNREADABLE
+            and (state.unread_since is None or now - state.unread_since >= TOLD_AGAIN_SECONDS
+                 or state.held_failures >= LASTING_READS)):
+        state.held_cover, state.unread_since = UNREADABLE, now
+        session.event("held_uncovered", strict=False, code=code, **UNREADABLE)
+
+
 def held_verdict(session, snapshot: dict, observation: str | None = None) -> None:
     """Journal what a held run's account read shows, once per change: `held_covered`, or `held_uncovered` with the
     positions short of stops and the entry orders still working. `entries_kept`: the read began after this start
     asked for its inherited entries' cancels (held_withdraw) and still shows entry orders, so they could not be
-    withdrawn. `unreadable`: the answer's rows could not be judged, which shows no stop either. (A read that failed
-    is not judged at all: held_tick reads again.)"""
+    withdrawn. `unreadable`: the answer's rows could not be judged, which shows no stop either. (One read that failed
+    is not judged at all: held_tick reads again, and says `unreadable` after HELD_FAILED_READS.)"""
     state = session.connection
     try:
         found = held_cover(snapshot)
         kept = bool(found["entries"]) and state.withdrawn_ns is not None and snapshot["monotonic_ns"] > state.withdrawn_ns
         verdict = {**found, "entries_kept": kept, "unreadable": False}
     except (Refusal, KeyError, TypeError):
-        verdict = {"holding": None, "positions": [], "entries": [], "entries_kept": False, "unreadable": True}
+        verdict = UNREADABLE
     if verdict == state.held_cover:
         return
     state.held_cover = verdict
@@ -123,8 +140,9 @@ def held_tick(session, cache, now: float) -> None:
         return
     try:
         snapshot = live_observation.observed_account(session, "held", state.observation)
-    except Refusal:
+    except Refusal as exc:
         state.observation, state.phantom_ns = None, None
+        held_failed(session, exc.code, now)
         return
     if snapshot is None:
         return
@@ -134,8 +152,12 @@ def held_tick(session, cache, now: float) -> None:
         require_flat(snapshot)
     except Refusal as exc:
         if exc.code == "LIVE_ACCOUNT_NOT_FLAT":
+            state.held_failures = 0
             held_verdict(session, snapshot)
+        else:
+            held_failed(session, exc.code, now)
         return
+    state.held_failures = 0
     state.phantom_reads += 1
     if state.phantom_reads < PHANTOM_READS and (
             session.submitted or state.phantom_ns is None and owned(cache.positions_open, session.manifest)):

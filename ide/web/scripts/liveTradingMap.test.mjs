@@ -261,7 +261,7 @@ test("a held start whose check did not pass is told apart by word and hue; one w
   assert.equal(cancelling.note, "cancelling 2 inherited entry order(s)");
   const unreadable = alert([resuming("1"), verdict("2", "held_uncovered", { unreadable: true, holding: null })]);
   assert.deepEqual([unreadable.word, unreadable.tone], ["Holding, unverified", "fail"]);
-  assert.deepEqual([unreadable.gaps, unreadable.note], [[], "Binance's answer could not be read"]);
+  assert.deepEqual([unreadable.gaps, unreadable.note], [[], "no readable answer from Binance"]);
   assert.equal(alert([resuming("1"), verdict("2", "held_uncovered")]).word, "Holding, unverified", "a check that names nothing short is no pass");
   assert.equal(alert([resuming("1"), verdict("2", "held_uncovered", { uncovered: [bare] }), verdict("3", "held_covered")]), null, "a later pass clears it");
   assert.equal(alert([resuming("1"), verdict("2", "held_uncovered", { uncovered: [bare] }), resuming("3")]), null, "a later start has not checked yet");

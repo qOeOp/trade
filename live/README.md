@@ -275,7 +275,8 @@ entries and those waiting to be sent are denied natively, exits go on. The sourc
 
 While nothing is open, a connection older than 23 hours is renewed natively (`reconnect_socket`). `live compare` attributes
 what the gate delayed, withdrew or denied to the cause `entry_gate`
-([entry hold](../docs/plans/live-entry-hold-20261113.zh.md)). A socket down for a minute, a check not passed in ten, entries
+([entry hold](../docs/plans/live-entry-hold-20261113.zh.md)). A socket down for a minute, a check not passed in ten, ten minutes of comparisons without a usable read
+(`account_unread`, then `account_read`), entries
 closed for the run, for a missing bar or for a contract, and the reopening are Telegram notices. No custom reconciliation
 engine or second trading client is used.
 
@@ -452,7 +453,8 @@ A held start checks what protects the positions it inherited (`engine/live_held.
 at Binance that close it must hold at least the position's quantity. It journals `held_covered`, or `held_uncovered` with the
 `positions` short of stops and the `entries` still working, and withdraws the entry orders it inherited, again every 5 seconds
 while one stays open (`entry_cancel_requested`). **The check tells; it does not act**: a held start places no stop and closes
-nothing, and the drawdown brake does not run while it holds. A native rejection or denial of an inherited order fails the run.
+nothing, and the drawdown brake does not run while it holds. Three reads in a row that fail or come without the account
+are told as an answer that could not be read (`unreadable`, with the `code`), at most once an hour unless twenty in a row fail; the next one that shows something open says again what it found. A native rejection or denial of an inherited order fails the run.
 The Live page and Telegram tell each of these steps, a position with no stop in its own words.
 
 ## Reconciliation and custody
