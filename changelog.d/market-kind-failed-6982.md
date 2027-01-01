@@ -1,0 +1,2 @@
+- Fixed — market: a kind of data that keeps failing outside one contract's own import (a damaged file, a full disk) stops and turns `market-import` unhealthy with its cause, where it waited, healthy, and failed again every hour; the service retries it once restarted (#6982)
+- Fixed — market: on Docker Desktop an unchanged range file whose inode number moved no longer counts as a new range, which ended the running backfill and forgot what the service had stopped or skipped (#6981)
