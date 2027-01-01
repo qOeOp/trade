@@ -170,13 +170,15 @@ class Compare(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+        self.holds: int | None = None  # when the market's minutes stop; None: it holds all asked for
 
     def compared(self, pack: Pack, replay_events: list[dict] | None = None, until: int | None = None) -> tuple[dict, dict]:
         """(the arguments the replay ran with, comparison.json)."""
         given: dict = {}
 
         def replayed(market, market_day, source, entry_class, image_ref, symbols, start, end, leverage, balance,
-                     output, name, timeout, received, memory=None, terms_day=None, held=None, settlements=None, notices=None):
+                     output, name, timeout, received, memory=None, terms_day=None, held=None, settlements=None, notices=None,
+                     flags=None):
             given.update(source=source, entry_class=entry_class, image_ref=image_ref, symbols=symbols, start=start,
                          end=end, leverage=leverage, balance=balance, history=rerun.history_start(start, received),
                          memory=memory, terms_day=terms_day)
@@ -193,15 +195,17 @@ class Compare(unittest.TestCase):
         def stored(market, day, symbol, price_type, interval, start, end, limit, funding=True):
             first = (int(datetime.fromisoformat(start.replace("Z", "+00:00")).timestamp()) * 10**9 - START) // MINUTE
             last = (int(datetime.fromisoformat(end.replace("Z", "+00:00")).timestamp()) * 10**9 - START) // MINUTE
-            return {"market_day": "2026-11-11", "bars": {"rows": archived(first, last - first)}}
+            rows = [row for row in archived(first, last - first) if self.holds is None or row[1] * 10**6 < self.holds]
+            return {"market_day": "2026-11-11", "bars": {"rows": rows}}
 
         with mock.patch.object(rerun, "replay", side_effect=replayed), \
                 mock.patch("market.read.stored_bars", side_effect=stored), \
                 mock.patch("market.files.open_market"), \
                 mock.patch("market.instrument.terms", return_value=TERMS), \
-                mock.patch.object(compare.run_journal, "published_settlements", return_value={}):
+                mock.patch.object(compare.run_journal, "published_settlements", return_value={}) as published:
             found = compare.compare(self.root, pack.run_id, {}, None, self.root / "out", until=until)
         self.found = found
+        self.assertEqual(published.call_args.args[1], given["end"] - 10**6, "the replay books none at its end (#6945)")
         return given, json.loads(Path(found["path"]).read_text())
 
     def test_the_replay_is_the_runs_own_from_its_warm_up_to_its_last_minute(self):
@@ -333,6 +337,31 @@ class Compare(unittest.TestCase):
                     shutil.rmtree(self.root / "out", ignore_errors=True)
                     [group] = self.compared(pack, replayed)[1]["groups"]
                     self.assertEqual(group["cause"], cause)
+
+    def test_a_contract_delisted_in_the_run_is_compared_to_its_delisting(self):
+        """#6983: the market never holds a later minute, so no later day of the run was compared."""
+        when = close_of(6) + 10**6
+        # the last minute the market holds, whether the run's own later minutes have volume, the bars compared (None: refused)
+        for scheduled, holds, quiet, live in ((when, when, True, 7), (when, None, True, 7),
+                                              (when, when, False, None),  # postponed, which is not journalled: it trades on
+                                              (None, when, True, None)):  # withdrawn
+            with self.subTest(scheduled=scheduled, holds=holds, quiet=quiet), tempfile.TemporaryDirectory() as root:
+                self.root, self.holds = Path(root), holds
+                pack = Pack(self.root)
+                out = self.root / "runs" / pack.run_id / "out"
+                rows = [{"event": "delisting_scheduled", "symbol": "BTCUSDT", "ts_event": START, "observed_ns": START + 1,
+                         "scheduled_ms": ms} for ms in (when // 10**6, scheduled and scheduled // 10**6)]
+                lines = (out / "events.jsonl").read_text().split("\n")
+                (out / "events.jsonl").write_text("\n".join([*lines[:-1], *map(json.dumps, rows), lines[-1]]))
+                market = [json.loads(line) for line in (out / "evidence" / "market.jsonl").read_text().splitlines()]
+                (out / "evidence" / "market.jsonl").write_text("".join(json.dumps(
+                    {**row, "volume": "0.000"} if quiet and row["kind"] == "bar" and row["ts_event"] > when else row) + "\n"
+                    for row in market))
+                if live is None:
+                    self.assertEqual(refused(self.compared, pack).code, "COMPARE_UNCOVERED")
+                    continue
+                bars = self.compared(pack)[1]["inputs"]["BTCUSDT"]["bars"]
+                self.assertEqual((bars["live"], bars["archive"]), (live, live))
 
     def test_an_unreadable_settlement_read_fails_the_comparison(self):
         """LIVE_COMPARE_EMPTY would have the daily comparison pass the start over (live.daily)."""
@@ -633,7 +662,8 @@ class Compare(unittest.TestCase):
         mark_closes = {0: "0.9340", 1: "0.93241752", 2: "0.93314173", 3: "0.93302071"}
 
         def replayed(market, market_day, source, entry_class, image_ref, symbols, start, end, leverage, balance,
-                     output, name, timeout, received, memory=None, terms_day=None, held=None, settlements=None, notices=None):
+                     output, name, timeout, received, memory=None, terms_day=None, held=None, settlements=None, notices=None,
+                     flags=None):
             reports = Path(output) / "reports"
             reports.mkdir(parents=True)
             with (reports / "account.csv").open("w", newline="") as handle:

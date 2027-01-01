@@ -170,6 +170,9 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
     unbooked = list(unbooked)
     agreed: dict[str, int] = {}  # the decision of the contract's latest agreeing group
     parted: dict[str, int] = {}  # the contract's first difference since its previous agreeing group
+    # Its first group since a whole agreement that differs in a fee or its funding alone: what was traded agrees, and only
+    # an entry's quantity can follow from it, sized from the equity it moved (#6944).
+    paid: dict[str, int] = {}
     empty: dict = dict.fromkeys((*BAR_KINDS, "sent"), ())
     sorted_closes: dict[tuple[str, bool], tuple[dict, ...]] = {}  # each contract's closes sorted once, for _within
     for group in compared:
@@ -178,14 +181,21 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
         if group["class"] == "same":
             agreed[symbol] = max(first, agreed.get(symbol, start))
             parted.pop(symbol, None)
+            paid.pop(symbol, None)
             continue
-        if symbol in parted:
-            group |= {"cause": "consequence", "follows": utc_text(parted[symbol]), "look_ahead_suspect": False}
+        follows = parted.get(symbol, paid.get(symbol) if traded_alike(group) or size_alone(group) else None)
+        since = agreed.get(symbol, start)
+        if traded_alike(group):
+            agreed[symbol] = max(first, since)
+            parted.pop(symbol, None)
+            paid.setdefault(symbol, first)
+        if follows is not None:
+            group |= {"cause": "consequence", "follows": utc_text(follows), "look_ahead_suspect": False}
             continue
-        parted[symbol] = first
+        if not traded_alike(group):
+            parted[symbol] = first
         # The inputs since the previous agreeing group was decided: that it agreed later, while still open (a
         # concurrent position), shows nothing about the inputs this group's decision read.
-        since = agreed.get(symbol, start)
         inputs = found.get(symbol) or empty
         rows = {name: (received_rows or {}).get(name, {}).get(symbol) or empty for name in fed.VALUES}
         after = held is not None and last >= held
@@ -280,17 +290,17 @@ def judged(compared: list[dict], found: Mapping[str, dict], again: Callable[[], 
             continue
         if not asked:
             asked, groups = True, again()
-            agreed = {order for one in compared if one["class"] == "same" for order in _run_orders(one)}
+            agreed = {order for one in compared if traded_alike(one) for order in _run_orders(one)}
             left: dict[str, bool] = {}  # what follows from a difference is left unexplained as that one is
             for other in groups or ():
-                undone = bool(agreed & _run_orders(other))
+                undone = not traded_alike(other) and bool(agreed & _run_orders(other))
                 if other["class"] != "same" and (undone or other["cause"] != "consequence"):
                     left[other["instrument"]] = undone or other["cause"] == "unexplained"
                 other["left"] = other["class"] != "same" and left[other["instrument"]]
         if groups is None:
             return
         until = next((other["at_ns"] for other in compared[index + 1:]
-                      if other["instrument"] == group["instrument"] and other["class"] == "same"), None)
+                      if other["instrument"] == group["instrument"] and traded_alike(other)), None)
         own: list[dict] = []
         rest: list[dict] = []
         for other in groups:
@@ -306,12 +316,17 @@ def judged(compared: list[dict], found: Mapping[str, dict], again: Callable[[], 
             group["evidence"]["first"] = utc_text(first)
 
 
+def traded_alike(group: Mapping) -> bool:
+    """Whether the sides of `group` decided and filled the same: what differs, if anything, is a fee or its funding."""
+    return group["class"] == "same" or group["stage"] in ("fee", "funding")
+
+
 def size_alone(group: Mapping) -> bool:
     """Whether what `group` first differs in is an entry's quantity alone. Contracts share one account, so one sized from
     equity can differ for what another contract's difference left in it."""
     entry = group["orders"][group["first"]] if group.get("first") is not None else {}
     return entry.get("class") == "quantity" and group["stage"] == "decision" and entry["role"] == "entry" and all(
-        entry["run"].get(term) == entry["replay"].get(term) for term in ("price", "trigger", *TRAIL_TERMS))
+        entry["run"].get(term) == entry["replay"].get(term) for term in ("price", "trigger", *(() if entry.get("trail_unknown") else TRAIL_TERMS)))
 
 
 def followed(compared: list[dict], again: Callable[[], list[dict] | None]) -> None:
@@ -335,7 +350,7 @@ def followed(compared: list[dict], again: Callable[[], list[dict] | None]) -> No
         if chain is not None:
             ends[id(chain)] = group["at_ns"]
             del open_[group["instrument"]]
-        if group["class"] == "same":
+        if traded_alike(group):
             agreed_at[group["instrument"]] = group["at_ns"]
         if group.get("cause") == "late_bar":
             chains.append(open_.setdefault(group["instrument"], [group]))
@@ -343,11 +358,11 @@ def followed(compared: list[dict], again: Callable[[], list[dict] | None]) -> No
     chains = [chain for chain in chains if len(chain) > 1]
     if not chains or (groups := again()) is None:
         return
-    agreed = {order for group in compared if group["class"] == "same" for order in _run_orders(group)}
+    agreed = {order for group in compared if traded_alike(group) for order in _run_orders(group)}
     for chain in chains:
         opener, *rest = chain
         until = ends.get(id(chain))
-        those = [other for other in groups if other["instrument"] == opener["instrument"] and other["class"] != "same"
+        those = [other for other in groups if other["instrument"] == opener["instrument"] and not traded_alike(other)
                  and since[id(chain)] <= other["at_ns"] and (until is None or other["at_ns"] <= until)]
         left = next((other for other in those if other["at_ns"] >= opener["at_ns"]), None)
         if left is None or left["cause"] != "unexplained" or any(
