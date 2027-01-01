@@ -358,7 +358,7 @@ class Limits(unittest.TestCase):
         market = {"name": "market", "holds": "market", **directory.directory(self.addCleanup)}
         with tempfile.TemporaryDirectory() as temporary, mock.patch.object(sources, "_get", get), \
                 mock.patch.object(sources, "time", clock), mock.patch.object(preliminary, "time", clock, create=True), \
-                mock.patch.object(sources, "_NEXT_REST", {}, create=True), mock.patch.object(preliminary, "_last", return_value=None), \
+                mock.patch.object(sources, "_NEXT_REST", {}, create=True), \
                 mock.patch.object(preliminary, "_whole", return_value=SimpleNamespace(temporary=Path(temporary) / "market" / "x")), \
                 mock.patch.object(files, "place"):
             _, read = preliminary.overlay(market, symbols, DAY_MS * 10**6, (DAY_MS + hours * 60 * MINUTE) * 10**6,

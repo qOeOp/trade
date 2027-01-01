@@ -84,17 +84,35 @@ def _by_month(rows: Iterable[tuple], at: Callable[[tuple], int]) -> dict[date, l
     return found
 
 
-def _last(market: files.Market, table: str, symbol: str, column: str, low: int, high: int,
-          price_type: str | None = None) -> int | None:
-    """The latest `column` value of `symbol`'s rows in [low, high), of `price_type` for bars."""
-    last = None
-    for batch in files.read_table(market, None, table, [symbol], low, high):
-        if price_type is not None:
-            batch = batch.filter(pc.equal(batch.column("price_type"), price_type))
-        if batch.num_rows:
-            found = pc.max(batch.column(column)).as_py()
-            last = found if last is None else max(last, found)
-    return last
+def _latest(market: files.Market, table: str, symbols: list[str], low: int, high: int, by: str | None = None) -> dict:
+    """{contract: the latest time of its rows of `table` in [low, high)}, or with `by` (a bar's price_type, a kline's interval)
+    {(contract, its value): the latest}; a contract with no such row is not in it. Each month file is opened once for all
+    of `symbols` and only these columns of it are read: a contract's latest minute is not worth its row group of a million
+    bars."""
+    definition = schema.TABLES[table]
+    columns = [*([by] if by else []), definition.time]
+
+    def parts() -> Iterator[tuple[str | None, pa.RecordBatch]]:
+        if definition.layout == "pool":  # a row group is one contract's
+            for entry, batch in files.contract_batches(market, files.entries(market, table, symbols, low, high), columns):
+                yield str(entry.symbol), batch
+            return
+        for entry in files.month_files(market, table, None, low, high):
+            files.opened(data := files.file_bytes(market, entry), definition)  # every column: refused as a whole read refuses it
+            for batch in files.file_batches(data, definition, symbols, low, high, ["symbol", *columns]):
+                yield None, batch
+    found: dict = {}
+    for symbol, batch in parts():
+        times = batch.column(definition.time)
+        rows = pa.table(batch.filter(pc.and_(pc.greater_equal(times, low), pc.less(times, high))))
+        if symbol is not None:
+            rows = rows.append_column("symbol", pa.array([symbol] * rows.num_rows, pa.string()))
+        keys = ["symbol", *([by] if by else [])]
+        last = rows.group_by(keys).aggregate([(definition.time, "max")])
+        for *key, at in zip(*(last.column(name).to_pylist() for name in (*keys, f"{definition.time}_max")), strict=True):
+            name = tuple(key) if by else key[0]
+            found[name] = max(found.get(name, at), at)
+    return found
 
 
 def _sorted(table: str, batches: list[pa.RecordBatch]) -> list[pa.RecordBatch]:
@@ -117,11 +135,14 @@ def _pool(market: files.Market, symbols: list[str], new: Mapping[tuple[str, date
         for symbol, stored in files.month_rows(market, table, month, own).items()}, only=symbols) for (table, month), own in sorted(new.items())]
 
 
-def _bars(market: files.Market, symbols: Iterable[str], start: int, end: int, fetched: dict) -> list[files.Written]:
+def _bars(market: files.Market, symbols: list[str], start: int, end: int, fetched: dict,
+          ahead: Callable[[], None]) -> list[files.Written]:
     new: dict[date, list[pa.RecordBatch]] = {}
     for symbol in symbols:
+        ahead()
         for price_type in series.PRICE_TYPES:
-            last = _last(market, "bar", symbol, "ts_open", start, end, price_type)
+            # Read at its turn, not for all before the first: the month file is the market's own, which an import may replace meanwhile.
+            last = _latest(market, "bar", [symbol], start, end, "price_type").get((symbol, price_type))
             low = start if last is None else last + MINUTE
             rows = sources.rest_klines(price_type, symbol, "1m", low, end, patient=False) if low < end else []
             fetched.setdefault(symbol, {})[price_type] = {"from": utc_text(low * MS) if rows else None,
@@ -132,21 +153,16 @@ def _bars(market: files.Market, symbols: Iterable[str], start: int, end: int, fe
     return [_whole(market, "bar", month, batches) for month, batches in sorted(new.items())]
 
 
-def _klines(market: files.Market, symbols: Iterable[str], intervals: list[str], start: int, end: int,
-            fetched: dict, new: dict) -> None:
+def _klines(market: files.Market, symbols: list[str], intervals: list[str], start: int, end: int,
+            fetched: dict, new: dict, ahead: Callable[[], None]) -> None:
     """Each contract's klines of each of `intervals` the market holds of it near the window, after its last stored one:
     an interval it holds none of stays missing, and the replay refuses it as on the archive (KLINE_INTERVAL_NOT_HELD).
     With them their trades and taker buys after the last stored, where it holds any near the window. Into `new` (_pool)."""
-
-    def last(table: str, symbol: str) -> dict[str, int]:
-        found: dict[str, int] = {}
-        for batch in files.read_table(market, None, table, [symbol], start - SEARCH_MS, end):
-            for interval, at in zip(*klines._latest(batch), strict=True):
-                if interval in intervals:
-                    found[interval] = max(found.get(interval, at), at)
-        return found
+    stored = {table: _latest(market, table, symbols, start - SEARCH_MS, end, "interval") for table in ("kline", "kline_flow")}
     for symbol in symbols:
-        latest, flowed = last("kline", symbol), last("kline_flow", symbol)
+        ahead()
+        latest, flowed = ({interval: at for (held, interval), at in stored[table].items() if held == symbol and interval in intervals}
+                          for table in ("kline", "kline_flow"))
         for interval in sorted(latest, key=schema.KLINE_INTERVALS.__getitem__):
             step = schema.KLINE_INTERVALS[interval]
             after, high = latest[interval], end // step * step
@@ -163,7 +179,8 @@ def _klines(market: files.Market, symbols: Iterable[str], intervals: list[str], 
 
 
 def _funding(market: files.Market, symbols: list[str], start: int, end: int, fetched: dict) -> list[files.Written]:
-    last_by = {symbol: _last(market, "funding", symbol, "funding_time", start - SEARCH_MS, end) for symbol in symbols}
+    stored = _latest(market, "funding", symbols, start - SEARCH_MS, end)
+    last_by = {symbol: stored.get(symbol) for symbol in symbols}
     lows = {symbol: start if last is None else last + 1 for symbol, last in last_by.items()}
     need = sorted((low, symbol) for symbol, low in lows.items() if low < end)
     # One symbol-less page holds ~1 eight-hour settlement across ~822 contracts; split long-tail outliers onto
@@ -196,14 +213,15 @@ def _hourly_reads_left() -> float:
     return (rhythm.offset_ns + rhythm.visible_ns - now) / 1e9 if now >= rhythm.offset_ns - 2 * MINUTE_NS else 0
 
 
-def _metrics(market: files.Market, symbols: list[str], start: int, end: int, fetched: dict, new: dict, wait: bool) -> None:
-    """The metrics of the contracts not `fetched` yet: up to the minutes of _hourly_reads_left, or past them (`wait`). Into `new` (_pool)."""
+def _metrics(stored: Mapping[str, int], symbols: list[str], start: int, end: int, fetched: dict, new: dict, wait: bool) -> None:
+    """The metrics of the contracts not `fetched` yet, each after its last `stored` (_latest): up to the minutes of
+    _hourly_reads_left, or past them (`wait`). Into `new` (_pool)."""
     for symbol in symbols:
         if "metrics" in fetched.get(symbol, {}):
             continue
         if not wait and _hourly_reads_left() > 0:
             break
-        last = _last(market, "metrics", symbol, "create_time", start - SEARCH_MS, end)
+        last = stored.get(symbol)
         low = start - start % stored_metrics.STEP if last is None else last + stored_metrics.STEP
         if wait and low < end and (left := _hourly_reads_left()) > 0:
             time.sleep(left)
@@ -215,12 +233,15 @@ def _metrics(market: files.Market, symbols: list[str], start: int, end: int, fet
             new.setdefault(("metrics", month), {}).setdefault(symbol, []).append(stored_metrics.batch(part))
 
 
-def _index_klines(market: files.Market, table: str, symbols: Iterable[str], start: int, end: int, fetched: dict, new: dict) -> None:
+def _index_klines(market: files.Market, table: str, symbols: list[str], start: int, end: int, fetched: dict, new: dict,
+                  ahead: Callable[[], None]) -> None:
     """Each contract's closes of `table` after its last stored one that reach a source before `end`: by then each has settled. Into `new` (_pool)."""
     step = STEP_NS // MS
     end -= (STEP_NS + VISIBLE_NS) // MS
+    stored = _latest(market, table, symbols, start - SEARCH_MS, end)
     for symbol in symbols:
-        last = _last(market, table, symbol, "ts_open", start - SEARCH_MS, end)
+        ahead()
+        last = stored.get(symbol)
         low = start - start % step if last is None else last + step
         opens, closes = index_klines.rest_rows(table, symbol, low, end)
         fetched.setdefault(symbol, {})[table] = len(opens)
@@ -263,20 +284,19 @@ def overlay(market: dict, symbols: list[str], start: int, end: int, received: Co
             _own(real, copy, table, symbols, low - SEARCH_MS)
         written = _members(copy, symbols, low, high) + _funding(copy, symbols, low, high, fetched)
         new: dict[tuple[str, date], dict[str, list[pa.RecordBatch]]] = {}
+        metrics = _latest(copy, "metrics", symbols, low - SEARCH_MS, high) if "metrics" in received else None
 
-        def in_turn() -> Iterable[str]:
-            """The contracts, before each the metrics that may be read by then: an hourly run's minutes go to the other reads."""
-            for symbol in symbols:
-                if "metrics" in received:
-                    _metrics(copy, symbols, low, high, fetched, new, wait=False)
-                yield symbol
-        _klines(copy, in_turn(), list(intervals), low, high, fetched, new)
+        def ahead() -> None:
+            """Before each contract, the metrics that may be read by then: an hourly run's minutes go to the other reads."""
+            if metrics is not None:
+                _metrics(metrics, symbols, low, high, fetched, new, wait=False)
+        _klines(copy, symbols, list(intervals), low, high, fetched, new, ahead)
         for table in received:
             if table != "metrics":
-                _index_klines(copy, table, in_turn(), low, high, fetched, new)
-        bars = _bars(copy, in_turn(), low, high, fetched)
-        if "metrics" in received:
-            _metrics(copy, symbols, low, high, fetched, new, wait=True)
+                _index_klines(copy, table, symbols, low, high, fetched, new, ahead)
+        bars = _bars(copy, symbols, low, high, fetched, ahead)
+        if metrics is not None:
+            _metrics(metrics, symbols, low, high, fetched, new, wait=True)
         written += _pool(copy, symbols, new) + bars  # placed last: the newest day comes from them
         for item in written:
             if not Path(item.temporary).resolve().is_relative_to(root.resolve()):
