@@ -24,6 +24,7 @@ FIRST = (
     "tests.live_loopback.test_unneeded_close",
     "tests.live_loopback.test_unheard_stops",
     "tests.live_loopback.test_unread_entries",
+    "tests.live_loopback.test_terms",
     "tests.live_loopback.test_stop_unknown_entry",
     "tests.live_loopback.test_lost_kline",
     "tests.live_loopback.test_paused_contract",
@@ -51,7 +52,6 @@ FIRST = (
     "tests.live_loopback.test_round_trip",
     "tests.live_loopback.test_own_margin",
     "tests.live_loopback.test_environment",
-    "tests.live_loopback.test_terms",
     "tests.report.test_calibration",
     "tests.cli.test_commands",
 )
@@ -68,6 +68,7 @@ SKIPPED_ELSEWHERE = {
     "tests.live_loopback.test_late_storage": "runtime-image.yml (the execution image's Redis)",
     "tests.live_loopback.test_paper_settlement": "runtime-image.yml (the execution image's Redis)",
     "tests.live_loopback.test_settlement_down": "runtime-image.yml (the execution image's Redis)",
+    "tests.live_loopback.test_terms": "runtime-image.yml (the execution image's Redis)",
     "tests.live_loopback.test_unsent_cancel": "runtime-image.yml (the execution image's Redis)",
 }
 

@@ -438,6 +438,11 @@ def _gate_messages(run: dict, name: str) -> list[tuple[str, str]]:
             result.append((key, f"{name}: a bar is missing from the feed, so entries are closed. Positions keep their "
                                 "exits; once the run holds nothing and no contract is paused, it starts again and "
                                 "warms up on Binance's complete bars (a minute or two), then trades."))
+        elif event == "entries_closed" and row.get("status") == "TERMS_CHANGED" and row.get("detail"):
+            result.append((key, f"{name}: Binance changed the trading rules of {row.get('symbol') or 'a contract'} ({row['detail']}), so "
+                                "this run opens nothing more on it until it starts again. Its positions keep their stops and the "
+                                "strategy's exits, and the other contracts go on. The strategy misses these entries, so long "
+                                "and short may be uneven."))
         elif event == "entries_closed" and reasons and reasons[0] == "contract_status":
             noticed = True
             symbol = row.get("symbol") or "a contract"

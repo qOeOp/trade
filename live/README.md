@@ -184,6 +184,14 @@ their exchange stops stay, and the others trade on. Its status is read every min
 A start again to warm up waits for it, unless Binance has delisted it for good: then the start leaves it out, and when no
 contract is left the run does not start again to warm up.
 
+**A contract whose tick Binance made finer** since this start loaded it, or whose minimum notional it lowered, takes no more
+entries until the run's next start, which loads the new terms: each is denied natively (`entry_denied`, `entry_terms_changed`),
+you are told once with both values, and its positions, their stops and the other contracts go on. Any other change of its
+tick, step or minimum notional ends the run at its next entry (`TERMS_CHANGED`): Binance may refuse a stop or close, or fill an
+order in sizes the run cannot book. A start again on a flat account trades on the new terms, whatever changed; only the first
+start holds the run to the market's. `live compare` replays on the market's: a difference on that contract then has the cause
+`contract_terms`.
+
 **A contract whose delisting Binance has scheduled** leaves the pool at the first read that shows it (`delisting_scheduled`): new
 entries and those waiting to be sent are denied natively, exits go on. The source cancels its own resting entries.
 

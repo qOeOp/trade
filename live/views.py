@@ -30,6 +30,7 @@ MAX_BYTES = 16 * 1024 * 1024  # a JSON sample, or one journal row
 MAX_ROWS = 200
 MAX_MINUTES = 1442  # the equity chart's window: one day in minutes, and the minute a run stops in
 HASH = re.compile(r"[0-9a-f]{64}\Z")
+CHANGES = re.compile(r"[A-Za-z0-9_.:;,+ -]{1,300}\Z")  # what Binance changed of a contract's terms (engine.contract_terms.terms_changed)
 IDENTIFIER = re.compile(r"[A-Za-z0-9_.:-]{1,128}\Z")
 OBSERVATION = re.compile(r"(?:preflight|connected-account|entry-account|final-account)-[0-9]{1,20}\.json\Z")
 ORDER_EVENTS = frozenset({"OrderInitialized", "OrderDenied", "OrderEmulated", "OrderReleased", "OrderSubmitted",
@@ -450,10 +451,13 @@ def _gate(rows, sample: _Sample):
         if row.get("event") not in GATE_EVENTS or type(row.get("observed_ns")) is not int:
             continue
         reasons = row.get("reasons") if isinstance(row.get("reasons"), list) else [row.get("reason")]
+        changes = _text(row.get("detail"), CHANGES) if row.get("status") == "TERMS_CHANGED" else None
+        if changes:  # told with both values; the page reads a reason as the whole run's entries closed
+            reasons = []
         result.append((line, {"event": row["event"], "observed_ns": str(row["observed_ns"]),
                               "reasons": [reason for reason in reasons if reason in GATE_REASONS] if reasons else [],
                               "symbol": _text(row.get("symbol"), SYMBOL), "held": held,
-                              "status": _text(row.get("status"), re.compile(r"[A-Z_]{1,40}\Z"))}))
+                              "status": _text(row.get("status"), re.compile(r"[A-Z_]{1,40}\Z"))} | ({"detail": changes} if changes else {})))
     return [item for i, (line, item) in enumerate(result) if i >= len(result) - MAX_ROWS or line in sample.standing]
 
 
