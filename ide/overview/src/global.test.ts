@@ -9,7 +9,7 @@ test("CoinGecko's totals and alternative.me's index", () => {
   const body = fixture("coingeckoGlobal.json");
   assert.deepEqual(cap(body), { marketCap: body.data.total_market_cap.usd, marketCapChange24h: body.data.market_cap_change_percentage_24h_usd,
                                 btcShare: body.data.market_cap_percentage.btc });
-  assert.deepEqual(cap({}), { marketCap: null, marketCapChange24h: null, btcShare: null });
+  assert.equal(cap({}), null);
   assert.deepEqual(fearGreed(fixture("fearGreed.json")), { value: 37, label: "Fear" });
   assert.equal(fearGreed({ data: [] }), null);
 });

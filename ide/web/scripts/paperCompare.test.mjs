@@ -52,3 +52,22 @@ test("an unexplained equity minute shows with no differing order, beside the met
   assert.match(shown, /2 longer klines not with the source in time/);
   assert.doesNotMatch(await render(0), /equity minute/);
 });
+
+test("a comparison refused after another run was picked leaves that run's own on the page (#6962)", async () => {
+  let refuse;
+  const { namespace } = loader({ packages: [], sources: ["state/compare"], stubs: {
+    "state/atom": { atom: (value) => ({ get: () => value, set: (next) => { value = next; } }), useAtom: (a) => a.get() },
+    "lib/transport": { ApiError: class extends Error {} },
+    "lib/paperApi": { comparePath: (key) => key, paperApi: (path, init) => init ? new Promise((_, reject) => { refuse = reject; }) : Promise.resolve({ state: "done" }) },
+    "lib/polled": { polled: (read, _ms, map) => { const done = read().then(map); return { read: () => done, stop() {} }; } },
+  } });
+  const state = await namespace("state/compare.ts"), settled = () => new Promise((resolve) => setImmediate(resolve));
+  state.followComparison("1");
+  await settled();
+  const asked = state.compare("1");
+  state.followComparison("2");
+  await settled();
+  refuse(new Error("409"));
+  await asked;
+  assert.deepEqual(state.useComparison(), { key: "2", state: "done" });
+});

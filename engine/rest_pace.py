@@ -19,11 +19,13 @@ import time
 import urllib.parse
 
 WEIGHT_PER_MINUTE = 1200
-# What is left of the minute is for Nautilus's own reads, which this module does not see but for entries' account refreshes
-# (sent): its checks of open orders and positions (engine.live_node: about 340 a minute at most, 375 in the rarest one, also while reads fail) and the
-# repeats of failed refreshes not counted here (105 while Binance answers 5xx). Not in that sum: the account refresh every
-# 60 seconds (15 with repeats), open orders read again as the user stream reconnects (80, or 160 if those reads fail: about
-# 2 455 in the worst minute), trades read after a position mismatch, single orders, cancels, instruments (1 each).
+# What is left of the minute is for Nautilus's own requests, which this module does not see but for entries' account refreshes
+# (sent). The most of each in 60 seconds: its checks of open orders and positions (engine.live_node), 340, in the rarest minute
+# 375, also while reads fail; open orders read again as the user stream reconnects, 80, or 200 while those reads fail; the account
+# refresh every 60 seconds, 15 with repeats; the repeats of failed refreshes not counted here, 5 for each account read that
+# succeeds beside one, 70; cancels (a dropped stream withdraws every entry that rests), single orders and instruments, 1 each.
+# These hardly fall in one minute: 2 285 is the most measured, with Nautilus's reads failing and this module's not. With dozens of resting
+# entries besides, a model finds about 2 420 (#6687).
 # Past 2 400 Binance refuses every request of the IP, closes and stops too (#6596), so an entry's read also waits for
 # what Binance has counted for the IP (engine.live_venue.BinanceReadOnly.crowded): other processes and all of these.
 ACCOUNT_WEIGHT_PER_MINUTE = 1800

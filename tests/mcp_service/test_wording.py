@@ -122,6 +122,9 @@ class GuardTests(unittest.TestCase):
         rewrite = words()
         replay, bars = (rewrite.about(rewrite.tools[name]) for name in ("replay_run", "market_bars"))
         self.assertEqual([found.text("--start") for found in (replay, bars)], ["--start", "start"])
+        self.assertEqual([found.text("with --output") for found in (replay, bars)],
+                         ["with `output`", "with `output (command line only)`"], "#6939: a read-only tool takes no path")
+        self.assertEqual(replay.text("a market to --market, a --ledger"), "a market to `market (command line only)`, a `ledger`")
         self.assertEqual(replay.text("give --trade-start, --symbols and --output"),
                          "give `--trade-start`, `--symbols` and `output`")
         self.assertEqual(replay.text("see `market bars --symbol X --start T`"),

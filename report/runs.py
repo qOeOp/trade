@@ -14,7 +14,7 @@ evidence.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 import contextlib
 from decimal import Decimal
 import difflib
@@ -550,12 +550,11 @@ def _reproduced(directory: Path, account: bool, exposures: bool, window: tuple[i
     return detail
 
 
-def _account(rows) -> native_reports.Listed:
-    """The account table: of each row the columns the metrics read (AccountRows.KEPT). A row's others list the margin
-    of every contract held, 0.1 to 15 KiB a row that nothing reads, which made the table of a pool run 100 MiB to
-    2.7 GiB, past what the MCP service answers (#6518)."""
-    kept = native_reports.AccountRows.KEPT
-    return native_reports.Listed(rows, lambda row: {name: row[name] for name in kept})
+def _account(rows: native_reports.AccountRows | list[dict]) -> Iterable[dict]:
+    """The account table: of each row the columns the metrics read (AccountRows.kept), which the load holds. A row's
+    others list the margin of every contract held, 0.1 to 15 KiB a row that nothing reads, which made the table of a
+    pool run 100 MiB to 2.7 GiB, past what the MCP service answers (#6518)."""
+    return rows.kept() if isinstance(rows, native_reports.AccountRows) else rows
 
 
 def load_directory(directory: Path) -> native_reports.Reports:

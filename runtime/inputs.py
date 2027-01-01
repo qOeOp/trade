@@ -34,6 +34,7 @@ import threading
 from runtime import container
 from shared import locks
 from shared.errors import Refusal
+from shared.refusals import refuse
 
 REFUSED = "DOCKER_API_REFUSED"  # deploy/docker-api's answer: one older than the inputs volumes refuses the fill
 # A file up to this size is named by its bytes, a larger one by its modification time: an export writes its lifecycle
@@ -82,9 +83,18 @@ def mounted(identity: Mapping, root: Path, stage: str, run: Callable = subproces
     """The mount source of the export at `root` for the stage container `stage`: `root` itself, or on Docker
     Desktop its inputs volume, which this process then holds until `release`; filled by the first process that asks
     for this export (the fill container is `stage`-fill), found whole by every later one. Where docker-api refuses
-    the fill (its pinned image predates the volumes), the stages read `root` as before."""
+    the fill (its pinned image predates the volumes), the stages read `root` as before. A volume that cannot be filled (a
+    full Docker disk) is refused RUNTIME_UNAVAILABLE."""
     if not wanted():
         return Path(root)
+    try:
+        return _mount(identity, root, stage, run)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        raise refuse("RUNTIME_UNAVAILABLE", f"the export could not be copied into a Docker volume: {exc}",
+                     missing=("docker",)) from exc
+
+
+def _mount(identity: Mapping, root: Path, stage: str, run: Callable) -> Path | container.Volume:
     key = str(root)
     with _lock:
         filling = _filling.setdefault(key, threading.Lock())

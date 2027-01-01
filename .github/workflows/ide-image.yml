@@ -471,7 +471,7 @@ jobs:
   # A fresh install from an empty host state to one replay, with this build's images (.github/scripts/fresh-install.sh
   # says what differs from a person's install and why). A fork's pull request pushes no images, so it has none to run.
   fresh-install:
-    needs: [changes, image]
+    needs: [changes, pair, image]
     if: needs.changes.outputs.changed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -493,23 +493,27 @@ jobs:
           EVENT: ${{ github.event_name }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           BEFORE: ${{ github.event.before }}
+          PAIR: ${{ needs.pair.outputs.replay }}
         run: |
           revision="$(git rev-parse HEAD)"
           registry="ghcr.io/${OWNER,,}"
           digest() { docker buildx imagetools inspect --format '{{json .Manifest}}' "$1" | jq -er .digest; }
-          # The runtime this commit's replays pair with: its own replay image when replay-changed.py selects a replay
-          # build against the same base, as runtime-image.yml does, otherwise the branch's current replay image. A
+          # The runtime this commit's replays pair with: on a push the one `pair` found and the service image records
+          # (#6976). An unpaired build's: its own replay image when replay-changed.py selects a replay build against
+          # its base, as runtime-image.yml does for a pull request, otherwise the branch's current replay image. A
           # commit that changes only the execution image's inputs builds no replay image to wait for.
           # A new branch's first push has no commit before it.
-          case "$EVENT:$BEFORE" in pull_request:*) base="$PR_BASE";; push:*[1-9a-f]*) base="$BEFORE";; *) base="$(git rev-parse HEAD^1)";; esac
-          CI_EVENT_NAME=pull_request CI_BASE_SHA="$base" GITHUB_OUTPUT="$RUNNER_TEMP/runtime" \
-            python3 .github/scripts/replay-changed.py
-          if grep -qx 'changed=true' "$RUNNER_TEMP/runtime"; then
+          if [ -z "$PAIR" ]; then
+            case "$EVENT:$BEFORE" in pull_request:*) base="$PR_BASE";; push:*[1-9a-f]*) base="$BEFORE";; *) base="$(git rev-parse HEAD^1)";; esac
+            CI_EVENT_NAME=pull_request CI_BASE_SHA="$base" GITHUB_OUTPUT="$RUNNER_TEMP/runtime" \
+              python3 .github/scripts/replay-changed.py
+          fi
+          if [ -z "$PAIR" ] && grep -qx 'changed=true' "$RUNNER_TEMP/runtime"; then
             tag="$registry/trade-runtime:sha-$revision-amd64"
             for _ in $(seq 80); do docker buildx imagetools inspect "$tag" >/dev/null 2>&1 && break; sleep 30; done
             runtime="$registry/trade-runtime@$(digest "$tag")"
           else
-            current="$(python3 .github/scripts/replay-changed.py --current "$registry/trade-runtime")"
+            current="${PAIR:-$(python3 .github/scripts/replay-changed.py --current "$registry/trade-runtime")}"
             runtime="$registry/trade-runtime@$(docker buildx imagetools inspect --raw "$current" \
               | jq -er '.manifests[] | select(.platform.architecture == "amd64") | .digest')"
           fi

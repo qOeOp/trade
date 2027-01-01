@@ -144,7 +144,8 @@ def research_runs(args):
 def research_history(args):
     from report import history
     named = None if args.market is None else profiles.market(args.market)
-    found = history.research_history(research_profile(args), lambda: named or profiles.market(None), args.at, args.line)
+    found = history.research_history(research_profile(args), lambda: named or profiles.market(None), args.at, args.line,
+                                     args.holdout)  # without_holdout drops the development gate
     return found if args.holdout else history.without_holdout(found)
 
 
@@ -178,12 +179,7 @@ def research_comparison(args):
 def source_review(args):
     """An independent review of a candidate's native precheck on one runtime image."""
     from registration import precheck, seams
-    runtime = args.runtime
-    try:
-        identity = seams.current.resolve_runtime(runtime)
-    except Refusal as exc:
-        raise refuse("RUNTIME_UNRESOLVED", f"{runtime} does not resolve to an image digest ({exc.code})",
-                     missing=(str(runtime),)) from exc
+    identity = seams.current.resolve_runtime(args.runtime)
     items = _json_file(args.items, "REVIEW_INVALID")
     if {"trial_id", "verdict"} & set(items):  # the options name them; the file holds the items alone
         raise refuse("REVIEW_INVALID", "the review items name trial_id or verdict, which the options give",

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { hooks } from "./harness.mjs";
 import { namespace } from "./load.mjs";
 
 const model = await namespace("model/liveChart.ts"), { liveChart } = model;
@@ -63,4 +64,19 @@ test("a Hedge pair's level names the leg the capsule shows: the one without its 
   assert.deepEqual(liveLevel({ ...pair, heldAlert: gap("LONG") }, "BTCUSDT"), { long: true, quantity: 0.001, average: 75000, pnl: null, warn: "No stop" });
   assert.deepEqual(liveLevel(pair, "BTCUSDT"), { long: true, quantity: 0.002, average: 75000, pnl: null });
   assert.equal(liveLevel({ ...pair, ended: true }, "BTCUSDT"), null, "an ended run holds no level");
+});
+
+test("a running run's minutes follow the page's polls, and are read again once its environment is known (#6963, #6966)", async () => {
+  const h = hooks({ effects: "deps" }), asked = [], polls = [];
+  const { LiveChart } = await namespace("widgets/live/LiveChart.tsx", { stubs: { react: h.react,
+    "widgets/charts/CandleChart": { CandleChart: () => null }, "widgets/charts/ChartSkeleton": { ChartSkeleton: () => null },
+    "lib/barsApi": { fetchMinutes: async (_place, environment) => { asked.push(environment); return { kind: "bars", bars: [] }; } },
+    "lib/polled": { polled: (read, ms) => { polls.push(ms); return { read, stop: () => polls.push("stopped") }; } } } });
+  const going = (environment) => run({ running: true, environment, observedNs: { account: ns(T - 20_000), terminal: null } });
+  h.settle(LiveChart, { run: going(null), symbol: "BTCUSDT" });
+  assert.deepEqual([asked, polls], [[], [MIN]]);
+  h.settle(LiveChart, { run: going("demo"), symbol: "BTCUSDT" });
+  assert.deepEqual(asked, ["demo"]);
+  h.settle(LiveChart, { run: run({ environment: "demo" }), symbol: "BTCUSDT" });
+  assert.deepEqual(polls, [MIN, "stopped"]);
 });

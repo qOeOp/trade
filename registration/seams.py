@@ -14,7 +14,6 @@ from dataclasses import dataclass, replace
 from datetime import date
 import functools
 from pathlib import Path
-import subprocess
 import uuid
 
 from runtime import container
@@ -55,12 +54,8 @@ def _mounted(identity: dict, runner_argv: list[str], inputs: Mapping) -> tuple[d
     pinned = {key: identity[key] for key in IDENTITY_FIELDS}
     argv, mounts = runner.container_runner_args(list(runner_argv), inputs)
     name = f"runtime-inputs-{uuid.uuid4().hex}"
-    try:
-        return pinned, argv, [(runtime_inputs.mounted(pinned, host, name) if target == runner.MARKET_ROOT else host, target,
-                               readonly) for host, target, readonly in mounts]
-    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
-        raise refuse("RUNTIME_UNAVAILABLE", f"the export could not be copied into a Docker volume: {exc}",
-                     missing=("docker",)) from exc
+    return pinned, argv, [(runtime_inputs.mounted(pinned, host, name) if target == runner.MARKET_ROOT else host, target,
+                           readonly) for host, target, readonly in mounts]
 
 
 def _inspect_runtime(identity: dict, runner_argv: list[str], inputs: Mapping, limit: int | None = None,
@@ -139,14 +134,16 @@ class Market:
 
     def resolve_day(self, at: str | None) -> str:
         from market import files
+        market = self._open()  # MARKET_UNREACHABLE is no day's fault
         try:
-            return files.resolve_day(self._open(), at)
+            return files.resolve_day(market, at)
         except Refusal as exc:
             raise refuse("MARKET_DAY_UNRESOLVED", f"market reference {at!r} did not resolve ({exc.code})",
                          missing=(str(at),)) from exc
 
     def _freshness(self, market_day: str) -> dict:
         from market import read
+        self._open()
         try:
             return read.freshness(self.profile, market_day)
         except Refusal as exc:

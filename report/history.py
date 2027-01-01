@@ -510,7 +510,7 @@ def unreplayed(conn: db.LedgerConnection, line_id: int, days: tuple[date, date, 
 
 
 def line_history(conn: db.LedgerConnection, line: str | int, counted: list[dict] | None, checker: Mapping,
-                 records: list, days: tuple[date, date, Mapping], source: str | None = None) -> dict:
+                 records: list, days: tuple[date, date, Mapping], source: str | None = None, gated: bool = True) -> dict:
     """One line's closing history test: its candidates (candidates) with their history cells and summaries,
     ordered by development-period Sharpe, and the participants without economic evidence; its research trial count and the
     earlier searches of its holdout among `counted` (testing.counted_trials' counted trials, for a closed line those at its
@@ -519,7 +519,8 @@ def line_history(conn: db.LedgerConnection, line: str | int, counted: list[dict]
     of that participant alone: its row's cells and summary are the whole test's, since each participant's plan,
     segments, readings and control are its own, and of the others only their countable holdout runs are read, for the
     holdout `discount` they share, and the returns the line's multiple-testing reading takes (what decision reads,
-    without loading every other participant's runs: #4911)."""
+    without loading every other participant's runs: #4911). Without `gated` no development gate is decided: the line's
+    multiple-testing reading, a third of the whole, is not read."""
     record = lines.read_line(conn, line)
     held = datetime.combine(lines.holdout_end(date.fromisoformat(record["dev_end"])), time())
     holdout_until = min(held, datetime.combine(days[1], time()))
@@ -544,7 +545,8 @@ def line_history(conn: db.LedgerConnection, line: str | int, counted: list[dict]
         {*researched, *(row["trial_id"] for row in passed if kind(row) == "holdout")})
     tests = None
     if counted is not None:
-        counted, tests = testing.judged(conn, record["line_id"], counted, report_candidates.assessor(conn, checker, records))
+        counted, tests = testing.judged(conn, record["line_id"], counted,
+                                        report_candidates.assessor(conn, checker, records) if gated else None)
     prints.update(_fingerprints(conn, [control["trial_id"] for control in controls.values()
                                        if control is not None and control["status"] is not None
                                        and control["trial_id"] not in prints]))
@@ -688,9 +690,11 @@ def without_holdout(found: dict) -> dict:
     return {**found, "lines": shown}
 
 
-def research_history(ledger, market: Callable[[], dict], at: str | None = None, line: str | None = None) -> dict:
+def research_history(ledger, market: Callable[[], dict], at: str | None = None, line: str | None = None,
+                     gated: bool = True) -> dict:
     """`research history`: the closing history test of `line`, or of every line with history trials, planned on the
-    days of the market `market()` names, resolved only when a line is named or has history trials."""
+    days of the market `market()` names, resolved only when a line is named or has history trials. Without
+    `gated`, as line_history's."""
     with db.read_as_of(db.profile(ledger), at) as conn:
         commit = db.head_commit(conn)
         counted = testing.counted_trials(conn)["counted"]
@@ -701,5 +705,5 @@ def research_history(ledger, market: Callable[[], dict], at: str | None = None, 
         found = []
         if named:
             days = market_days(market())
-            found = [line_history(conn, name, counted, checker, records, days) for name in named]
+            found = [line_history(conn, name, counted, checker, records, days, gated=gated) for name in named]
     return {"ledger_commit": commit, "short_days": SHORT_DAYS, "lines": found}

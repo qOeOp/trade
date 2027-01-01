@@ -409,8 +409,12 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
 
     def run(name: str, module: str, stage_mounts: list, argv: list[str]) -> int:
         named = container_name(ledger, trial_id, name)
-        command = seams.current.container_command(dict(identity), _inputs(identity, stage_mounts, named), module,
-                                                  list(argv), named, memory=memory, held=held)
+        try:
+            inputs = _inputs(identity, stage_mounts, named)
+        except Refusal as exc:  # the trial is stored by now
+            raise refuse(exc.code, exc.message, missing=exc.missing, write_status="written") from exc
+        command = seams.current.container_command(dict(identity), inputs, module, list(argv), named, memory=memory,
+                                                  held=held)
         process["commands"][name] = command
         stages[name] = {"state": "started", "exit_code": None}
         record()

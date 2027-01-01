@@ -31,7 +31,7 @@ export function RunRow({ run, chain, on, now, note, onPick, history }: {
   const zone = useTimeZone();
   const [name, revision] = (run.candidate ?? "").split("@"), ret = chainReturn(chain), trades = chainTrades(chain), tone = health(run, now, zone).tone;
   const row = (
-    <div role="option" aria-selected={on} tabIndex={0} onClick={onPick} onKeyDown={(e) => { if (e.key === "Enter") onPick(); }}
+    <div role="option" aria-selected={on} tabIndex={0} onClick={onPick} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(); } }}
          className={`flex shrink-0 cursor-default items-center gap-2 rounded-card px-3 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus h-12 ${on ? "bg-selection-inactive" : "hover:bg-hover"}`}>
       <span className="flex min-w-0 flex-1 flex-col justify-center gap-1">
         <span className="flex min-w-0 items-baseline gap-3">

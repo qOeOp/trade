@@ -523,9 +523,11 @@ def _contract_failed(kind: str, key: str, exc: BaseException, memory: Memory, en
 
 
 def _kind_failed(kind: str, exc: BaseException, memory: Memory, entries) -> None:
-    """A listing or download failure between a kind's imports: all stops if it is about the whole market; next round."""
-    if sort(kind, exc) == "all":
-        memory.stopped["*"] = _refusal(exc)
+    """A failure between a kind's imports: next round when that can outlive it, else the kind stops, which says so (a kind
+    that only waits reads healthy, #6982), or everything when it is about the whole market."""
+    if (action := sort(kind, exc)) != "retry":
+        memory.stopped["*" if action == "all" else (kind, "*")] = _refusal(exc)
+        return
     for entry in entries:
         entry.setdefault("retry", _refusal(exc))
 

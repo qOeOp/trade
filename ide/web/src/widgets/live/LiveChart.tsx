@@ -5,6 +5,7 @@ import { placeOf } from "../../lib/place";
 import { priceDecimals } from "../../lib/bars";
 import { fetchMinutes, type FetchedMinutes } from "../../lib/barsApi";
 import type { JournalLine } from "../../lib/journal";
+import { polled } from "../../lib/polled";
 import { liveChart, liveLevel } from "../../model/liveChart";
 import type { Held, PriceLine } from "../../model/paper";
 import { eventsUnread, liveSnapshot, unwritten } from "../../model/runSnapshot";
@@ -17,7 +18,7 @@ const MINUTE = 60_000;
 /** One contract of a live run as the paper chart draws one: its venue's public one-minute candles around the run
  *  and its own native fills as arrows, unnetted, so no position box; its open position and protective stops as
  *  levels. Live keeps no equity series, so there is no equity view; while the run executes the minutes are read
- *  again each minute. Mounted per run and contract. */
+ *  again each minute the page shows. Mounted per run and contract. */
 export function LiveChart({ run, symbol }: { run: LiveRun; symbol: string | null }) {
   const [now, setNow] = useState(() => Date.now()), [tries, setTries] = useState(0);
   const plan = useMemo(() => liveChart(run, now, symbol), [run, now, symbol]);
@@ -33,8 +34,7 @@ export function LiveChart({ run, symbol }: { run: LiveRun; symbol: string | null
   const key = plan ? `${plan.symbol}:${plan.from}:${plan.to}` : "", head = plan ? `${plan.symbol}:${plan.from}` : "";
   useEffect(() => {
     if (!plan?.running) return;
-    const timer = setInterval(() => setNow(Date.now()), MINUTE);
-    return () => clearInterval(timer);
+    return polled(async () => Date.now(), MINUTE, setNow).stop;
   }, [plan?.running]);
   useEffect(() => {
     if (!plan) return;
@@ -47,7 +47,7 @@ export function LiveChart({ run, symbol }: { run: LiveRun; symbol: string | null
       if (got.kind === "bars") setDrawn({ head, bars: got.bars });
     });
     return () => { current = false; };
-  }, [key, tries]);
+  }, [key, run.environment, tries]);
   const decimals = useMemo(() => priceDecimals(drawn?.bars ?? NONE), [drawn]);
   if (!plan) return <p className="grid h-full place-items-center px-3 text-dense text-fg-faint">{eventsUnread(run) && !unwritten(run) ? "The run's events cannot be read, so its fills and position cannot be drawn." : "No order or account observation places this run in time yet."}</p>;
   const bars = drawn?.head === head ? drawn.bars : null, failed = read?.key === key && read.got.kind === "absent" ? read.got.message : null;

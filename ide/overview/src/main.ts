@@ -24,7 +24,7 @@ import { parseArgs } from "node:util";
 import { app } from "./app.ts";
 import { fundingIntervals, fundingRates, interest, longShort, moves, quotes } from "./binance.ts";
 import { caps, coinIds, members, PAGE, pages } from "./coingecko.ts";
-import { every, Host, sleep } from "./fetching.ts";
+import { every, got, Host, sleep } from "./fetching.ts";
 import { altseason, cap, coinbasePremium, dvol, fearGreed, koreaPremium, options, SEASON_DAYS, seasonChange, stablecoins } from "./global.ts";
 import { fromBinance, fromBybit, fromOkx, gateDay, okxContractValues } from "./liquidations.ts";
 import { binanceAnnouncements, bithumbNotices, bybitAnnouncements, feed, FEEDS, okxAnnouncements, square } from "./news.ts";
@@ -48,13 +48,13 @@ type Rows = Record<string, unknown>[];
 type Klines = unknown[][];
 void every(HOUR, async () => {
   await store.refresh("contracts", async () => {
-    store.contracts = contracts(await binance.json("/fapi/v1/exchangeInfo"));
-    store.intervals = fundingIntervals(await binance.json<Rows>("/fapi/v1/fundingInfo"));
+    store.contracts = got(contracts(await binance.json("/fapi/v1/exchangeInfo")));
+    store.intervals = got(fundingIntervals(await binance.json<Rows>("/fapi/v1/fundingInfo")));
   });
 }, binance);
 void every(MINUTE, async () => {
-  await store.refresh("quotes", async () => { store.quotes = quotes(await binance.json<Rows>("/fapi/v1/ticker/24hr")); });
-  await store.refresh("funding", async () => { store.funding = fundingRates(await binance.json<Rows>("/fapi/v1/premiumIndex")); });
+  await store.refresh("quotes", async () => { store.quotes = got(quotes(await binance.json<Rows>("/fapi/v1/ticker/24hr"))); });
+  await store.refresh("funding", async () => { store.funding = got(fundingRates(await binance.json<Rows>("/fapi/v1/premiumIndex"))); });
 }, binance);
 
 // Each quoted contract in turn, spread over the sweep: two klines (weight 1 and 2) and one or two requests
@@ -72,8 +72,8 @@ void (async () => {
         if (read) store.interest.set(symbol, read);
       });
       await store.refresh("moves", async () => {
-        const read = moves(await binance.json<Klines>(`/fapi/v1/klines?symbol=${s}&interval=5m&limit=49`),
-                           await binance.json<Klines>(`/fapi/v1/klines?symbol=${s}&interval=1h&limit=169`));
+        const read = moves(got(await binance.json<Klines>(`/fapi/v1/klines?symbol=${s}&interval=5m&limit=49`)),
+                           got(await binance.json<Klines>(`/fapi/v1/klines?symbol=${s}&interval=1h&limit=169`)));
         store.moves.set(symbol, read);
       });
       if (round % 2 === 0) await store.refresh("ratios", async () => {
@@ -90,37 +90,43 @@ void (async () => {
 // contract details that give Bitget's and Gate's funding periods (read before their tickers) and OKX's
 // contract sizes for its liquidations (read after its tickers). A failure of either shows as that
 // exchange's.
-let bitgetContracts: Rows = [], gateContracts: Rows = [], okxValues = new Map<string, number>(), contractsAt = -Infinity;
+let bitgetContracts: Rows = [], gateContracts: Rows = [], okxValues = new Map<string, number>();
+const detailsAt = { okx: -Infinity, bitget: -Infinity, gate: -Infinity };
+/** Whether to ask for a venue's details now: each hour, answered or not (the tickers go on with the ones `held`), and each round while none are. */
+function due(venue: keyof typeof detailsAt, held: number): boolean {
+  if (held && Date.now() - detailsAt[venue] < HOUR) return false;
+  detailsAt[venue] = Date.now();
+  return true;
+}
 const data = <T,>(body: { data?: T }) => body.data ?? ([] as T);
 void every(5 * MINUTE, async () => {
-  const due = Date.now() - contractsAt >= HOUR || !bitgetContracts.length || !gateContracts.length || !okxValues.size;
-  if (due) contractsAt = Date.now();
   await store.refresh("bybit", async () => {
     const list = (await bybitHost.json<{ result?: { list?: Rows } }>("/v5/market/tickers?category=linear")).result?.list ?? [];
-    store.venues.set("Bybit", bybit(list));
+    store.venues.set("Bybit", got(bybit(list)));
     bybitSymbols = list.flatMap((r) => (typeof r.symbol === "string" && r.symbol.endsWith("USDT") ? [r.symbol] : []));
     subscribeBybit();
   });
   await store.refresh("okx", async () => {
-    store.venues.set("OKX", okx(data(await okxHost.json<{ data?: Rows }>("/api/v5/public/open-interest?instType=SWAP")),
-                                data(await okxHost.json<{ data?: Rows }>("/api/v5/public/funding-rate?instId=ANY"))));
-    if (due) okxValues = okxContractValues(await okxHost.json("/api/v5/public/instruments?instType=SWAP"));
+    store.venues.set("OKX", got(okx(data(await okxHost.json<{ data?: Rows }>("/api/v5/public/open-interest?instType=SWAP")),
+                                    got(data(await okxHost.json<{ data?: Rows }>("/api/v5/public/funding-rate?instId=ANY"))))));
+    if (due("okx", okxValues.size)) okxValues = got(okxContractValues(await okxHost.json("/api/v5/public/instruments?instType=SWAP")));
   });
   await store.refresh("bitget", async () => {
-    if (due) bitgetContracts = data(await bitgetHost.json<{ data?: Rows }>("/api/v2/mix/market/contracts?productType=USDT-FUTURES"));
-    store.venues.set("Bitget", bitget(data(await bitgetHost.json<{ data?: Rows }>("/api/v2/mix/market/tickers?productType=USDT-FUTURES")), bitgetContracts));
+    if (due("bitget", bitgetContracts.length)) bitgetContracts = got(data(await bitgetHost.json<{ data?: Rows }>("/api/v2/mix/market/contracts?productType=USDT-FUTURES")));
+    store.venues.set("Bitget", got(bitget(data(await bitgetHost.json<{ data?: Rows }>("/api/v2/mix/market/tickers?productType=USDT-FUTURES")), bitgetContracts)));
   });
   await store.refresh("gate", async () => {
-    if (due) gateContracts = await gateHost.json<Rows>("/api/v4/futures/usdt/contracts");
-    store.venues.set("Gate", gate(await gateHost.json<Rows>("/api/v4/futures/usdt/tickers"), gateContracts));
+    if (due("gate", gateContracts.length)) gateContracts = got(await gateHost.json<Rows>("/api/v4/futures/usdt/contracts"));
+    store.venues.set("Gate", got(gate(await gateHost.json<Rows>("/api/v4/futures/usdt/tickers"), gateContracts)));
   });
-  await store.refresh("hyperliquid", async () => { store.venues.set("Hyperliquid", hyperliquid(await hyperliquidHost.json("/info", { type: "metaAndAssetCtxs" }))); });
+  await store.refresh("hyperliquid", async () => { store.venues.set("Hyperliquid", got(hyperliquid(await hyperliquidHost.json("/info", { type: "metaAndAssetCtxs" })))); });
 });
 
 let capsRead = false;  // every page of market caps has been asked for once
 // One CoinGecko request at a time, at least GECKO_GAP_MS apart and after any pause CoinGecko asked for.
-// Each ten minutes: the ids when due, the market caps, then category members in the time left over; a
-// day's membership replaces the last only once every category has arrived.
+// Each ten minutes: the ids when due, the whole market, the coins' market caps, then category members in the
+// time left over; a day's membership replaces the last only once every category has arrived, one answered with
+// no coins keeping its last.
 async function gecko(kind: "ids" | "caps" | "members" | "global", read: () => Promise<void>): Promise<boolean> {
   await sleep(coingecko.wait());
   await store.refresh(kind, read);
@@ -128,12 +134,16 @@ async function gecko(kind: "ids" | "caps" | "members" | "global", read: () => Pr
   return store.status[kind].error === null;
 }
 void (async () => {
-  let idsAt = -Infinity, membersAt = -Infinity, queue: { category: string; page: number }[] = [], found = new Map<string, Set<string>>();
+  let idsAt = -Infinity, globalAt = -Infinity, membersAt = -Infinity, queue: { category: string; page: number }[] = [], found = new Map<string, Set<string>>();
   for (;;) {
     const started = Date.now();
     if (started - idsAt >= IDS_MS || !store.ids.size) {
-      await gecko("ids", async () => { store.ids = coinIds(await coingecko.json("/derivatives/exchanges/binance_futures?include_tickers=unexpired")); });
+      await gecko("ids", async () => { store.ids = got(coinIds(await coingecko.json("/derivatives/exchanges/binance_futures?include_tickers=unexpired"))); });
       if (store.ids.size) idsAt = started;
+    }
+    if (started - globalAt >= CAPS_MS - GECKO_GAP_MS) {  // also while the rounds below are short, for want of an id or a contract
+      globalAt = started;
+      await gecko("global", async () => { Object.assign(store.global, got(cap(await coingecko.json("/global")))); });
     }
     const wanted = store.contracts.flatMap((c) => store.ids.get(c.symbol) ?? []);
     if (!wanted.length) { await sleep(5000); continue; }  // the contract list has not arrived yet
@@ -141,14 +151,14 @@ void (async () => {
       await gecko("caps", async () => { for (const [id, read] of caps(await coingecko.json<Rows>(`/coins/markets?vs_currency=usd&per_page=${PAGE}&ids=${page.join(",")}`))) store.caps.set(id, read); });
     }
     capsRead = true;
-    await gecko("global", async () => { Object.assign(store.global, cap(await coingecko.json("/global"))); });
     if (!queue.length && started - membersAt >= MEMBERS_MS) { queue = CATEGORIES.map((category) => ({ category, page: 1 })); found = new Map(); }
     while (queue.length && Date.now() - started < CAPS_MS - GECKO_GAP_MS) {
       const { category, page } = queue[0]!;
       const arrived = await gecko("members", async () => {
-        const ids = members(await coingecko.json<Rows>(`/coins/markets?vs_currency=usd&category=${category}&per_page=${PAGE}&page=${page}`));
+        const read = members(await coingecko.json<Rows>(`/coins/markets?vs_currency=usd&category=${category}&per_page=${PAGE}&page=${page}`));
+        const ids = read.length || page > 1 ? read : [...store.categories].flatMap(([id, of]) => (of.has(category) ? [id] : []));
         for (const id of ids) { const of = found.get(id) ?? new Set<string>(); of.add(category); found.set(id, of); }
-        if (ids.length === PAGE && page === 1) queue.push({ category, page: 2 });  // the largest categories' second page
+        if (read.length === PAGE && page === 1) queue.push({ category, page: 2 });  // the largest categories' second page
       });
       if (!arrived) break;  // asked again next round
       queue.shift();
@@ -159,8 +169,8 @@ void (async () => {
 })();
 
 // Liquidations as Binance, Bybit and OKX push them. Each connection is held open: it reconnects after a
-// drop (5 s, doubling to a minute) and sends its host's keep-alive; a message marks its kind updated and
-// a drop its error. Bybit takes a topic per contract, ten to a request.
+// drop (5 s, doubling to a minute) and sends its host's keep-alive; a message marks its kind updated, and
+// one that cannot be read or a drop its error. Bybit takes a topic per contract, ten to a request.
 function stream(kind: Kind, url: string, on: { open?: (socket: WebSocket) => void; ping?: string; message: (data: unknown) => void }) {
   let wait = 5000;
   const connect = () => {
@@ -170,8 +180,7 @@ function stream(kind: Kind, url: string, on: { open?: (socket: WebSocket) => voi
     socket.onmessage = (event) => {
       let message: unknown;
       try { message = JSON.parse(String(event.data)); } catch { return; }  // OKX answers its ping with a bare "pong"
-      store.status[kind] = { updated: new Date().toISOString(), error: null };
-      on.message(message);
+      void store.refresh(kind, async () => on.message(message));
     };
     socket.onclose = (event) => {
       clearInterval(keepAlive);
@@ -202,8 +211,8 @@ stream("liquidations.okx", "wss://ws.okx.com/ws/v5/public", {
 });
 
 // Each hour: OKX's recent liquidations of each contract it pushed one for in that hour (its pushes are
-// throttled; repeats are dropped), then Gate's hourly stats of each Gate contract on a Binance coin, one
-// request each 3 s.
+// throttled; repeats are dropped); and, apart from it so neither waits for the other's exchange, Gate's hourly
+// stats of each Gate contract on a Binance coin, one request each 3 s.
 void every(HOUR, async () => {
   const from = Date.now() - HOUR;
   for (const instId of store.liquidations.markets("OKX", from)) {
@@ -212,13 +221,15 @@ void every(HOUR, async () => {
     });
     await sleep(500);
   }
+});
+void every(HOUR, async () => {
   while (!gateContracts.length || !store.contracts.length) await sleep(5000);  // the lists arrive in the first minutes
   const coins = new Set(store.contracts.map((c) => coinKey(c.base)));
   for (const name of gateContracts.flatMap((c) => (typeof c.name === "string" && c.name.endsWith("_USDT") ? [c.name] : []))) {
     const coin = coinKey(name.slice(0, -5));
     if (!coins.has(coin)) continue;
     await store.refresh("liquidations.gate", async () => {
-      store.gateLiquidations.set(coin, gateDay(await gateHost.json<Rows>(`/api/v4/futures/usdt/contract_stats?contract=${name}&interval=1h&limit=25`), Date.now()));
+      store.gateLiquidations.set(coin, gateDay(got(await gateHost.json<Rows>(`/api/v4/futures/usdt/contract_stats?contract=${name}&interval=1h&limit=25`)), Date.now()));
     });
     await sleep(3000);
   }
@@ -263,11 +274,6 @@ const alternative = new Host("https://api.alternative.me"), llama = new Host("ht
       coinbase = new Host("https://api.exchange.coinbase.com"), binanceSpot = new Host("https://api.binance.com"),
       kraken = new Host("https://api.kraken.com"), upbit = new Host("https://api.upbit.com"), deribit = new Host("https://www.deribit.com");
 const SPOT_BTC = "/api/v3/ticker/price?symbol=BTCUSDT";
-/** A reading, or a failure for its kind when the body held none, so the last value stays. */
-function got<T>(value: T | null): T {
-  if (value === null) throw new Error("the answer held no reading");
-  return value;
-}
 
 void every(HOUR, async () => {
   await store.refresh("fearGreed", async () => { store.global.fearGreed = got(fearGreed(await alternative.json("/fng/?limit=1"))); });

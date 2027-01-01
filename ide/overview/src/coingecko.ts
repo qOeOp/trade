@@ -11,13 +11,13 @@ const ID_FIXES: Record<string, string> = {
 /** Ids per `/coins/markets` request, its largest page. */
 export const PAGE = 250;
 
-/** `GET /derivatives/exchanges/binance_futures?include_tickers=unexpired`: contract symbol to coin id. */
+/** `GET /derivatives/exchanges/binance_futures?include_tickers=unexpired`: contract symbol to coin id; none when the answer lists none. */
 export function coinIds(exchange: { tickers?: readonly Record<string, unknown>[] }): Map<string, string> {
   const out = new Map<string, string>();
   for (const t of exchange.tickers ?? []) {
     if (t.contract_type === "perpetual" && typeof t.symbol === "string" && typeof t.coin_id === "string" && t.coin_id) out.set(t.symbol, t.coin_id);
   }
-  for (const [symbol, id] of Object.entries(ID_FIXES)) out.set(symbol, id);
+  if (out.size) for (const [symbol, id] of Object.entries(ID_FIXES)) out.set(symbol, id);
   return out;
 }
 

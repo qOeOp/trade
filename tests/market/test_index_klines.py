@@ -155,7 +155,8 @@ class KeepTests(unittest.TestCase):
 
     def test_a_delisted_contracts_frozen_days_are_given_up_at_once(self):
         self.archive("monthly", "BTCUSDT", "2025-01", [row for day in days_of(JAN, FEB) for row in rows(day, count=60 * (day.day < 20))])
-        entry = self.keep({JAN: ["BTCUSDT"]}, date(2025, 2, 2))
+        self.days("ETHUSDT", days_of(JAN, date(2025, 2, 2)))
+        entry = self.keep({JAN: ["BTCUSDT", "ETHUSDT"]}, date(2025, 2, 2))
         self.assertEqual((self.held("BTCUSDT"), entry["left"], self.asked), (days_of(JAN, date(2025, 1, 20)), 0, []))
 
     def test_a_contract_whose_rows_end_with_its_trading_is_waited_for_no_longer_than_its_bars_show_trades(self):
@@ -204,6 +205,36 @@ class KeepTests(unittest.TestCase):
         self.days("BTCUSDT", gap[1:])
         self.assertEqual(self.keep({JAN: ["BTCUSDT"]}, date(2025, 1, 13))["left"], 0)
         self.assertEqual(self.held("BTCUSDT"), [day for day in days_of(JAN, date(2025, 1, 13)) if day != gap[0]])
+
+    def test_a_day_nobody_has_stays_missing_until_a_later_one_shows_the_source_works(self):
+        """#7001: the month's earlier rows are no sign that the source or this code can read the day."""
+        names, held, gone = ["BTCUSDT", "ETHUSDT"], days_of(JAN, date(2025, 1, 11)), days_of(date(2025, 1, 11), date(2025, 1, 16))
+        for symbol in names:
+            self.days(symbol, held)
+        for _ in range(2):  # asked for again, and said to be left
+            self.assertEqual(self.keep({JAN: names}, date(2025, 1, 20))["left"], 2)
+            self.assertEqual(self.memory.absent, set())
+        self.assertEqual(self.held("BTCUSDT"), held)
+        self.days("ETHUSDT", [date(2025, 1, 18)])
+        self.keep({JAN: names}, date(2025, 1, 20))
+        self.assertEqual(self.memory.absent, {(TABLE, symbol, day) for symbol in names for day in [*gone, date(2025, 1, 16)]})
+
+    def test_a_day_nobody_has_is_counted_as_left_past_the_days_still_waited_for(self):
+        self.days("BTCUSDT", days_of(JAN, date(2025, 1, 31)))
+        self.assertEqual((self.keep({JAN: ["BTCUSDT"]}, date(2025, 2, 20))["left"], self.memory.absent), (1, set()))
+
+    def test_a_contract_alone_in_the_range_that_its_bars_show_delisted_is_not_asked_for_for_ever(self):
+        end, today = date(2025, 1, 10), date(2025, 1, 20)
+        at, one = days_of(JAN, today), [1] * 19
+        self.days("BTCUSDT", days_of(JAN, end))
+        for volume, left, given_up in ((1, 1, []), (0, 0, days_of(end, today))):
+            with self.subTest(volume=volume):
+                self.profile, self.memory = directory(self.addCleanup), follow.Memory()
+                seed(self.profile, month="2025-01", through="2025-01-20", terms=[], members=[(JAN, "BTCUSDT")], bars={
+                    ("BTCUSDT", "LAST"): {"ts_open": [day_ms(day) for day in at], "open": one, "high": one, "low": one,
+                                          "close": one, "volume": [1 if day < end else volume for day in at]}})
+                self.assertEqual(self.keep({JAN: ["BTCUSDT"]}, today)["left"], left)
+                self.assertEqual(sorted(day for _, _, day in self.memory.absent), given_up)
 
     def test_a_day_the_bars_have_not_reached_is_never_given_up(self):
         quiet = days_of(JAN, date(2025, 1, 11))  # traded through the 8th, no bar yet of the 11th

@@ -74,7 +74,8 @@ WRITES = (("line", "select"), ("line", "close"), ("candidate", "new"), ("candida
 # else. A read-only tool takes none of them, so it changes no file either.
 INPUTS = frozenset({"--summary", "--file", "--body", "--source", "--strategy-file", "--items", "--directory",
                     "--reproduction", "--first-precheck", "--script", "--inputs"})
-PATHS = INPUTS | {"--output", "--review"}
+OUTPUTS = frozenset({"--output", "--review"})
+PATHS = INPUTS | OUTPUTS
 INPUT_BYTES = 64 * 1024 * 1024  # evidence add's own limit for one file; one of WHOLE may be larger
 CALL_BYTES = 4 * INPUT_BYTES  # all the files one call copies, in or out
 TASK_BYTES = 64 * 2**30  # a task's: a replay's --output holds its native reports
@@ -307,7 +308,7 @@ class Staging:
         self.whole = whole  # the input options whose one file may be as large as `limit` (WHOLE)
         self.words = words  # the rewrite of a note it copies out, so the note names tools
         self.noted = noted  # the names of the notes the product writes for this command (NOTES)
-        self.outputs: list[tuple[Path, Path]] = []  # (the staged --output, the workspace path it becomes)
+        self.outputs: list[tuple[Path, Path, str]] = []  # (the staged output, the workspace path it becomes, its option)
         self.renames: list[tuple[str, str]] = []  # (a staged path, the workspace path the answer names instead)
         self.bytes = 0
         self.files = 0
@@ -316,7 +317,7 @@ class Staging:
 
     def place(self, path: str, workspace: Path, action: argparse.Action) -> str:
         """The stand-in for the workspace path `path` (an _in_workspace answer): a copy of an INPUTS file or tree, or
-        a free path for --output."""
+        a free path for an OUTPUTS option."""
         option = action.option_strings[-1]
         root = Path(os.path.realpath(workspace))
         parts = Path(path).relative_to(root).parts
@@ -327,7 +328,7 @@ class Staging:
                 if parent is not None and _exists(parent, parts[-1]):
                     raise refuse("PATH_EXISTS", f"{option} {path} already exists", missing=(option,),
                                  expected="a path that does not exist yet")
-            self.outputs.append((staged, Path(path)))
+            self.outputs.append((staged, Path(path), option))
         else:
             with _walk(root, parts[:-1], option, create=False) as parent:
                 if parent is None:
@@ -379,30 +380,30 @@ class Staging:
             os.close(source)
 
     def copy_out(self, workspace: Path, kept: bool = False) -> None:
-        """Copy what each --output made (the staged path and what the command put beside it) into the workspace,
+        """Copy what each output made (the staged path and what the command put beside it) into the workspace,
         refusing PATH_EXISTS before copying anything when a name is taken. `kept` (a failed command's output, kept for
         diagnosis) skips what is no regular file or directory instead of refusing it."""
         root = Path(os.path.realpath(workspace))
-        for staged, wanted in self.outputs:
+        for staged, wanted, option in self.outputs:
             made = sorted(os.listdir(staged.parent))
             if not made:
                 continue
-            self._measure(staged.parent, 0)
+            self._measure(staged.parent, 0, option)
             parts = wanted.relative_to(root).parts
             for _ in parts[:-1]:  # each parent directory it may make, counted before any is made
-                self._count(0, "--output")
-            with _walk(root, parts[:-1], "--output", create=True) as parent:
+                self._count(0, option)
+            with _walk(root, parts[:-1], option, create=True) as parent:
                 if parent is None:  # the Agent removed a directory just made
                     raise refuse("TOOL_FAILED", f"{wanted.parent} went away while the output was copied in")
                 taken = [name for name in made if _exists(parent, name)]
                 if taken:
                     raise refuse("PATH_EXISTS", f"{', '.join(taken)} already in {wanted.parent}; nothing was "
-                                                "copied there", missing=("--output",),
+                                                "copied there", missing=(option,),
                                  expected="a path that does not exist yet")
                 for name in made:
                     self._copy_out(staged.parent / name, parent, name, kept)
 
-    def _measure(self, made: Path, depth: int) -> None:
+    def _measure(self, made: Path, depth: int, option: str) -> None:
         """Count what a command made against the call's limits before any of it is copied, so a copy that would pass
         them is refused before it starts rather than half done."""
         with os.scandir(made) as entries:  # closed when a limit refuses midway
@@ -410,10 +411,10 @@ class Staging:
                 if entry.is_dir(follow_symlinks=False):
                     if depth >= CALL_DEPTH:
                         raise refuse("TOOL_FAILED", f"the command made more than {CALL_DEPTH} directory levels")
-                    self._count(0, "--output")
-                    self._measure(Path(entry.path), depth + 1)
+                    self._count(0, option)
+                    self._measure(Path(entry.path), depth + 1, option)
                 else:
-                    self._count(entry.stat(follow_symlinks=False).st_size, "--output")
+                    self._count(entry.stat(follow_symlinks=False).st_size, option)
 
     def _copy_out(self, source: Path, parent: int, name: str, kept: bool = False) -> None:
         self.copying = source
@@ -524,7 +525,7 @@ def call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[s
     try:
         return _call(tool, arguments, workspace, service, staging, started)
     finally:
-        if not (staging.stopped and any((made / WORKDIR_MARKER).is_file() for made, _ in staging.outputs)):
+        if not (staging.stopped and any((made / WORKDIR_MARKER).is_file() for made, *_ in staging.outputs)):
             shutil.rmtree(staging.root, ignore_errors=True)
 
 

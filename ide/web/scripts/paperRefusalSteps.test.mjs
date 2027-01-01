@@ -47,8 +47,10 @@ async function refusedComparison(steps) {
     "state/atom": { atom: (initial) => { let value = initial; return { get: () => value, set: (next) => { value = next; }, subscribe() {} }; }, useAtom: (a) => a.get() },
     "state/timeZone": { useTimeZone: () => "UTC" }, "state/paperStream": { pickTrade() {}, usePickedTrade: () => null },
     "icons/Icon": { Icon: () => null }, "ui/Tip": { Tip: ({ children }) => children },
+    "lib/polled": { polled: () => ({ read: async () => {}, stop() {} }) },
   } });
   const state = await namespace("state/compare.ts");
+  state.followComparison("7");
   await state.compare("7");
   const r = state.useComparison();
   assert.deepEqual(r.error, { code: "COMPARE_UNCOVERED", message: "the market ends before the run", next_actions: steps });

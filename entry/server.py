@@ -503,7 +503,7 @@ async def upgrade_once(entry: Entry, listing: Listing | None) -> None:
         return
     due = entry.due(listing.version)
     setup = await _setup(entry) if due else None
-    if not due or setup and setup.running:
+    if not due or setup and setup.holds(None):  # an unread outcome: the move waits, still to be started (#6937)
         return
     for found in due:
         if line(found.version) == line(parse(listing.version)):
@@ -604,8 +604,8 @@ PREPARE = types.Tool(name="prepare", description=(
     "that names another `line`, that line's newest), and give `data` (the data directory's absolute host path: an "
     "existing directory the owner owns) with `uid` and `gid` (`id -u`, `id -g`); called without them it says which "
     "directory to ask the user about. It moves to a later line only once the user confirmed it in the IDE (`status`). "
-    "`check_environment` says first what it would do. While that one's setup runs or its outcome is unread, `prepare` "
-    "refuses SETUP_BUSY."),
+    "`check_environment` says first what it would do. While that one's setup runs or, for ten minutes, its outcome is "
+    "unread, `prepare` refuses SETUP_BUSY."),
     input_schema={"type": "object", "properties": {
         "data": {"type": "string"}, "uid": {"type": "integer", "minimum": 0}, "gid": {"type": "integer", "minimum": 0}},
         "additionalProperties": False},
@@ -655,12 +655,12 @@ async def _prepare(entry: Entry, arguments: dict, action: str) -> tuple[dict, bo
     earlier = None
     try:
         held = await run(entry.setup)
-        if held and held.kind in docker_api.KEPT and held.kind != action:
+        if held and held.kind in docker_api.KEPT and held.kind != action and held.holds(action):
             return busy(held.kind)
         if held and held.running:
             return {**held.state, **({"action": action} if held.kind == action else
                                      {"message": "the services' own upgrade runs"})}, False
-        if held and held.kind == action and not held.old:  # an old one stays until the new start takes its name
+        if held and held.kind == action and held.holds(action):  # an old one stays until the new start takes its name
             await run(lambda: entry.remove(held.id))
             going = held.state.get("line") if held.state["state"] == "refused" else None
             if going and entry._starting and entry._starting[2] and not await _answering(entry):

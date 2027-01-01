@@ -1,0 +1,1 @@
+- Fixed — Deploy: a stop, or any other Live action, sent over SSH to a host whose Live control only executes reaches that control while it is busy or cannot list its runs, instead of answering `EXEC_LIVE_READ_ONLY`. Such an action takes effect once the control is free. A control that does not only execute still takes none (#6985).

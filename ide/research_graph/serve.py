@@ -120,6 +120,15 @@ DAY = re.compile(r"\d{4}-\d{2}-\d{2}")  # a UTC day
 STALE = timedelta(hours=26)  # market.health.STALE: a status older than this is a stuck command
 
 
+def _live(target: str) -> bool:
+    """Whether a request's target is Live, this computer's or a remote machine's, in whatever form it was sent
+    (`http://host/api/live` too, which no route takes)."""
+    before, _, route = target.partition("?")[0].partition("#")[0].partition("/api/")
+    names = route.split("/", 4)
+    return "/" not in before.replace("//", "", 1) and (
+        names[0] == "live" or names[:2] == ["exec", "live"] or names[:2] == ["exec", "remote"] and names[3:4] == ["live"])
+
+
 def _market_day(at: str) -> bool:
     """Whether `at` is a market day, a valid YYYY-MM-DD (market.resolve_day's exact form). main and head are not:
     a day's bars never change, so they are kept by it, while main and head move."""
@@ -315,7 +324,8 @@ def handler(hub: Hub, hosts: frozenset[str], options: Options) -> type[BaseHTTPR
             if renew:
                 self.send_header(PAPER_TOKEN, token)
             self.end_headers()
-            self.wfile.write(body)
+            if self.command != "HEAD":
+                self.wfile.write(body)
 
         def json(self, status: int, value: dict, renew: bool = False) -> None:
             self.send(status, json.dumps(value, ensure_ascii=False).encode(), JSON, renew)
@@ -323,11 +333,14 @@ def handler(hub: Hub, hosts: frozenset[str], options: Options) -> type[BaseHTTPR
         def admitted(self) -> bool:
             # An OAuth callback or external link may navigate to the page shell. Graphs,
             # subresources and actions still cannot be fetched cross-site.
-            navigation = (self.command == "GET" and urlsplit(self.path).path == "/"
+            navigation = (self.command == "GET" and self.path.partition("?")[0] == "/"
                           and self.headers.get("Sec-Fetch-Mode") == "navigate"
                           and self.headers.get("Sec-Fetch-Dest") == "document")
             if not trusted(self, hosts, () if navigation else ("cross-site",)):
                 self.refuse(403, _failure("FORBIDDEN", "requests come from the page itself"))
+                return False
+            if not self.path.startswith("/"):  # the routes read the path from its first character
+                self.refuse(400, _failure("BAD_REQUEST", "a request names its path alone"))
                 return False
             return True
 
@@ -407,7 +420,11 @@ def handler(hub: Hub, hosts: frozenset[str], options: Options) -> type[BaseHTTPR
             else:
                 self.action()
 
-        do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = handle_any
+        def __getattr__(self, name: str):
+            """http.server looks a method up as `do_<method>` and answers one it does not find itself, unchecked."""
+            if name.startswith("do_"):
+                return self.handle_any
+            raise AttributeError(name)
 
         def action(self) -> None:
             if self.path.startswith(OVERVIEW) and OVERVIEW in targets:
@@ -547,9 +564,14 @@ def handler(hub: Hub, hosts: frozenset[str], options: Options) -> type[BaseHTTPR
 
         def log_request(self, code="-", size="-") -> None:
             # The page polls: only a failure is news, not the setup port closed after the first start. Live paths may
-            # contain malformed input; never put them in access logs.
-            if int(code) >= 400 and not live_proxy.matches(self.path) and (code, self.command, self.path) != (502, "GET", SETUP):
+            # contain malformed input; never put them in access logs, nor a request line that could not be read.
+            if not self.command:
+                self.log_message("unreadable request line %s", int(code))
+            elif int(code) >= 400 and not _live(self.path) and (code, self.command, self.path) != (502, "GET", SETUP):
                 super().log_request(code, size)
+
+        def log_error(self, format: str, *args) -> None:
+            pass  # http.server's own refusals, which quote the request line: log_request tells of each
 
         def log_message(self, format: str, *args) -> None:
             sys.stderr.write(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {format % args}\n")

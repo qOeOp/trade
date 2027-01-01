@@ -81,6 +81,8 @@ def body_length(handler: BaseHTTPRequestHandler) -> int:
 def trusted(handler: BaseHTTPRequestHandler, hosts: Collection[str], refused_sites: Collection[str] = ()) -> bool:
     """Whether the request names one Host, one of `hosts`, and its browser did not send it from a refused site (no
     Sec-Fetch-Site it sends is one; a second header never hides the first)."""
+    if not handler.headers:  # a request line without an HTTP version: http.server reads no headers and sets a plain {}
+        return False
     named = handler.headers.get_all("Host") or []
     sites = handler.headers.get_all("Sec-Fetch-Site") or []
     return len(named) == 1 and named[0] in hosts and not any(site in refused_sites for site in sites)

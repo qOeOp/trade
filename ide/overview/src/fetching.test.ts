@@ -67,3 +67,10 @@ test("a schedule waits out only its own host's pause: a paused Binance does not 
   assert.ok(await waited() <= 1000);
   assert.ok(await waited(paused) >= 60_000);
 });
+
+test("a 200 whose code is not zero is a refusal; every exchange's own zero, or no code, is an answer (#6959)", async () => {
+  const answering = (body: unknown) => new Host("https://api.example", async () => Response.json(body)).json("/x?q=1");
+  await assert.rejects(answering({ retCode: 10006, retMsg: "Too many visits!", result: {} }), { message: "https://api.example/x refused: 10006 Too many visits!" });
+  await assert.rejects(answering({ code: "50011", msg: "Too Many Requests", data: [] }), HttpError);
+  for (const body of [{ retCode: 0 }, { code: "0" }, { code: "00000" }, { code: "000000", message: null }, { data: [] }, [], null]) assert.deepEqual(await answering(body), body);
+});

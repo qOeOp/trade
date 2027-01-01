@@ -172,8 +172,8 @@ def keep(profile: dict, table: str, members: dict[date, list[str]], today: date,
     A run of days no source gives keeps the days after it, a later month's too, out for SETTLE_DAYS from its first, so that no
     market day through them reads a hole that fills in later, unless the contract's stored bars show it had stopped trading.
     Then they are stored, and a day of the run still younger than that fills in if it comes: the one late day a named market
-    day can gain. A day older than that is `absent` once others hold rows of the month: not asked for again until the service
-    restarts."""
+    day can gain. A day older than that is `absent` once others hold rows of the month and anyone a day as late
+    (metrics.passed), or once its stored bars show it had stopped trading: not asked for again until the service restarts."""
     until = time.monotonic() + (SECONDS if seconds is None else seconds)
     entry.setdefault("left", 0)
     if not members:
@@ -184,7 +184,7 @@ def keep(profile: dict, table: str, members: dict[date, list[str]], today: date,
     ended = False
     down: list[Exception] = []  # the source cannot be reached: nothing more is asked of it
     behind: dict[str, date] = {}  # the month a contract still has a day to come of
-    nothing: dict[str, set[date]] = {}  # of the month at hand: each contract asked for, and the days given up
+    nothing: dict[str, set[date]] = {}  # of the month at hand: each contract asked for, and its days without a usable row
 
     def refused(symbol: str, exc: Exception) -> None:
         nonlocal ended
@@ -216,6 +216,7 @@ def keep(profile: dict, table: str, members: dict[date, list[str]], today: date,
                 entry["left"] += 1
             others = any(months.get(month) for months in stored.values())
             nothing, asked, gathered = {}, 0, {}
+            waiting: set[str] = set()  # counted in `left` already
             for at in range(0, len(due), GROUP):
                 group = dict(list(due.items())[at:at + GROUP])
                 if ended or down or time.monotonic() >= until or superseded():
@@ -245,6 +246,7 @@ def keep(profile: dict, table: str, members: dict[date, list[str]], today: date,
                     waits = symbol in recent and (symbol in traded or bars is None or bars < recent[symbol][-1])
                     if waits:
                         entry["left"] += 1
+                        waiting.add(symbol)
                         if (first := next((day for day in recent[symbol] if holds(symbol, day)), None)) is not None:
                             behind[symbol] = month
                             early = opens < clock.day_ms(first)
@@ -266,8 +268,20 @@ def keep(profile: dict, table: str, members: dict[date, list[str]], today: date,
                 return
             if not nothing:
                 continue
-            if not others:  # the fault may be the source's or this code's: every contract is asked again
-                entry["left"] += sum(bool(days) for days in nothing.values())  # the others wait, counted above
+            newest = max((day for months in stored.values() for days in months.values() for day in days), default=date.min)
+            newest = max([newest, *(clock.ms_day(int(opens[-1])) for opens, _ in gathered.values() if len(opens))])
+            # Older ones with no sign that the source works; a recent one in `nothing` waits no more already.
+            unsure = {symbol: {day for day in lacked if (today - day).days > sources.SETTLE_DAYS}.difference(
+                metrics.passed(sorted(lacked), today, newest)) for symbol, lacked in nothing.items()}
+            traded = files.traded_after(reader, {symbol: min(old) - timedelta(days=1) for symbol, old in unsure.items() if old})
+            for symbol, lacked in nothing.items():
+                again = unsure[symbol]
+                if not others:
+                    again = lacked
+                elif again and bars is not None and bars >= max(again) and symbol not in traded:
+                    again = set()  # its bars show it had stopped trading
+                absent.update((table, symbol, day) for day in lacked - again)
+                entry["left"] += symbol not in waiting and bool(again)
+            if not others:
                 continue
-            absent.update((table, symbol, day) for symbol, days in nothing.items() for day in days)
             log(f"{table} {month:%Y-%m}: {asked} of {len(due)} contracts asked for, {entry['rows']} rows this round")

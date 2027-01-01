@@ -549,11 +549,13 @@ class EntryTests(unittest.TestCase):
         self.assertEqual(self.call(built, "prepare", {"data": "/Users/o/data", "uid": 502, "gid": 20})[1]["state"], "starting")
 
     def test_an_old_check_is_checked_anew_and_an_old_prepare_is_still_told(self):
-        """#6829: another session's unread check of days ago was told as what `prepare` would do now."""
+        """#6829: another session's unread check of days ago was told as what `prepare` would do now; #6937: it kept
+        `prepare` off for good."""
         for tool, kind, age, told in (("check_environment", "check", docker_api.KEPT_SECONDS - 1, True),
                                       ("check_environment", "check", docker_api.KEPT_SECONDS + 1, False),
+                                      ("prepare", "check", docker_api.KEPT_SECONDS + 1, False),
                                       ("prepare", "prepare", 10**6, True)):
-            with self.subTest(tool=tool, age=age):
+            with self.subTest(tool=tool, kind=kind, age=age):
                 started: list = []
                 removed: list = []
                 old = dataclasses.replace(held(kind, "done", version="0.9.0", message="same"), age=age)
@@ -791,6 +793,20 @@ class EntryTests(unittest.TestCase):
                 anyio.run(entry.watch_once, built)
                 self.assertEqual(started, [])
 
+    def test_a_move_waits_for_an_unread_outcome_and_starts_once_it_is_read(self):
+        """#6937: a start Docker's name kept off counted as tried, so the move waited for the next release list."""
+        setup = [held("check", "done", version="0.9.1", message="update")]
+        started: list = []
+        built = entry.Entry("0.9.0", service=lambda: services("0.9.0", []), join=lambda: None,
+                            listed=lambda: [R("0.9.0"), R("0.9.1")], setup=lambda: setup[0],
+                            start=lambda *args: started.append(args))
+        self.call(built, "status")
+        anyio.run(entry.watch_once, built)
+        self.assertEqual(started, [])
+        setup[0] = None
+        anyio.run(entry.watch_once, built)
+        self.assertEqual(len(started), 1)
+
     def test_a_tool_the_services_no_longer_have_is_refused_as_gone_and_one_never_listed_as_unknown(self):
         calls: list = []
         current = {"server": services("0.9.0", calls)}
@@ -958,7 +974,7 @@ class SkillsTests(unittest.TestCase):
 class SetupStartTests(unittest.TestCase):
     def start(self, created=(201, '{"Id": "c1"}'), pulled='{"status": "Downloaded newer image"}', env=None,
               held="running", started=(204, ""), home=None, label="upgrade", action=None,
-              finished="2026-12-21T02:29:27.786455254Z", made="2026-12-21T02:29:27.786455254Z"):
+              finished="2026-12-21T02:29:27.786455254Z", made="2026-12-21T02:29:27.786455254Z", times=1):
         """start_setup against a stand-in Docker API: the requests it made, in order."""
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -969,7 +985,7 @@ class SetupStartTests(unittest.TestCase):
         own = {"Mounts": [{"Source": "/var/run/docker.sock.raw", "Destination": sock}]}
         seen: list = []
         self.seen = seen
-        creates = [created, (201, '{"Id": "c1"}')]  # a name freed by a removal is created again
+        creates = [*[created] * times, (201, '{"Id": "c1"}')]  # a name freed by a removal is created again
         def docker(path, method, url, body=None, seconds=docker_api.JOIN_SECONDS):
             seen.append((method, url, body))
             route = url.split("?")[0]
@@ -980,7 +996,7 @@ class SetupStartTests(unittest.TestCase):
             return {"/containers/json": (200, json.dumps([{"Id": "m1", "Labels": OURS, "State": "running", "Created": 1}])),
                     "/containers/m1/json": (200, json.dumps(services)),
                     "/containers/self/json": (200, json.dumps(own)), "/images/create": (200, pulled),
-                    f"/containers/{docker_api.SETUP}/json": (200, json.dumps(
+                    f"/containers/{docker_api.SETUP}/json": (404, '{"message": "No such container"}') if held is None else (200, json.dumps(
                         {"Id": "old", "Created": made, "State": {"Status": held, "FinishedAt": finished},
                          "Config": {"Labels": {docker_api.KIND: label}}})),
                     "/containers/c1/start": started}[route]
@@ -1037,14 +1053,24 @@ class SetupStartTests(unittest.TestCase):
         # upgrade only for KEPT_SECONDS, since nothing else makes the tool read it (#5842).
         ended = 1797820000.0  # 2026-12-21T02:26:40Z
         for label in ("prepare", "check"):
-            for action, after, taken_over in (("prepare", 10**6, False), (None, 60, False),
-                                              (None, 601, True), ("check", 60, False), ("check", 601, label == "check")):
+            for action, after, taken_over in (("prepare", 10**6, label == "check"), (None, 60, False),
+                                              (None, 601, True), ("check", 60, False), ("check", 601, label == "check"),
+                                              ("prepare", 60, False), ("prepare", 601, label == "check")):
                 with self.subTest(label=label, action=action, after=after), \
                         mock.patch.object(docker_api.time, "time", return_value=ended + after):
                     seen, _ = self.start(created=taken, held="exited", label=label, action=action,
                                          finished="2026-12-21T02:26:40.000000001Z")
                     calls = [(method, url.split("?")[0]) for method, url, _ in seen]
                     self.assertEqual(calls[-1] == ("POST", "/containers/c1/start"), taken_over)
+        # A name another session gives up meanwhile is asked for again, never taken for its holder's (#6979).
+        with mock.patch.object(docker_api.time, "sleep"):
+            for held in (None, "removing"):
+                with self.subTest(held=held):
+                    seen, _ = self.start(created=taken, held=held, times=2)
+                    self.assertEqual(seen[-1][1], "/containers/c1/start")
+                    self.assertFalse([url for method, url, _ in seen if method == "DELETE"])
+            with self.assertRaisesRegex(RuntimeError, "stays taken"):
+                self.start(created=taken, held=None, times=docker_api.NAME_TRIES + 1)
         with self.assertRaises(RuntimeError):
             self.start(started=(500, "{}"))
         self.assertEqual(self.seen[-1][:2], ("DELETE", "/containers/c1?force=1"), "nothing left holding the name")
@@ -1179,7 +1205,8 @@ class SetupContainerTests(unittest.TestCase):
                 self.assertEqual(docker_api.setup_container(self.held(kind, "running")),
                                  docker_api.Setup("p1", kind, {"state": "running"}))
                 found = docker_api.setup_container(self.held(kind, printed=self.printed(kind, "refused", "BUSY"), code=2))
-                self.assertEqual(found.old, kind == "check", "days after it ended")
+                self.assertEqual([found.holds(action) for action in ("prepare", "check", None)],
+                                 [kind == "prepare"] * 2 + [False], "days after it ended")
                 self.assertEqual((found.id, found.kind, found.running, found.state["state"], found.state["code"],
                                   found.state["version"]), ("p1", kind, False, "refused", "BUSY", "0.9.1"))
         for path in (docker(self, {})[0], self.held("prepare", "created")):  # none, or one that never started

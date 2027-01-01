@@ -1,0 +1,2 @@
+- Fixed — An unreachable market is refused `MARKET_UNREACHABLE`, no longer as an unknown market day, and `source review` gives the container runtime's own refusal. `RUNTIME_UNRESOLVED` is gone (#6941).
+- Fixed — Replay: an export that cannot be copied into its Docker volume (a full disk) is refused `RUNTIME_UNAVAILABLE` in every stage, not only in the first probe (#6942).

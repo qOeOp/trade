@@ -149,13 +149,18 @@ def judged_at(conn: db.LedgerConnection, line: str | int) -> Iterator[db.LedgerC
         yield then
 
 
-def judged(conn: db.LedgerConnection, line: str | int, counted: list[dict], assess: Callable[[list[int]], Mapping[int, Mapping]]
+def judged(conn: db.LedgerConnection, line: str | int, counted: list[dict] | None,
+           assess: Callable[[list[int]], Mapping[int, Mapping]] | None
            ) -> tuple[list[dict], dict | None]:
-    """(the counted trials, multiple_testing) `line` is judged on: from `counted` and `assess`, read on `conn`, while it is
-    open; once closed both as its closing commit holds them, with the evidence the runs had there (judged_at)."""
+    """(the counted trials, multiple_testing) `line` is judged on: from `counted` (None: read here)
+    and `assess`, read on `conn`, while it is open; once closed both as its closing commit holds them, with the evidence
+    the runs had there (judged_at). Without `assess` multiple_testing is not read: None."""
     with judged_at(conn, line) as then:
-        if then is not conn:
+        if counted is None or then is not conn:
             counted = counted_trials(then)["counted"]
+        if assess is None:
+            return counted, None
+        if then is not conn:
             assess = report_candidates.assessor(then, availability.check_identity(), precheck.review_records(then))
         return counted, multiple_testing(then, line, counted, assess)
 
@@ -349,7 +354,7 @@ def line_testing(ledger, line: str, at: str | None = None) -> dict:
         record = lines.read_line(conn, line)  # LINE_UNKNOWN for a bad name
         records = precheck.review_records(conn)
         assess = report_candidates.assessor(conn, checker, records)
-        testing = judged(conn, record["line_id"], counted_trials(conn)["counted"], assess)[1]
+        testing = judged(conn, record["line_id"], None, assess)[1]
         passed, _ = report_candidates.passed_research_runs(conn, assess, line_ids=[record["line_id"]])
         ranges = {str(trial_id): deflated_range(measures.window_returns(facts), testing)
                   for trial_id, facts in measures.runs_facts(conn, [row["trial_id"] for row in passed])}
@@ -364,7 +369,7 @@ def recommendation_line(ledger, judgment_id: int, at: str | None = None) -> str 
     with db.read_as_of(db.profile(ledger), at) as conn:
         (line_id,), = conn.rows("SELECT line_id FROM judgment WHERE judgment_id = %s", (judgment_id,))
         assess = report_candidates.assessor(conn, availability.check_identity(), precheck.review_records(conn))
-        counted, reading = judged(conn, line_id, counted_trials(conn)["counted"], assess)
+        counted, reading = judged(conn, line_id, None, assess)
         overlap = _overlapping_line(conn, line_id, counted)
         if overlap is None or reading is None:
             return None

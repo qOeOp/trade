@@ -227,8 +227,11 @@ class Warming(history.Warming):
         cut = state["at"] - MINUTE_NS - warmup.MILLISECOND_NS
         planned = requests(state["at"], state["declared"], state["since"])
         actor = cast("WarmupActor", history.ACTORS[0])
-        if self._warming_clock().timestamp_ns() <= state["at"] - SETTLE_NS:
+        now = self._warming_clock().timestamp_ns()
+        if now <= state["at"] - SETTLE_NS:
             actor.hold(state["instrument_id"], state["at"], state["declared"])
+            if now <= state["at"] - PRIME_LEAD_NS + 2 * SECOND_NS:
+                actor.closing.append((state["instrument_id"], state["at"], state["declared"]))
         if not any(period == "1-MINUTE" and first <= cut for _, period, first, _ in planned):
             actor.follow(self, state["instrument_id"], state["at"])
             if not any(role == "history" and period != "1-MINUTE" for role, period, _, _ in planned):
@@ -307,8 +310,8 @@ class Warming(history.Warming):
     def _warming_limit(self) -> int:
         """How long after T the warm-up may take: LIMIT_NS where all that ends with the first live minute is subscribed
         apart from it (WarmupActor.hold, #6705), else DEADLINE_NS: the node started too late for that, a declared
-        longer kline is left to the source, whose subscriptions then hold up the minutes on their connection, or the
-        minute ends an hour, whose settlement Paper hears only once started."""
+        longer kline is left to the source (no stream free, or hold_closed), whose subscriptions then hold up the minutes
+        on their connection, or the minute ends an hour, whose settlement Paper hears only once started."""
         state = self._warming_state()
         iid = str(state["instrument_id"])
         held = cast("WarmupActor", history.ACTORS[0]).holding.get(iid) if history.ACTORS else None
@@ -433,6 +436,7 @@ class WarmupActor(history.WarmupActor):
         self.following: dict[str, tuple[int | None, Any]] = {}  # instrument ID: (T until checked, source)
         self.priming: dict[str, list[tuple]] = {}  # one-minute bar type: (first, last, source, T) of prime's requests
         self.holding: dict[str, list] = {}  # instrument ID: its longer klines subscribed before T (hold)
+        self.closing: list[tuple[Any, int, Any]] = []  # (instrument ID, T, declared) whose klines closing at T wait for it (hold_closed)
         self.turns = Turns()
         self.at: int | None = None  # T, until every instance's warm-up is over at a live bar
         self.read: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()  # what follows each read that ended
@@ -453,6 +457,7 @@ class WarmupActor(history.WarmupActor):
             while True:
                 self.read.get_nowait()()
         self.turns.advance()
+        self.hold_closed()
         if all(state["done"] for state in history.STATES.values()):
             self.clock.cancel_timer("runner-warmup-reads")
 
@@ -491,7 +496,7 @@ class WarmupActor(history.WarmupActor):
         """Subscribe the contract's mark price before T, so that its first bar finds one in Paper as in Live (#6705),
         and its declared klines longer than a minute, for its source: rc7 sends a
         connection's subscriptions 300 ms apart, so those a pool's sources make once warmed take over a minute, and a
-        kline closing at T + 1 min was missed (#6807). One that closes at T is left to the source: its live bar would
+        kline closing at T + 1 min was missed (#6807). One that closes at T waits (hold_closed): its live bar would
         reach the cache before its history, which rc7 then does not cache. Any other closes no sooner than T + 1 min,
         when the warm-up is over (on_bar). A node that starts later than T - SETTLE_NS holds none: they would keep the
         minutes' subscriptions, which share their connections, past T + 1 min. Nor do they take the minutes' streams.
@@ -500,9 +505,25 @@ class WarmupActor(history.WarmupActor):
         at the start made the first live minutes of 60 contracts 10 s late (#6705)."""
         self.holding.setdefault(str(instrument_id), [])
         self.subscribe_mark_prices(instrument_id)  # kept: Paper's recorder and Live's Observer follow it for the run
-        for period, _ in declared:
+        self.hold_klines(instrument_id, [period for period, _ in declared if warmup.bucket_start(at, period) != at])
+
+    def hold_closed(self) -> None:
+        """Subscribe the declared longer klines that closed at T, once Binance has pushed those (FOLLOW_NS) and every
+        contract's minutes are subscribed, which must not wait behind them. Left to the sources as they start, they held
+        up the first live minutes (#6904). A node whose prime came later than T - PRIME_LEAD_NS still leaves them: its
+        subscriptions may not be through by then, and more of them would keep the minute closing at T waiting until a
+        source has started."""
+        if not self.closing or self.clock.timestamp_ns() < self.closing[0][1] + FOLLOW_NS or not all(
+                state["done"] or str(state["instrument_id"]) in self.following for state in history.STATES.values()):
+            return
+        for instrument_id, at, declared in self.closing:
+            self.hold_klines(instrument_id, [period for period, _ in declared if warmup.bucket_start(at, period) == at])
+        self.closing = []
+
+    def hold_klines(self, instrument_id, periods) -> None:
+        for period in periods:
             free = STREAMS - 2 * len(history.STATES) - sum(map(len, self.holding.values()))  # each a minute and a mark price
-            if period != "1-MINUTE" and warmup.bucket_start(at, period) != at and free > 0:
+            if period != "1-MINUTE" and free > 0:
                 self.holding[str(instrument_id)].append(kind := warmup.bar_type(instrument_id, period))
                 self.subscribe_bars(kind)
 
