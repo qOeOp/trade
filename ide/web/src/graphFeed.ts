@@ -203,7 +203,7 @@ export function follow(show: (view: View | null) => void, status: (text: string,
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
       events?.close();
-      events = null;
+      events = latest = null;  // what it last said is of before the page was hidden
     } else if (follows()) {
       listen();
       void load();

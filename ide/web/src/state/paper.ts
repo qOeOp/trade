@@ -5,6 +5,7 @@ import { ApiError, NoAnswer, errorText } from "../lib/transport";
 import { paperApi, runKey, viaHere, type Listing, type PaperRun } from "../lib/paperApi";
 import { placed, placeOf, type Place } from "../lib/place";
 import { shared } from "../lib/shared";
+import { someOf } from "../lib/format";
 import { polled } from "../lib/polled";
 import { presence, type Presence } from "../lib/presence";
 import { ACTIVE } from "../model/chain";
@@ -261,8 +262,7 @@ export async function startPaper(candidate: string, scope: Scope = {}, place: Pl
     sent = !prior.run;
     const run = prior.run ?? await paperApi<Started>(`${viaHere(place)}/runs`, { method: "POST", body: { candidate, ...scope, op_id: pending.op_id } });
     confirmStart(pending.op_id);
-    const listed = run.symbols.length > 4 ? `${run.symbols.slice(0, 3).join(", ")} and ${run.symbols.length - 3} more` : run.symbols.join(", ");
-    say(`Paper start accepted · ${candidate}${where} · ${listed} · checking server status`);
+    say(`Paper start accepted · ${candidate}${where} · ${someOf(run.symbols)} · checking server status`);
     await refresh(place);
     const key = placed(place, run.paper_id);
     if (phoneNow()) openRun({ kind: "paper", id: key });

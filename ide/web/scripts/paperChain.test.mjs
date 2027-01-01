@@ -5,7 +5,7 @@ import { createContext } from "node:vm";
 import { test } from "node:test";
 import { namespace } from "./load.mjs";
 
-async function chain() {
+async function chain(session = { out: false }) {
   const opened = [], timers = [];
   class EventSource {
     constructor(url) { this.url = url; this.closed = false; this.listeners = {}; opened.push(this); }
@@ -18,6 +18,7 @@ async function chain() {
   const window = { setTimeout: (f, ms) => timers.push({ f, ms }) };
   const module = await namespace("state/paperChain.ts", { context: createContext({ EventSource, window }), sources: [], packages: [],
     stubs: { react: { useEffect() {}, useMemo: (f) => f() }, "state/atom": { atom, useAtom: (a) => a.get() },
+             "lib/transport": { signedOut: () => session.out },
              "lib/paperApi": { runKey: (run) => String(run.paper_id), streamUrl: (id, symbol) => `/stream/${id}/${symbol ?? ""}` } } });
   return { ...module, opened, timers, atoms };
 }
@@ -73,5 +74,14 @@ test("a sealed run read to its end is kept and never asked again", async () => {
   assert.equal(events.closed, true);
   release();
   c.load(sealed(3), null);
+  assert.equal(c.opened.length, 1);
+});
+
+test("a failed stream is not opened again once the sign-in expired (#6963)", async () => {
+  const session = { out: false }, c = await chain(session);
+  c.load(sealed(1), null);
+  c.opened[0].onerror();
+  session.out = true;
+  c.timers[0].f();
   assert.equal(c.opened.length, 1);
 });

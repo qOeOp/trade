@@ -29,7 +29,7 @@ async function reload(sessionStorage, accepted, health = async () => ({}), runs 
   };
   const poller = {};
   const context = createContext({ window: { sessionStorage, setTimeout: () => 0 }, crypto: { randomUUID: () => `${Math.random()}` } });
-  const graph = loader({ context, sources: ["state/paper", "model/paperLifecycle", "state/paperRunActions", "lib/place", "lib/pendingStarts", "lib/storage", "lib/presence"], packages: [], stubs: {
+  const graph = loader({ context, sources: ["state/paper", "model/paperLifecycle", "state/paperRunActions", "lib/place", "lib/format", "lib/time", "lib/pendingStarts", "lib/storage", "lib/presence"], packages: [], stubs: {
     "lib/transport": { ApiError, NoAnswer, errorText: String }, "state/atom": { atom, useAtom: (a) => a.get() },
     "state/machines": { machines: atom(machines), machineOf: () => undefined, machineRuns: () => [], readMachine: async () => {}, useMachines: () => [], awayText: () => "is not answering" },
     "lib/paperApi": { paperApi, runApi: (key, path, init) => paperApi(`/runs/${key}${path}`, init), runKey: (r) => `${r.machine ? `${r.machine}/` : ""}${r.paper_id}`,
