@@ -2,14 +2,17 @@
 
 import copy
 from decimal import Decimal
+import io
 import json
 from pathlib import Path
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest import mock
+import urllib.error
 
-from engine import live, live_brake, live_observation
+from engine import binance_ban, live, live_brake, live_observation, live_venue
 from engine.live_settlement import Settlement
 from engine.live_errors import LiveRefusal
 from tests.engine.test_live_gate import manifest
@@ -20,6 +23,10 @@ class BrakeTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
+        # A limit another test of this process was answered would hold the sooner read (#6929).
+        limits = mock.patch.multiple(binance_ban, _ends={}, _bans={}, _limited={})
+        limits.start()
+        self.addCleanup(limits.stop)
         self.output = Path(self.temp.name)
         self.snapshot, _ = fixture()
         self.session = live.Session(manifest(self.snapshot["credential_binding"]), self.output, "run",
@@ -80,11 +87,11 @@ class BrakeTests(unittest.TestCase):
         live_brake.observe(self.session, self.read("100", "-5"), 0.0)
         self.assertEqual([row["reason"] for row in self.events("stopping")], ["drawdown"])
 
-    def test_reads_every_15_seconds_and_a_position_unread_for_a_minute_fails_the_run(self):
+    def test_a_failed_read_is_sent_again_after_5_seconds_and_a_position_unread_for_a_minute_fails_the_run(self):
         live_brake.arm(self.session, self.read("100"))
         with mock.patch.object(live_observation, "observe_account", return_value=object()) as observe, \
                 mock.patch.object(live_observation, "observed_account", side_effect=LiveRefusal("LIVE_ACCOUNT_UNAVAILABLE", "x")):
-            for now in (0, 1, 15, 16, 30, 31, 45, 46):
+            for now in (0, 1, 5, 6, 7, 11, 12, 13, 17, 18):
                 live_brake.tick(self.session, True, now)
             self.assertEqual(observe.call_count, 4)  # each failed read is only that read lost
             self.assertFalse(self.session.stopping)
@@ -94,6 +101,55 @@ class BrakeTests(unittest.TestCase):
         self.assertTrue(self.session.stopping)
         self.assertTrue(self.session.failed)
         self.assertEqual([row["reason"] for row in self.events("stopping")], ["drawdown_unverified"])
+
+    def test_an_outage_of_forty_seconds_whose_reads_fail_at_once_does_not_become_a_minute_unread(self):
+        """#6929: the reads' turns before and after it do not add up to one, whenever it begins; an outage of a minute still does."""
+        for seconds, ends in ((40, False), (61, True)):
+            for phase in range(64):
+                start, clock = 100 + phase / 4, 0.0
+                session = mock.Mock(stopping=False, brake=live_brake.Brake(peak=Decimal(1)), manifest=self.session.manifest)
+
+                def observed(*_):
+                    if start <= session.brake.last_read < start + seconds:
+                        raise LiveRefusal("LIVE_ACCOUNT_UNAVAILABLE", "x")
+                    return self.read("1")
+                with mock.patch.object(live_observation, "observe_account", return_value=object()), \
+                        mock.patch.object(live_observation, "observed_account", side_effect=observed):
+                    while clock < start + seconds + 20 and not session.begin_stop.called:
+                        live_brake.tick(session, True, clock)
+                        clock += 1.05  # a tick comes a little late
+                self.assertEqual(session.begin_stop.called, ends, (seconds, phase))
+
+    def test_a_read_that_fails_late_is_not_sent_later_than_in_its_turn(self):
+        live_brake.arm(self.session, self.read("100"))
+        with mock.patch.object(live_observation, "observe_account", return_value=object()) as observe, \
+                mock.patch.object(live_observation, "observed_account", side_effect=[None, LiveRefusal("LIVE_ACCOUNT_UNAVAILABLE", "x")]):
+            for now in (0, 1, 13, 15):
+                live_brake.tick(self.session, True, now)
+        self.assertEqual(observe.call_count, 2)
+
+    def test_a_read_binance_limited_waits_its_turn(self):
+        """#6929: an IP that asks sooner gets a longer ban. Each case is the product's own read over one HTTP answer."""
+        for status, headers, soon in ((503, {}, True), (503, {"Retry-After": "1"}, False), (429, {}, False), (429, {"Retry-After": "0"}, False),
+                                      (429, {"Retry-After": "30"}, False), (418, {}, False), (403, {}, False)):
+            with self.subTest(status=status, headers=headers), mock.patch.object(live_venue, "READ_ATTEMPTS", 1), \
+                    mock.patch.multiple(binance_ban, _ends={}, _bans={}, _limited={}):
+                self.session.brake, self.session.account_reader = live_brake.Brake(), answering_200()
+
+                def refuse(request, timeout, status=status, headers=headers):
+                    raise urllib.error.HTTPError(request.full_url, status, "x", headers, io.BytesIO(b""))
+                self.session.account_reader.opener.open = refuse
+                start = float(int(time.monotonic()))  # a fraction can round fifteen seconds down
+                live_brake.tick(self.session, True, start)
+                self.session.brake.observation.result.exception(timeout=5)
+                live_brake.tick(self.session, True, start + 1)
+                self.assertIsNone(self.session.brake.observation)
+                for second in range(2, 16):
+                    live_brake.tick(self.session, True, start + second)
+                    if self.session.brake.observation:
+                        break
+                self.assertEqual(second, 6 if soon else 15)
+                self.session.brake.observation.result.exception(timeout=5)
 
     def test_an_answer_of_the_wrong_shape_is_a_refused_read_and_only_that_read_is_lost(self):
         """20261114-29: HTTP 200 without the venue's time, read here for the signed requests' timestamp."""

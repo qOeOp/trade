@@ -335,7 +335,7 @@ list it while Binance holds the position in full and no other stop covers it, th
 after 90 seconds (`protection_missing`); such a run can end `unresolved` on a flat account. While another stop or a market close
 of the position is on its way, comparisons fail, a socket is down or a missing bar keeps entries closed, the 90 seconds decide.
 
-**Drawdown brake** (`engine/live_brake.py`, design §3.5). Every 15 seconds the runner reads the account; equity is the USDT
+**Drawdown brake** (`engine/live_brake.py`, design §3.5). Every 15 seconds, and 5 after a failed read (in its turn after a 403, a 418, a 429 or a `Retry-After`), the runner reads the account; equity is the USDT
 wallet plus its unrealized result, so fees and funding count. Once it is 15% (or the tighter share the run was prepared with)
 below the run's highest equity, which a start again carries on, the run takes the STOP path (`drawdown`), is not a failure, and
 never trades again. With a position open, no equity read for 60 seconds (`drawdown_unverified`) or no mark price of its
