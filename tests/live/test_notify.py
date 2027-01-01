@@ -544,6 +544,13 @@ class Sending(Base):
         self.assertIn("starts again to warm up", sent[0][1])
         self.assertIn("entries are open", sent[1][1])
 
+    def test_a_restart_after_a_finding_of_the_strategy_names_it(self):
+        """#6771: the owner agreed to go on after it, journalled and told."""
+        restarts = [{"event": "interrupted", "observed_ns": "1", "held": None, "finding": True},
+                    {"event": "interrupted", "observed_ns": "2", "held": None}]
+        texts = [text for key, text in notify.messages(run(restarts=restarts)) if ":restart:" in key]
+        self.assertEqual(["had reported a problem of its own" in text for text in texts], [True, False])
+
     def test_a_failed_warm_up_started_once_more_and_reduce_only_orders_left_are_noticed(self):
         restarts = [{"event": "rewarming", "observed_ns": "2", "held": None, "retry": False},
                     {"event": "resuming", "observed_ns": "3", "held": False, "retry": False},

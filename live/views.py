@@ -545,15 +545,26 @@ def _unbooked(native) -> int | None:
     return min((start for symbol, start in proven.items() if symbol and symbol in held.values()), default=None)
 
 
+def _count(row, name) -> int:
+    return row[name] if type(row.get(name)) is int else 0
+
+
 def _restarts(native, lifecycle):
     """Interruptions and starts again of the same run (engine.live), and the control's restart_limited. A start
     again after a terminal stop was begun (engine.live_stop) only finishes it: its `resuming` reads `finishing`."""
     if native is None or lifecycle is None:
         return None
     finishing = {index for index, row in enumerate(native) if row.get("event") == "resuming" and begun_stop(native[:index]) is not None}
+    found, reported = False, set()  # the ends of starts whose source had reported a finding of its own (engine.live_lifecycle)
+    for index, row in enumerate(native):
+        if row.get("event") in ("preflight", "source_findings"):
+            found = row["event"] == "source_findings" and (_count(row, "finding_count") > _count(row, "entry_gate_findings"))
+        elif row.get("event") in ("interrupted", "rewarming") and found:
+            reported.add(index)
     ended = _unbooked(native)
     rows = [{"event": "finishing" if index in finishing else row["event"], "observed_ns": str(row["observed_ns"]),
              "held": row.get("held") if isinstance(row.get("held"), bool) else None, "retry": row.get("retry") is True,
+             **({"finding": True} if index in reported else {}),
              **(_held_verdict(row) if row["event"] in ("held_covered", "held_uncovered") else
                 {"text": HELD_TEXT} if row["event"] == "resuming" and row.get("held") is True and index not in finishing else {})}
             for index, row in enumerate(native) if row.get("event") in RESTART_EVENTS and type(row.get("observed_ns")) is int]

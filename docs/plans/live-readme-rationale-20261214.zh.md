@@ -16,7 +16,7 @@
 - **The gate's denials are no source failure** (finding 20261114-28, the user 2026-11-15). Authored sources report every
   denied order from `replay_integrity_findings`, so Live reads an instance's findings before and after it handles an
   `OrderDenied` of an order the gate denied; what it added in between is the gate's doing (`entry_gate_findings`). Any
-  other finding fails the start. Replay and Paper judge findings as they did.
+  other finding fails the run when it ends, not a start that is started again (the owner, 2027-01-01, #6771). Replay and Paper judge findings as they did.
 - While flat after a missing bar, no instance sees a further bar, an order left open included: an entry could only be
   refused (issue 4099).
 - Connections are renewed between seconds 20 and 40 to move Binance's 24-hour cut away from positions and the bar boundary.

@@ -403,8 +403,6 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
                     session.persistence_failed, session.native_flat = True, False
                     session.event("unresolved", reason="persistence_shutdown_failure", strict=False)
                     raise
-    # A stop in a hold ends the run: a finding of an earlier start fails it here, in a start that trades source_outcome does.
-    failed = session.failed or session.mode == "held" and not (session.interrupting or session.held_flat) and reported(session)
     if session.native_flat or session.stop_venue_flat:
         # After a stop whose read came before its closes, a close rejected or expired beside a late fill can leave
         # Binance holding a leg, so that run too is released only on a read taken after them (#3727).
@@ -413,14 +411,14 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
         require_flat(final_snapshot)
         if session.native_flat:
             session.event("clean_stop" if args.mode == "run" else "reconciled_flat",
-                          source_failed=failed, observation=observation)
+                          source_failed=session.failed, observation=observation)
         else:
             session.event("venue_flat", strict=False, observation=observation, native_positions=True)
-        return 1 if failed else 0
+        return 1 if session.failed else 0
     if session.venue_flat:
         # Binance held nothing while the native cache still held a position (engine.live_connection.venue_flat_exit):
         # the run is over with its venue_flat event, as after a reconciliation that finds the account flat.
-        return 1 if failed else 0
+        return 1 if session.failed else 0
     # A finishing start reloads the refused orders of the start it follows, which failed the run, not this interruption.
     if (session.interrupting or session.held_flat or session.rewarming) and (
             not session.failed or session.mode == "finish" and not session.ended):
@@ -434,7 +432,7 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
     observation = keep(args.output, "final-account", final_snapshot)
     if not venue_flat(session, final_snapshot, observation):
         session.event("reconcile_stopped", mode=args.mode)
-    return 1 if failed and session.mode == "held" else 0
+    return 1 if session.mode == "held" and reported(session) else 0  # a stop in a hold ends the run
 
 
 

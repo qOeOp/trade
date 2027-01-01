@@ -629,6 +629,9 @@ def _restart_messages(run: dict, name: str) -> list[tuple[str, str]]:
         else:
             text = texts.get(event)
             rewarming = rewarming or event == "rewarming"
+        if text and row.get("finding"):
+            text += (" Its strategy had reported a problem of its own (source_findings in the run's events.jsonl): the run goes "
+                     "on, and is marked failed when it ends.")
         if text:
             result.append((key, f"{name} {text}"))
     return result
