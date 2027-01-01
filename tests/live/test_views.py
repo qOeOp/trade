@@ -334,6 +334,22 @@ class LiveViewTests(LiveViewFixture):
         self.native("resuming", held=False)  # the new process reads the statuses and journals the halt again
         self.assertEqual(self.gate()["halted"], [])
 
+    def test_a_contract_whose_terms_changed_stays_closed_until_a_new_start_and_is_told_with_both_values(self):
+        """#6931"""
+        from live import notify_gate
+        changes = "price_increment: loaded 0.10, exchange 0.01; min_notional: loaded 50, exchange 1E+2"
+        self.native("entries_closed", reason="contract_status", symbol="ETHUSDT", status="TERMS_CHANGED", detail=changes)
+        for _ in range(2):
+            self.native("entry_denied", detail="entry_terms_changed")
+        self.native("entries_closed", reason="contract_status", symbol="ETHUSDT", status="BREAK")
+        self.native("entries_checking", reasons=["unverified"], symbol="ETHUSDT", status="TRADING")
+        self.assertEqual(self.gate()["halted"], [{"symbol": "ETHUSDT", "status": "TERMS_CHANGED"}])
+        told = [text for _, text in notify_gate.gate_messages(views.run_view(self.root, self.run_id), "run") if "trading rules" in text]
+        self.assertEqual(len(told), 1)
+        self.assertIn(f"of ETHUSDT ({changes})", told[0])
+        self.native("resuming", held=False)
+        self.assertEqual(self.gate()["halted"], [])
+
     def test_the_entry_gate_shows_known_reasons_only(self):
         self.native("entries_closed", reason="disconnected", socket="BINANCE wss://fstream.binance.com/ws")
         self.native("entries_checking", reasons=["unverified"])

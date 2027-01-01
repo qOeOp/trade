@@ -438,7 +438,7 @@ class GateTests(unittest.TestCase):
         read.set_result(self.snapshot)
         self.session.account_observation = live_observation.AccountObservation("entry", read, time.monotonic(), time.monotonic())
         with mock.patch.object(commands, "require_admission"), mock.patch.object(live_connection, "contract"), \
-                mock.patch.object(commands, "require_entry", side_effect=lambda *_: self.late(self.session)):
+                mock.patch.object(commands.live_terms, "terms"), mock.patch.object(commands, "require_entry", side_effect=lambda *_: self.late(self.session)):
             commands.dispatch_entry(self.session)
         self.assertEqual((self.session.pending_entries, self.session.account_observation), ([pending], None))
         pending.submit.assert_not_called()

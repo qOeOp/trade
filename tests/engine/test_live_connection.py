@@ -59,7 +59,7 @@ class FixtureReader:
             "positions": list(self.positions), "orders": [], "algo_orders": [],
             "symbols": {"AAAUSDT": {
                 "instrument": {"status": "TRADING", "contractType": "PERPETUAL", "marginAsset": "USDT",
-                               "filters": [{"filterType": "MIN_NOTIONAL", "notional": "0.1"},
+                               "filters": [{"filterType": "MIN_NOTIONAL", "notional": "0.05"},
                                            {"filterType": "PRICE_FILTER", "tickSize": "0.01"},
                                            {"filterType": "LOT_SIZE", "minQty": "0.001", "stepSize": "0.001"}]},
                 "config": [{"symbol": "AAAUSDT", "marginType": "CROSSED", "leverage": 50,
@@ -116,7 +116,7 @@ class NativeConnectionTests(unittest.TestCase):
             source=dict(entry_class="Source", source_sha256=hashlib.sha256(text.encode()).hexdigest()),
             config=dict(environment="live", duration_seconds=60, drawdown_brake="0.15", leverage="50"),
             market=dict(market_day=MARKET_DAY, terms={"AAAUSDT": dict(
-                price_increment="0.01", size_increment="0.001", min_notional="0.1")}))
+                price_increment="0.01", size_increment="0.001", min_notional="0.05")}))
         reader = FixtureReader(credentials.binding)
         session = live.Session(manifest, root, "run", account_verified=True, account_reader=reader)
         session.brake.budget = Decimal("85")
@@ -327,7 +327,7 @@ class NativeConnectionTests(unittest.TestCase):
                     config=dict(environment="live", duration_seconds=3600,
                                 drawdown_brake="0.15", leverage="50"),
                     market=dict(market_day=MARKET_DAY, terms={"AAAUSDT": dict(
-                        price_increment="0.01", size_increment="0.001", min_notional="0.1")}))
+                        price_increment="0.01", size_increment="0.001", min_notional="0.05")}))
                 session = live.Session(manifest, root, "run", account_verified=True,
                                        account_reader=FixtureReader(credentials.binding))
                 session.brake.budget = Decimal("85")

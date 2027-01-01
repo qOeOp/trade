@@ -33,7 +33,7 @@ from nautilus_trader.model import ExecAlgorithmId, StrategyId
 from nautilus_trader.trading import ExecutionAlgorithm, ExecutionAlgorithmConfig, Strategy
 
 from engine import klines, unsent
-from engine.contract_terms import terms_changed, venue_inactive, venue_terms
+from engine.contract_terms import loaded_terms, terms_changed, venue_inactive, venue_terms
 from engine.delisting import passed, scheduled, scheduled_ms
 from engine.order_rules import native_cache, strategy_ns
 from engine.strategy import source_config
@@ -58,9 +58,7 @@ def loaded(market: dict, instrument) -> list[str]:
     leverage is set from."""
     if instrument is None:
         return ["the loader gave no instrument"]
-    changed = terms_changed(market, {
-        "price_increment": instrument.price_increment, "size_increment": instrument.size_increment,
-        "min_notional": instrument.min_notional.as_decimal() if instrument.min_notional else None})
+    changed = terms_changed(market, loaded_terms(instrument))
     return changed + [f"{name}: {rate}, leverage set from {LOADER_MARGIN}" for name, rate in
                       (("margin_init", instrument.margin_init), ("margin_maint", instrument.margin_maint))
                       if Decimal(str(rate)) != LOADER_MARGIN]

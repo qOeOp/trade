@@ -35,7 +35,7 @@ from nautilus_trader.model import (
 from nautilus_trader.risk import RiskEngineConfig
 from nautilus_trader.trading import ExecutionAlgorithm, ExecutionAlgorithmConfig, Strategy, StrategyConfig
 
-from engine import binance_ban, history, live, live_brake, order_rules, protection, rest_pace
+from engine import binance_ban, contract_terms, history, live, live_brake, order_rules, protection, rest_pace
 from engine import live_absent, live_commands as commands, live_connection, live_lifecycle, live_observation, live_node, live_refused, live_session, live_source as live_source_runtime, live_stops
 from engine.config import MAX_ORDER_SUBMIT_RATE, MINUTE_NS, Refusal
 from engine.live_errors import LiveRefusal
@@ -130,6 +130,9 @@ class NativeEntryTests(unittest.TestCase):
         self.snapshot, self.manifest = fixture()
         self.manifest.update(run_id="native-entry", trader_id="LIVE-001", account_id="BINANCE-001")
         self.manifest["config"].update(duration_seconds=60)
+        self.manifest["market"]["terms"]["BTCUSDT"].update(price_increment="0.01", min_notional="0.01")  # as the instrument below
+        filters = self.snapshot["symbols"]["BTCUSDT"]["instrument"]["filters"]
+        filters[0]["notional"] = filters[1]["tickSize"] = "0.01"
         path, universe = self.root / "source.py", self.root / "universe.json"
         path.write_text(SOURCE)
         universe.write_text('{"membership":{"BTCUSDT":[[0,9999999999999999999]]}}')
@@ -157,7 +160,7 @@ class NativeEntryTests(unittest.TestCase):
         self.iid = InstrumentId.from_str("BTCUSDT-PERP.BINANCE")
         self.instrument = CryptoPerpetual(self.iid, Symbol("BTCUSDT"), Currency.from_str("BTC"),
             usdt, usdt, False, 2, 3, Price.from_str("0.01"), Quantity.from_str("0.001"), 0, 0,
-            margin_init=getattr(getattr(self, self._testMethodName), "margin_rate", Decimal(0)), margin_maint=Decimal(0))
+            min_notional=Money.from_str("0.01 USDT"), margin_init=getattr(getattr(self, self._testMethodName), "margin_rate", Decimal(0)), margin_maint=Decimal(0))
         self.engine.add_venue(Venue("BINANCE"), OmsType.HEDGING, AccountType.MARGIN,
             [Money(10000, usdt)], base_currency=usdt, default_leverage=Decimal(1),
             book_type=BookType.L1_MBP, fee_model=MakerTakerFeeModel(Decimal(0), Decimal(0)))
@@ -2085,6 +2088,74 @@ class NativeEntryTests(unittest.TestCase):
         self.assertEqual(self.engine.cache.order(entry.client_order_id).status, OrderStatus.DENIED)
         self.assertEqual((set(self.session.connection.closed), set(self.session.connection.halted)),
                          (set(), {"BTCUSDT"}))
+        self.assertFalse(self.session.stopping or self.session.failed)
+
+    def retermed(self, filter_type, **fields):
+        """The account read with the contract's terms changed at Binance."""
+        snapshot = copy.deepcopy(self.snapshot)
+        for row in snapshot["symbols"]["BTCUSDT"]["instrument"]["filters"]:
+            if row["filterType"] == filter_type:
+                row.update(fields)
+        return snapshot
+
+    def submit_read(self, order):
+        self.source.submit_order(order)
+        self.finish_read(self.session.account_observation)
+        commands.dispatch_entry(self.session)
+        self.advance()
+        return order
+
+    def test_an_entry_on_a_contract_with_finer_terms_is_lost_alone_and_told_once(self):
+        """#6931; the owner, 2027-01-01."""
+        self.reader.snapshot_value = self.retermed("PRICE_FILTER", tickSize="0.001")
+        first, observation = self.submit_pending(self.limit(price="95.00"))
+        ladder = self.limit(price="94.00")
+        self.source.submit_order(ladder)
+        self.finish_read(observation)
+        commands.dispatch_entry(self.session)
+        self.advance()
+        self.reader.snapshot_value = copy.deepcopy(self.snapshot)  # as loaded again: still no entry before the next start
+        later = self.submit_read(self.limit(price="93.00"))
+        for order in (first, ladder, later):
+            self.assertEqual(self.engine.cache.order(order.client_order_id).status, OrderStatus.DENIED)
+        self.assertEqual([row["detail"] for row in self.read_events("entry_denied")], ["entry_terms_changed"] * 3)
+        [told] = self.read_events("entries_closed")
+        self.assertEqual((told["symbol"], told["status"]), ("BTCUSDT", "TERMS_CHANGED"))
+        self.assertEqual(told["detail"], "price_increment: loaded 0.01, exchange 0.001")
+        self.assertTrue(live_connection.entries_open(self.session))
+        self.assertFalse(self.session.stopping or self.session.failed)
+        self.reader.snapshot_value = self.retermed("LOT_SIZE", stepSize="0.0001")  # another change, after the finer tick
+        self.submit_read(self.limit(price="92.00"))
+        self.assertEqual([row["code"] for row in self.read_events("entry_refused")], ["TERMS_CHANGED"])
+        self.assertTrue(self.session.failed and self.session.stopping)
+
+    def test_an_entry_on_a_contract_with_any_other_change_still_ends_the_run(self):
+        for changed in ({"price_increment": "0.02"}, {"size_increment": "0.0001"}, {"size_increment": "0.002"}, {"min_notional": "0.02"},
+                        {"price_increment": "0.001", "size_increment": "0.0001"}):
+            with self.subTest(**changed):
+                loaded = {"price_increment": "0.01", "size_increment": "0.001", "min_notional": "0.01"}
+                self.assertFalse(contract_terms.still_sendable(loaded, loaded | changed))
+        self.reader.snapshot_value = self.retermed("LOT_SIZE", stepSize="0.0001")
+        _, observation = self.submit_pending(self.limit(price="95.00"))
+        self.finish_read(observation)
+        commands.dispatch_entry(self.session)
+        [refused] = self.read_events("entry_refused")
+        self.assertEqual((refused["code"], refused["detail"]), (
+            "TERMS_CHANGED", "TERMS_CHANGED: the venue's terms of BTCUSDT differ from those this start loaded: "
+                             "size_increment: loaded 0.001, exchange 0.0001"))
+        self.assertTrue(self.session.failed and self.session.stopping)
+        self.assertEqual(self.read_events("entry_denied"), [])
+
+    def test_a_start_again_trades_on_the_terms_it_loaded_and_a_first_one_on_the_markets(self):
+        self.manifest["market"]["terms"]["BTCUSDT"]["price_increment"] = "0.10"  # Binance's was coarser when it was armed
+        with self.assertRaises(commands.Refusal) as caught:
+            commands.verify_connected_account(self.session, self.snapshot)
+        self.assertEqual(caught.exception.code, "TERMS_CHANGED")
+        self.session.armed_ns = time.time_ns()
+        commands.verify_connected_account(self.session, self.snapshot)
+        self.assertEqual(self.session.connection.changed, {})
+        commands.verify_connected_account(self.session, self.retermed("PRICE_FILTER", tickSize="0.001"))  # changed since it loaded them
+        self.assertEqual([*self.session.connection.changed], ["BTCUSDT"])
         self.assertFalse(self.session.stopping or self.session.failed)
 
     def test_a_contract_not_trading_and_unknown_orders_still_refuse_and_end_the_run(self):

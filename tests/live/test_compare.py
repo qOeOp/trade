@@ -433,6 +433,14 @@ class Compare(unittest.TestCase):
         self.assertEqual((result["environment"], result["note"]), ("demo", compare.DEMO_NOTE))
         self.assertEqual(result["summary"]["same"], 1)  # the comparison itself runs as for a live run
 
+    def test_the_terms_are_those_binance_gave_at_the_start(self):
+        """#6931: a later start loads what Binance changed since the run was armed; the replay trades on the manifest's."""
+        manifest = {"market": {"terms": {"BTCUSDT": {"price_increment": "0.10", "max_quantity": "9"}, "ETHUSDT": {"price_increment": "0.1"}}}}
+        row = {"filters": [{"filterType": "PRICE_FILTER", "tickSize": "0.01"}, {"filterType": "LOT_SIZE", "stepSize": "0.001"}]}
+        self.assertEqual(compare._terms(manifest, {"symbols": {"BTCUSDT": {"instrument": row}, "ETHUSDT": {}}}), {
+            "BTCUSDT": {"price_increment": "0.01", "size_increment": "0.001", "min_notional": None, "max_quantity": "9"},
+            "ETHUSDT": {"price_increment": "0.1"}})
+
     def test_the_accounts_fee_rates_explain_a_fee_difference(self):
         _, result = self.compared(Pack(self.root, maker="0.00018"))
         [group] = result["groups"]

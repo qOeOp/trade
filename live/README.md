@@ -225,6 +225,7 @@ Each is denied natively and never sent, but for one Binance refuses (`entry_marg
 | `entry_outside_membership` | its contract is outside the universe now, or Binance has scheduled its delisting |
 | `entry_while_contract_not_trading` | its contract is not `TRADING` |
 | `contract_status` | the same, for an entry that already waited when the contract stopped trading |
+| `entry_terms_changed` | Binance made its contract's tick finer, or lowered its minimum notional, since this start loaded them |
 | `entry_while_bars_missing` | a bar is missing and the run holds a position |
 | `bars_missing` | it already waited when a bar was missed, with a position or without |
 
@@ -273,6 +274,14 @@ more than 60 seconds after its close is a `late_aggregate` row.
 their exchange stops stay, and the others trade on. Its status is read every minute, and entries reopen as after a reconnect.
 The Live page names it beside the run's own entries. A start again to warm up waits for it, unless Binance has delisted it for
 good: then the start leaves it out, and when no contract is left the run does not start again to warm up.
+
+**A contract whose tick Binance made finer** since this start loaded it, or whose minimum notional it lowered, takes no more
+entries until the run's next start, which loads the new terms: each is denied natively (`entry_denied`, `entry_terms_changed`),
+the Live page names it (`TERMS_CHANGED`), you are told once with both values, and its positions, their stops and the other contracts go on. Any other change of its
+tick, step or minimum notional ends the run at its next entry (`TERMS_CHANGED`): Binance may refuse a stop or close, or fill an
+order in sizes the run cannot book. A start again on a flat account trades on the new terms, whatever changed; only the first
+start holds the run to the market's. `live compare` replays on the market's: a difference on that contract then has the cause
+`contract_terms`.
 
 **A contract whose delisting Binance has scheduled** leaves the pool at the first read that shows it (`delisting_scheduled`): new
 entries and those waiting to be sent are denied natively, exits go on. The source cancels its own resting entries.

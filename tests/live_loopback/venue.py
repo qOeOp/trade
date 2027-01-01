@@ -309,16 +309,16 @@ class Venue:
         """Expire the next IOC orders unfilled: the price left them before they arrived."""
         self.missed_iocs = times
 
-    def set_symbol(self, symbol: str, *, status: str | None = None, tick: str | None = None,
-                   delivery: int | None = None) -> None:
+    def set_symbol(self, symbol: str, *, status: str | None = None, tick: str | None = None, step: str | None = None,
+                   min_notional: str | None = None, delivery: int | None = None) -> None:
         """`delivery`: the contract's deliveryDate (ms); Binance sets it to the delisting time once one is scheduled."""
         with self.lock:
             if status is not None:
                 self.status[symbol] = status
             if delivery is not None:
                 self.delivery[symbol] = delivery
-            if tick is not None:
-                self.terms[symbol]["tick"] = tick
+            self.terms[symbol] |= {name: value for name, value in (("tick", tick), ("step", step), ("min_notional", min_notional))
+                                   if value is not None}
 
     def external_fill(self, symbol: str, side: str, position_side: str, quantity, *, client_id: str = "web_manual",
                       price=None) -> None:

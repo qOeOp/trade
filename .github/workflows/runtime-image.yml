@@ -85,7 +85,7 @@ jobs:
           - arch: amd64
             runner: ubuntu-24.04
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 40 # 28 to 30 minutes on main, most of it scenes waiting on the real clock (2027-01-02)
     permissions:
       contents: read
       packages: write  # pushes the images
