@@ -1,6 +1,6 @@
 """Paper's and Live's side of the runner's warm-up (engine.history, steps 0, 1 and 4): from T - PRIME_LEAD_NS prime
 the native cache and subscribe the first live minute's check, at T + SETTLE_NS read Binance on POOL until
-T + DEADLINE_NS, request each contract's histories in its turn (Turns), and log where the warm-up spent its time
+T + _warming_limit, request each contract's histories in its turn (Turns), and log where the warm-up spent its time
 (engine.warmup_log).
 
 A replay reads none of it, so it stays outside the replay image's import closure (engine.config.RUNTIME_SOURCE_PATHS):
@@ -28,7 +28,8 @@ from engine.config import MINUTE_NS, Refusal
 from engine.history import SECOND_NS, requests, utc
 
 SETTLE_NS = 15 * SECOND_NS
-DEADLINE_NS = 45 * SECOND_NS  # the first live minute closes 60 s after T; its subscription must be in place by then
+DEADLINE_NS = 45 * SECOND_NS  # what is subscribed only once warmed must be in place by T + 1 min; else LIMIT_NS
+LIMIT_NS = 55 * SECOND_NS  # the rest of the minute is for the sources' starts (_warming_limit)
 START_MARGIN_NS = 30 * SECOND_NS  # a Paper or Live T leaves the node this long to start
 RETRY_NS = 2 * SECOND_NS
 WAIT = timedelta(milliseconds=200)
@@ -268,11 +269,6 @@ class Warming(history.Warming):
 
         actor.turns.take(self, ("early",), len(found), ask)
 
-    def _warming_begin(self) -> None:
-        super()._warming_begin()
-        if history.ACTORS:
-            cast("WarmupActor", history.ACTORS[0]).release(self._warming_state()["instrument_id"])
-
     def _warming_follow(self, _event=None) -> None:
         """Subscribe the first live minute's check (WarmupActor.follow), when prime did not, once the minute that
         closed at T has passed, so that no live minute reaches the cache before the warm-up's."""
@@ -305,17 +301,31 @@ class Warming(history.Warming):
         state["thread"].add_done_callback(lambda _: warmup_log.mark(state, "read_at_t"))
         cast("WarmupActor", history.ACTORS[0]).when_read(state["thread"], self._warming_wait, self)
         # history.Warming cancels it by this name once the warm-up is over
-        self._warming_clock().set_time_alert_ns("runner-warmup-wait", state["at"] + DEADLINE_NS, self._warming_late)
+        self._warming_clock().set_time_alert_ns("runner-warmup-wait", state["at"] + self._warming_limit(),
+                                               self._warming_late)
 
-    def _warming_late(self, _event=None) -> None:
-        """WARMUP_TIMEOUT at T + DEADLINE_NS."""
+    def _warming_limit(self) -> int:
+        """How long after T the warm-up may take: LIMIT_NS where all that ends with the first live minute is subscribed
+        apart from it (WarmupActor.hold, #6705), else DEADLINE_NS: the node started too late for that, a declared
+        longer kline is left to the source, whose subscriptions then hold up the minutes on their connection, or the
+        minute ends an hour, whose settlement Paper hears only once started."""
+        state = self._warming_state()
+        iid = str(state["instrument_id"])
+        held = cast("WarmupActor", history.ACTORS[0]).holding.get(iid) if history.ACTORS else None
+        apart = held is not None and all(period == "1-MINUTE" or warmup.bar_type(iid, period) in held
+                                         for period, _ in state["declared"])
+        return LIMIT_NS if apart and (state["at"] + MINUTE_NS) % history.HOUR_NS else DEADLINE_NS
+
+    def _warming_late(self, _event=None, *, came: bool = False) -> None:
+        """WARMUP_TIMEOUT at T + _warming_limit, or when the first live bar `came` before it (WarmupActor.on_bar)."""
         state = self._warming_state()
         if state["done"]:
             return
         found = state["result"]
         warmup_log.report(history.STATES, "timeout")
+        when = "when the first live bar came" if came else f"{self._warming_limit() // SECOND_NS} s"
         self._warming_stop("WARMUP_TIMEOUT", f"{state['instrument_id']}: the warm-up had not completed "
-                           f"{DEADLINE_NS // SECOND_NS} s after {utc(state['at'])} ({warmup_log.where(state)})"
+                           f"{when} after {utc(state['at'])} ({warmup_log.where(state)})"
                            + (f" ({type(found).__name__}: {found})" if isinstance(found, BaseException) else ""))
 
     def _warming_again(self, _event=None) -> None:
@@ -326,15 +336,15 @@ class Warming(history.Warming):
 
     def _warming_wait(self) -> None:
         """The warm-up's read, on POOL, has ended: a network failure (OSError) is read again RETRY_NS later, on a clock
-        alert rather than on a pool thread, while that is still before T + DEADLINE_NS (read_until's rule)."""
+        alert rather than on a pool thread, while that is still before the limit (read_until's rule)."""
         state = self._warming_state()
         if state["done"]:
             return None
-        now = self._warming_clock().timestamp_ns()
-        if now >= state["at"] + DEADLINE_NS:
+        now, limit = self._warming_clock().timestamp_ns(), state["at"] + self._warming_limit()
+        if now >= limit:
             return self._warming_late()
         failed = state["thread"].exception()
-        if isinstance(failed, OSError) and now + RETRY_NS < state["at"] + DEADLINE_NS:
+        if isinstance(failed, OSError) and now + RETRY_NS < limit:
             state["result"] = failed
             self._warming_clock().set_time_alert_ns("runner-warmup-again", now + RETRY_NS, self._warming_again)
             return None
@@ -422,8 +432,9 @@ class WarmupActor(history.WarmupActor):
         super().__init__(config)
         self.following: dict[str, tuple[int | None, Any]] = {}  # instrument ID: (T until checked, source)
         self.priming: dict[str, list[tuple]] = {}  # one-minute bar type: (first, last, source, T) of prime's requests
-        self.holding: dict[str, list] = {}  # instrument ID: its longer klines subscribed until the source starts (hold)
+        self.holding: dict[str, list] = {}  # instrument ID: its longer klines subscribed before T (hold)
         self.turns = Turns()
+        self.at: int | None = None  # T, until every instance's warm-up is over at a live bar
         self.read: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()  # what follows each read that ended
 
     def on_start(self) -> None:
@@ -473,29 +484,38 @@ class WarmupActor(history.WarmupActor):
 
     def follow(self, source, instrument_id, at: int) -> None:
         if str(instrument_id) not in self.following:
-            self.following[str(instrument_id)] = (at, source)
+            self.following[str(instrument_id)], self.at = (at, source), at
             self.subscribe_bars(warmup.bar_type(instrument_id, "1-MINUTE"))
 
     def hold(self, instrument_id, at: int, declared) -> None:
-        """Subscribe the contract's declared klines longer than a minute before T, for its source: rc7 sends a
+        """Subscribe the contract's mark price before T, so that its first bar finds one in Paper as in Live (#6705),
+        and its declared klines longer than a minute, for its source: rc7 sends a
         connection's subscriptions 300 ms apart, so those a pool's sources make once warmed take over a minute, and a
         kline closing at T + 1 min was missed (#6807). One that closes at T is left to the source: its live bar would
         reach the cache before its history, which rc7 then does not cache. Any other closes no sooner than T + 1 min,
-        after the warm-up's deadline. A node that starts later than T - SETTLE_NS holds none: they would keep the
-        minutes' subscriptions, which share their connections, past T + 1 min. Nor do they take the minutes' streams."""
+        when the warm-up is over (on_bar). A node that starts later than T - SETTLE_NS holds none: they would keep the
+        minutes' subscriptions, which share their connections, past T + 1 min. Nor do they take the minutes' streams.
+        They are kept for the run; a replay's cache gets every declared kline too, subscribed or not. While a
+        subscription or unsubscription waits its 300 ms, rc7 hands on nothing of that connection: ending one a contract
+        at the start made the first live minutes of 60 contracts 10 s late (#6705)."""
+        self.holding.setdefault(str(instrument_id), [])
+        self.subscribe_mark_prices(instrument_id)  # kept: Paper's recorder and Live's Observer follow it for the run
         for period, _ in declared:
             free = STREAMS - 2 * len(history.STATES) - sum(map(len, self.holding.values()))  # each a minute and a mark price
             if period != "1-MINUTE" and warmup.bucket_start(at, period) != at and free > 0:
-                self.holding.setdefault(str(instrument_id), []).append(kind := warmup.bar_type(instrument_id, period))
+                self.holding[str(instrument_id)].append(kind := warmup.bar_type(instrument_id, period))
                 self.subscribe_bars(kind)
 
-    def release(self, instrument_id) -> None:
-        """The source has started: rc7 keeps the streams it subscribed too, and ends the others."""
-        for kind in self.holding.pop(str(instrument_id), ()):
-            self.unsubscribe_bars(kind)
-
     def on_bar(self, bar) -> None:
+        """Refuse every instance still warming when the first live bar comes, whatever this machine's clock says: its
+        source would miss the bar with nothing to show it. Then check the contract's first live minute."""
         iid = str(bar.bar_type.instrument_id)
+        if self.at is not None and bar.ts_event >= self.at:
+            self.at = None
+            for state in [state for state in history.STATES.values() if not state["done"]]:
+                _, late = self.following.get(str(state["instrument_id"]), (None, None))
+                if late is not None:
+                    late._warming_late(came=True)
         if bar.bar_type != warmup.bar_type(iid, "1-MINUTE"):
             return
         at, source = self.following.get(iid, (None, None))
