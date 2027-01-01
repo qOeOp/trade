@@ -207,8 +207,8 @@ def early_stop(session, source, order, position, client_id, params) -> bool:
     cache = native_cache(source)
     if cache.order(order.client_order_id) is not None or violation(source, order, position.id, client_id, params) != STOPS_OVER:
         return False
-    canceling = sum((found.leaves_qty.as_decimal() for found in protection.orders_of(cache, position.id) if own_stop(found)
-                     and (found.status == OrderStatus.PENDING_CANCEL or found.client_order_id in session.early_cancels)), Decimal(0))
+    canceling = sum((found.leaves_qty.as_decimal() for found in protection.orders_of(cache, position.id)
+                     if own_stop(found) and not found.is_closed and (found.status == OrderStatus.PENDING_CANCEL or found.client_order_id in session.early_cancels)), Decimal(0))
     if stops_held(cache, position.id) - canceling + order.quantity.as_decimal() > position.quantity.as_decimal():
         return False
     deny_natively(session, order, "the position's stop is still being canceled")

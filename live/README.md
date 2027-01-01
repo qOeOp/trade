@@ -289,7 +289,8 @@ cancel the first part's stop and send a larger one while Binance has answered ne
 where both are answered at once. Neither changes an order's side, size, trigger or price:
 
 - A cancel of a stop Binance has not answered yet, in whichever form the source sends it, waits until it has
-  (`stop_cancel_held`): one that arrives first is refused. A market exit does not wait.
+  (`stop_cancel_held`): one that arrives first is refused. A market exit does not wait, and a
+  stopping or interrupted run drops the cancel: the stop stays until the run is flat or its next start finds it.
 - A stop sent while the one it replaces is still being canceled is denied alone and the run goes on, by the owner's decision of
   2027-01-01. It holds only where the position's stops, without those whose cancel Binance has not answered or still waits,
   leave room for the new one; any other breach of the order rules ends the run. The run journals `stop_denied` and you get a notice; the
