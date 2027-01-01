@@ -235,7 +235,7 @@ entry gate; reductions, cancels and closes go on over REST, and exchange stops s
 | While the gate is closed | What happens |
 |---|---|
 | a working entry | one native cancel; it can still fill if the cancel loses the race, and its source protects it as usual |
-| an entry submitted or still waiting for its account check | held unsent (`entry_held`). It is sent once, unchanged, if the gate reopens within 60 seconds of its decision (for GTD, with more than 601 seconds left) and before the source receives another bar of the type it decided on (`entry_released`). Otherwise it alone is denied natively, before that bar reaches the source, and the run goes on (`entry_denied`, `entry_hold_expired` or `entry_hold_bar`). Reopening takes a bar and 31 seconds, so a drop just after a decision usually costs the entries still waiting; a source that enters only at a rebalance is without them until the next |
+| an entry submitted or still waiting for its account check | held unsent (`entry_held`). It is sent once, unchanged, if the gate reopens within 60 seconds of its decision (for GTD, with more than 601 seconds left) and before the source receives another bar of the type it decided on (`entry_released`). Otherwise it alone is denied natively, before that bar reaches the source, and the run goes on (`entry_denied`, `entry_hold_expired` or `entry_hold_bar`). Reopening takes about 40 seconds, so a drop of a few seconds just after a decision usually still lets them go; those that do not get out before the next bar are lost, and a source that enters only at a rebalance is without them until the next |
 | a held entry its source cancels | never sent; the run goes on |
 | an entry submitted during the source's own market exit | denied natively (`entry_during_market_exit`); the run goes on |
 | the gate closed for a reason no check clears | entries are refused at once, held ones included, and the run ends, except after a missing bar or for a contract not trading (below) |
@@ -243,9 +243,11 @@ entry gate; reductions, cancels and closes go on over REST, and exchange stops s
 
 **Reopening** needs every socket back, two comparisons of a REST read with the native cache at least 30 seconds apart that
 both agree (each instance's positions per side and open orders by venue ID, the account modes, nothing on a symbol outside the
-run) and a live bar since the reconnect. The comparison also runs every five minutes while entries are open; two disagreeing
-reads in a row close them, or three when the first two are about different contracts only (after such two, an agreeing read is
-followed by another ten seconds later, not five minutes). Orders at Binance the cache does not know are canceled with every
+run), and a live bar since the reconnect or a mark price since it from every contract that trades. The entries so sent were
+decided on bars received before the drop; whether the next ones come is not known yet. The comparison also runs every five
+minutes while entries are open; two disagreeing reads in a row close them, or three when the first two are about different
+contracts only (after such two, an agreeing read is followed by another ten seconds later, not five minutes). Orders at
+Binance the cache does not know are canceled with every
 order on their contract, and entries then stay closed for the run, as after changed account modes.
 
 **A kline Binance did not push** by 15 seconds after its close is read once from its REST (`engine/live_refetch.py`,

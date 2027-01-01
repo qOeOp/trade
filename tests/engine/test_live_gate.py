@@ -648,6 +648,35 @@ class GateTests(unittest.TestCase):
         self.assertEqual([row["socket"] for row in self.events() if row["event"] == "connection_lost"],
                          ["BINANCE user", "BINANCE user"])
 
+    def test_after_a_reconnect_a_bar_or_every_trading_contracts_mark_price_is_waited_for(self):
+        state, self.session.manifest["symbols"] = self.session.connection, [SYMBOL, "ETHUSDT", "SOLUSDT"]
+        observer, observe = SimpleNamespace(cache=Cache()), mock.patch.object(live_observation, "observe_account")
+        with mock.patch.object(live_connection.time, "monotonic", return_value=1000.0):
+            self.socket(SocketState.DISCONNECTED)
+            self.socket(SocketState.CONNECTED)
+        marks, state.last_compare = self.session.marks, 0.0
+        for marked, trading, expected in (
+                ({}, None, False),
+                ({SYMBOL: 1003.0, "ETHUSDT": 1003.0}, None, False),
+                ({SYMBOL: 1003.0, "ETHUSDT": 1003.0, "SOLUSDT": 999.0}, None, False),
+                ({SYMBOL: 1003.0, "ETHUSDT": 1003.0, "SOLUSDT": 1001.5}, None, False),  # perhaps queued before the drop
+                ({SYMBOL: 1003.0, "ETHUSDT": 1003.0, "SOLUSDT": 1003.0}, None, True),
+                ({SYMBOL: 1003.0, "ETHUSDT": 1003.0}, {SYMBOL, "ETHUSDT"}, True),
+                ({}, set(), False)):  # no contract trades: nothing shows that data comes
+            with self.subTest(marked=marked, trading=trading), observe as read:
+                marks.clear()
+                marks.update({symbol: (at, None) for symbol, at in marked.items()})
+                state.trading, state.last_compare, state.observation = None if trading is None else frozenset(trading), 0.0, None
+                self.assertEqual(live_connection.fed(self.session), expected)
+                live_connection.tick(self.session, observer, 1004.0)
+                self.assertEqual(read.called, expected)  # without them the first check waits
+                state.last_compare, state.observation = 0.0, None
+                live_connection.tick(self.session, observer, 1006.0)
+                self.assertTrue(read.called)  # but not for long
+        marks.clear()
+        state.trading, state.bar_since_reconnect = None, True
+        self.assertTrue(live_connection.fed(self.session))
+
     def test_a_contract_not_trading_is_read_every_minute_and_reopens_after_two_agreeing_reads(self):
         def read(status, observed_ns):
             snapshot = json.loads(json.dumps(self.snapshot))

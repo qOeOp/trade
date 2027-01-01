@@ -20,7 +20,9 @@ positions and the Observer can still stop.
 
 Entries reopen only when every socket is connected again and two comparisons of the venue (REST) with the native cache,
 COMPARE_SPACING_SECONDS apart, both agree: the strategy's positions and open orders, the account modes, nothing foreign,
-and a live bar received since the reconnect with no bar missing. Native reconciliation (open orders every 18 s,
+and no bar missing, with a live bar received since the reconnect or a mark price, which Binance pushes every second,
+from every contract that trades (fed; the owner, 2027-01-01; #6704): the next bar ends the wait of an entry decided on
+the one before it. Native reconciliation (open orders every 18 s,
 positions every 20 s) repairs what a reconnect's replay misses; two agreeing reads a cycle apart are the barrier rc7 does
 not provide. Orders at the venue the cache does not know are canceled at once with every order on the contract, and
 entries stay closed for the rest of the run, as they do after a missing bar. An order the cache knows may have changed
@@ -54,6 +56,8 @@ from engine.realtime import RENEW_AFTER_SECONDS, RENEW_SECONDS
 
 COMPARE_SPACING_SECONDS = 31  # while reads are answered, a native check of positions (20 s) and of open orders (18 s) falls between
 COMPARE_RETRY_SECONDS = 10
+MARK_QUEUE_SECONDS = 2  # a mark price handed on this soon after a reconnect may have come before the drop
+MARK_WAIT_SECONDS = 6  # the first comparison waits this long for the mark prices: without them it has to be made again
 PERIODIC_SECONDS = 300
 LOST_SECONDS = 60  # a socket down this long is a notice (design §3.7)
 HELD_SECONDS = 600  # entries held closed this long by a failing check is a notice (design §3.2.4)
@@ -551,7 +555,8 @@ def tick(session, observer, now: float) -> None:
     interval = live_settlement.pace(session) if session.settlement.awaited else \
         (COMPARE_RETRY_SECONDS if state.agreed is None or not checking else COMPARE_SPACING_SECONDS) \
         if checking or state.suspect else CONTRACT_SECONDS if state.halted else PERIODIC_SECONDS
-    if now - state.last_compare >= interval or not all(refused.flat for refused in session.refused_closes.values()):
+    unfed = state.reconnected is not None and now - state.reconnected < MARK_WAIT_SECONDS and not fed(session)
+    if now - state.last_compare >= interval and not unfed or not all(refused.flat for refused in session.refused_closes.values()):
         state.last_compare = now
         state.observation = live_observation.observe_account(session, "compare")
     elif not state.closed:
@@ -662,6 +667,23 @@ def missing_orders(session, cache, found: dict) -> None:
                 Strategy.query_order(session.owner(strategies[symbol]), order)
 
 
+def trades(session, symbol: str) -> bool:
+    """Whether Binance still sends prices of the contract, as far as its lists and reads have shown."""
+    state = session.connection
+    return not (symbol in state.halted or symbol in session.settlement.ended or
+                state.trading is not None and symbol not in state.trading)
+
+
+def fed(session) -> bool:
+    """The market's data came again since the last reconnect: a bar, or a mark price of every contract that trades."""
+    state = session.connection
+    if state.reconnected is None or state.bar_since_reconnect:
+        return True
+    symbols = [symbol for symbol in session.manifest["symbols"] if trades(session, symbol)]
+    return bool(symbols) and all(symbol in session.marks and session.marks[symbol][0] > state.reconnected + MARK_QUEUE_SECONDS
+                                 for symbol in symbols)
+
+
 def judge(session, cache, snapshot: dict) -> None:
     state = session.connection
     live_refused.settle_refused(session, cache, snapshot)
@@ -677,8 +699,8 @@ def judge(session, cache, snapshot: dict) -> None:
     settle_stale(state, found)
     missing_orders(session, cache, found)
     live_refused.unlisted_stops(session, cache, snapshot, found)
-    if state.reconnected is not None and not state.bar_since_reconnect:
-        found.setdefault("bars", []).append("no bar since the reconnect")
+    if not fed(session):
+        found.setdefault("bars", []).append("no bar since the reconnect, nor a mark price of every contract")
     rewarming = rewarm_pending(session, cache)
     checking = bool(state.closed) and set(state.closed) <= RECOVERABLE or rewarming
     observation = None
