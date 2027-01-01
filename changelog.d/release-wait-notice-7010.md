@@ -1,0 +1,1 @@
+- Fixed — Release: a tick that meets Live's account lock no longer clears the wait notice sent before it, so the next tick does not send the same one again (#7010).

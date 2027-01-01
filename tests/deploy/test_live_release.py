@@ -15,8 +15,10 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from deploy import release
 from deploy.live_configuration import CONTROL, EXECUTION, PASSPHRASE_MOUNT
 from deploy.live_host import LIVE, LiveHost
+from deploy.notices import Notices
 from deploy.release import Release, failure_summary
 from deploy.release_host import PULL_TIMEOUT_SECONDS, PULL_WAIT_SECONDS, RELEASE_MEMORY_MIB
 from deploy.release_host import FRONTEND, RUNTIME_REF, SERVICE_REF, SOURCE, WEB, Config
@@ -100,6 +102,30 @@ class PairedReleaseTests(unittest.TestCase):
         del paper.memory_available
         self.release.apply(PAIR)  # the next tick, once there is headroom
         self.assertEqual(self.host.disk, WEB + B)
+
+    def test_a_tick_that_meets_the_account_lock_leaves_the_wait_told_before_it(self):
+        """#7010: such a tick cleared the wait, so the next one told it again."""
+        sent: list[str] = []
+        notices = Notices(self.host.state, call=lambda token, method, body: sent.append(body["text"]), log=lambda line: None)
+        notices._token = lambda: ("token", 1)
+        paper = self.release.paper()
+        self.host.condition = Mock(return_value=None)
+        for owner in (True, False):  # the lock is met as the owner is asked, or only before the journal
+            sent.clear()
+            for state, told in (("low", 1), ("locked", 1), ("low", 1), ("busy", 1), ("low", 2)):  # a busy Live is an answer
+                fresh = Release(self.host, self.source, live=self.live, paper=paper)
+                with (patch.object(release, "Release", return_value=fresh), patch.object(release, "drift", return_value={}),
+                      patch.object(Notices, "watch"), patch.object(fresh, "tick", Mock(side_effect=lambda fresh=fresh: fresh.apply(PAIR) or False)),
+                      patch.object(self.live, "current", return_value=owner), self.host.lock.open() as lock,
+                      patch.object(paper.host, "memory_available", return_value=state != "low"),
+                      patch.object(self.host, "idle", "busy" if state == "busy" else self.host.idle)):
+                    if state == "locked":
+                        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+                    release.tick(self.host, notices)
+                with self.subTest(owner=owner, state=state):
+                    self.assertEqual((len(sent), self.host.disk), (told, WEB + A))
+            notices.observe("wait", {})
+            notices.send()
 
     def test_late_independent_cli_or_unknown_state_rolls_back_without_requiring_idle(self):
         self.host.on_warm = lambda name: name == WEB + B and setattr(self.host, "idle", "busy")
