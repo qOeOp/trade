@@ -132,7 +132,7 @@ class LiveClockTest(unittest.TestCase):
     def test_each_sample_brackets_the_venues_time_with_this_clock(self):
         now = [1_000_000_000]
 
-        def venue(_path):
+        def venue(_path, **_):
             now[0] += 100_000_000
             server = now[0] // 1_000_000
             now[0] += 50_000_000
@@ -489,7 +489,7 @@ class ReadOnlyVenueTest(unittest.TestCase):
 
 
 class ReadWeightTest(unittest.TestCase):
-    """Account reads weigh what Binance counts (#4225) and wait for 1 800 of its 2 400 a minute, beside the warm-up's half; an
+    """Account reads weigh what Binance counts (#4225) and wait for 1 650 of its 2 400 a minute, beside the warm-up's half; an
     observation weighs the same for any number of contracts, so pacing never holds it past its 30 s (#4682)."""
 
     SYMBOLS = [f"C{number}USDT" for number in range(100)]
@@ -565,13 +565,25 @@ class ReadWeightTest(unittest.TestCase):
         for _ in range(12):  # twelve entries on one bar close (#4682), each with its own account read, unpaced
             self.assertNotIn("commission", self.observe(client, symbols)["symbols"][symbols[0]])
         self.assertEqual(self.now, 0)
-        for _ in range(30):  # past 1 800 a minute the reads wait (their 30 s counts the wait: #4682's leftover case)
+        for _ in range(30):  # past 1 650 a minute the reads wait (their 30 s counts the wait: #4682's leftover case)
             client.snapshot(symbols)
         heaviest = max(sum(weight for at, _, weight in self.sent if begin <= at < begin + 60)
                        for begin, _, _ in self.sent)
-        self.assertLessEqual(heaviest, 1800)  # Binance's 2 400 per IP, without Nautilus's own reads (#6596)
+        self.assertLessEqual(heaviest, 1650)  # Binance's 2 400 per IP, without Nautilus's own reads (#6596)
         self.assertGreaterEqual(self.now, 60)  # the burst was spread, not sent at once
         self.assertNotIn("/fapi/v1/commissionRate", [path for _, path, _ in self.sent])
+
+    def test_the_brake_reads_at_once_though_entries_have_filled_their_minute(self):
+        """#6687: a position unread for a minute ends the run, so entries cannot take the room of a minute's brake reads."""
+        client = self.client()
+        while sum(weight for _, _, weight in self.sent) < 1650:
+            client.get("/fapi/v1/premiumIndex", symbol=self.SYMBOLS[0])
+        for _ in range(4):
+            client.wait_room(self.SYMBOLS, wallet=True)
+            client.wallet()
+        self.assertEqual(self.now, 0)
+        client.get("/fapi/v1/premiumIndex", symbol=self.SYMBOLS[0])
+        self.assertGreaterEqual(self.now, 60)
 
     def test_too_little_left_of_the_ips_minute_is_told_until_that_minute_ends(self):
         """Another run's reads and Nautilus's are in Binance's count alone, which each signed read reports (#6758)."""

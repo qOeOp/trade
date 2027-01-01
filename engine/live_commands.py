@@ -17,8 +17,8 @@ if TYPE_CHECKING:
     from engine.live_session import PendingEntry, Session
 
 
-# The account reads an entry takes at most while they keep finding something else. A read weighs about 120, so five are a third
-# of the 1 800 a minute the account reads have (engine.rest_pace.ACCOUNT_WEIGHT_PER_MINUTE); each waits for its room there.
+# The account reads an entry takes at most while they keep finding something else. A read weighs about 120, so five are over a third
+# of the 1 650 a minute the account reads have (engine.rest_pace.ACCOUNT_WEIGHT_PER_MINUTE); each waits for its room there.
 ENTRY_READS = 5
 DECISION_NS = 30 * 10**9  # half the shortest bar: entries decided on no bar this far apart are two decisions (waiting)
 

@@ -4,8 +4,8 @@ Binance limits an IP to 2 400 request weight a minute on ``fapi/v1`` and to 500 
 requests in 5 minutes (USDⓈ-M general info, "Limits"). A read waits until it fits half of each, over a sliding window,
 so another run on the same host keeps the rest: a warm-up of hundreds of contracts then spreads over minutes instead of
 drawing a ban (#4143). Live's account reads (engine.live_venue, #4225) are paced in the same weight budget, but up to
-ACCOUNT_WEIGHT_PER_MINUTE: an entry's or a connection's must answer within 30 s, so a warm-up's reads leave them at
-least 600.
+ACCOUNT_WEIGHT_PER_MINUTE (the brake's: BRAKE_WEIGHT_PER_MINUTE): an entry's or a connection's must answer within 30 s, so a
+warm-up's reads leave them at least 450.
 ``futures/data`` (engine.metrics) has 1 000 requests in 5 minutes, and all of them: every contract's row falls due at
 the same moment, so half would skip rows of runs Binance serves whole (reserve). The index klines (engine.index_read), as
 many at once but light, share the weight budget and start STARTS a second. engine.binance_ban still holds a host
@@ -23,12 +23,13 @@ WEIGHT_PER_MINUTE = 1200
 # (sent). The most of each in 60 seconds: its checks of open orders and positions (engine.live_node), 340, in the rarest minute
 # 375, also while reads fail; open orders read again as the user stream reconnects, 80, or 200 while those reads fail; the account
 # refresh every 60 seconds, 15 with repeats; the repeats of failed refreshes not counted here, 5 for each account read that
-# succeeds beside one, 70; cancels (a dropped stream withdraws every entry that rests), single orders and instruments, 1 each.
-# These hardly fall in one minute: 2 285 is the most measured, with Nautilus's reads failing and this module's not. With dozens of resting
-# entries besides, a model finds about 2 420 (#6687).
+# succeeds beside one, 65; cancels (a dropped stream withdraws every entry that rests), single orders and instruments, 1 each.
+# All of them in one minute, with the 10 an entry's refreshes may put past the limits below, leave 55 for the cancels (#6687). Not in
+# this sum: trades its position check reads (5 a contract that differs), and a second refresh for an entry's read that failed first.
 # Past 2 400 Binance refuses every request of the IP, closes and stops too (#6596), so an entry's read also waits for
 # what Binance has counted for the IP (engine.live_venue.BinanceReadOnly.crowded): other processes and all of these.
-ACCOUNT_WEIGHT_PER_MINUTE = 1800
+ACCOUNT_WEIGHT_PER_MINUTE = 1650
+BRAKE_WEIGHT_PER_MINUTE = 1680  # the drawdown brake's reads, 24 a minute if none fails: entries wait below it (#6687)
 FUNDING_PER_5_MINUTES = 250
 FUNDING_PATHS = ("/fapi/v1/fundingRate", "/fapi/v1/fundingInfo")
 FUTURES_DATA_PER_5_MINUTES = 1000
@@ -70,13 +71,13 @@ _spent: dict[str, collections.deque[tuple[float, int]]] = {}
 _lock = threading.Lock()
 
 
-def take(url: str, clock=None, sleep=None, *, account: bool = False) -> None:
-    """Wait until a read of `url` fits its budget, then count it; an `account` read fits ACCOUNT_WEIGHT_PER_MINUTE."""
+def take(url: str, clock=None, sleep=None, *, account: bool = False, brake: bool = False) -> None:
+    """Wait until a read of `url` fits its budget, then count it; an `account` read fits ACCOUNT_WEIGHT_PER_MINUTE, the brake's its own."""
     found = cost(url)
     if found is not None:
         budget, units, window, size = found
-        _wait(budget, units, window, ACCOUNT_WEIGHT_PER_MINUTE if account else size, clock or time.monotonic,
-              sleep or time.sleep, count=True)
+        size = BRAKE_WEIGHT_PER_MINUTE if brake else ACCOUNT_WEIGHT_PER_MINUTE if account else size
+        _wait(budget, units, window, size, clock or time.monotonic, sleep or time.sleep, count=True)
 
 
 def sent(url: str) -> None:
@@ -93,12 +94,12 @@ def spent(origin: str, since: float) -> int:
         return sum(units for at, units in _spent.get(f"{urllib.parse.urlsplit(origin).netloc} weight", ()) if at >= since)
 
 
-def room(origin: str, units: int, clock=None, sleep=None, *, account: bool = True,
+def room(origin: str, units: int, clock=None, sleep=None, *, account: bool = True, brake: bool = False,
          stopped=lambda: False) -> None:
     """Wait until `origin`'s weight budget has `units` free (all of it, for more), without counting them. For account
     reads: the reads of one account observation then wait before the first one, not between them. Else for the reads
     that must all be answered in one minute (engine.warmup_read.start). Once `stopped` it waits no longer."""
-    size = ACCOUNT_WEIGHT_PER_MINUTE if account else WEIGHT_PER_MINUTE
+    size = BRAKE_WEIGHT_PER_MINUTE if brake else ACCOUNT_WEIGHT_PER_MINUTE if account else WEIGHT_PER_MINUTE
     _wait(f"{urllib.parse.urlsplit(origin).netloc} weight", min(units, size), 60.0, size, clock or time.monotonic,
           sleep or time.sleep, count=False, stopped=stopped)
 

@@ -39,7 +39,7 @@ from engine.warmup_venue import POOL, SETTLE_NS
 HANDED = 4  # klines in the Catalog and requested at a time: rc7 lists all of it for every request (engine.warmup_venue.Turns)
 
 USED_HEADER = "X-MBX-USED-WEIGHT-1M"  # on every successful answer: the IP's weight in Binance's current minute, of 2 400
-USED = 1400  # these reads take it no further: the rest is for the account's reads (770 beside 1 030 klines) and Nautilus's own
+USED = 1400  # these reads take it no further: the rest is for the account's reads (620 beside 1 030 klines) and Nautilus's own
 
 
 class Pace:

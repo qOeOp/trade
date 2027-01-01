@@ -19,7 +19,7 @@ is in `live/README.md`.
   only with more than 601 s still left after its account check, else denies it. Entries decided at one
   bar's close leave 3 about every 2.5 s if each fill's stop is submitted in the fill's callback; those
   decided on no bar, or behind a fill whose stop is not submitted yet, leave one by one, about
-  14 a minute. Many entries need a longer life. Binance may end the order early or late and report
+  13 a minute. Many entries need a longer life. Binance may end the order early or late and report
   `CANCELED`: handle the end as a cancel.
 - Size from USDT equity, never a fixed USDT amount; each multiple (x1, x2) is its own version,
   scaling only the notional limit. Live measures the 3-times limit also against the account's USDT

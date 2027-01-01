@@ -121,12 +121,12 @@ class BinanceReadOnly:
         self.opener = urllib.request.build_opener(_NoRedirect(), urllib.request.ProxyHandler(proxy))
         self.commission: dict[str, dict] = {}  # each contract's, read once a process (snapshot)
 
-    def get(self, path: str, **params):
+    def get(self, path: str, *, brake: bool = False, **params):
         if path not in self.PUBLIC | self.PRIVATE:
             raise Refusal("LIVE_READ_PATH", "the account observer only accepts declared GET endpoints")
-        return self._read(path, params)
+        return self._read(path, params, brake)
 
-    def _read(self, path: str, params: dict):
+    def _read(self, path: str, params: dict, brake: bool = False):
         failure = "not sent: a ban's end is past the retry limit"
         for attempt in range(1, READ_ATTEMPTS + 1):
             if (banned := binance_ban.left(self.origin)) > RETRY_AFTER_LIMIT_SECONDS:
@@ -134,7 +134,7 @@ class BinanceReadOnly:
             if banned:
                 time.sleep(banned)
             try:
-                return self._get_once(path, params)
+                return self._get_once(path, params, brake)
             except _Passing as passing:
                 failure = str(passing)
                 self.failures += 1
@@ -142,14 +142,14 @@ class BinanceReadOnly:
                     time.sleep(attempt)
         raise Refusal("LIVE_ACCOUNT_UNAVAILABLE", f"Binance GET {path} {failure}")
 
-    def _get_once(self, path: str, params: dict):
+    def _get_once(self, path: str, params: dict, brake: bool = False):
         """One signed (when private) GET; a failure worth another attempt raises _Passing."""
         headers = {}
         # Binance's weight of the read, within its minute; before the venue's time a signed read carries
-        rest_pace.take(self.origin + path + "?" + urllib.parse.urlencode(params), account=True)
+        rest_pace.take(self.origin + path + "?" + urllib.parse.urlencode(params), account=True, brake=brake)
         private = path in self.PRIVATE | self.ORDER
         if private:
-            params = {**params, "timestamp": self.server_time(), "recvWindow": 5000}
+            params = {**params, "timestamp": self.server_time(brake=brake), "recvWindow": 5000}
             headers["X-MBX-APIKEY"] = self.credentials.api_key
         query = urllib.parse.urlencode(params)
         if private:
@@ -196,10 +196,10 @@ class BinanceReadOnly:
                 return False
         return True
 
-    def server_time(self):
+    def server_time(self, *, brake: bool = False):
         """The venue's time. An answer that carries none (an error object sent with HTTP 200) is an incomplete
         response, a refusal like every other unusable read, not a KeyError the callers do not expect."""
-        answer = self.get(self.TIME)
+        answer = self.get(self.TIME, brake=brake)
         try:
             self.resets = time.monotonic() + 60 - answer["serverTime"] % 60_000 / 1000
             return answer["serverTime"]
@@ -218,10 +218,11 @@ class BinanceReadOnly:
             samples.append({"sent_ns": sent_ns, "server_ms": server_ms, "received_ns": time.time_ns()})
         return samples
 
-    def wallet(self) -> dict:
-        """The account alone: all the drawdown brake reads, so it pays for no order or per-contract read (#3982)."""
+    def wallet(self, *, brake: bool = True) -> dict:
+        """The account alone: all the drawdown `brake` reads, so it pays for no order or per-contract read (#3982); else a
+        snapshot's first read."""
         return {**moment(), "credential_binding": self.credentials.binding,
-                "account": self.get("/fapi/v2/account")}
+                "account": self.get("/fapi/v2/account", brake=brake)}
 
     def weight(self, symbols: list[str], *, fees: bool = False, wallet: bool = False, settlements: int = 0) -> int:
         """Binance's weight of a snapshot's reads (of wallet()'s, with `wallet`; and of `settlements` contracts' orders
@@ -242,7 +243,7 @@ class BinanceReadOnly:
         """Wait until Binance's minute has room for an observation's reads (engine.live_observation): a snapshot's, or
         wallet()'s, clock()'s three with `clock`, and holds_none's for `orders` (each two signed reads, one of 5). Its reads then wait no more."""
         rest_pace.room(self.origin, self.weight(symbols, fees=fees, wallet=wallet, settlements=settlements)
-                       + 3 * clock + 8 * orders)
+                       + 3 * clock + 8 * orders, brake=wallet)
 
     def heard(self, used: int) -> None:
         """Keep the weight Binance reports, and judge by it whether this run is alone on its IP (#6758)."""
@@ -277,7 +278,7 @@ class BinanceReadOnly:
             self.commission[symbol] = self.get("/fapi/v1/commissionRate", symbol=symbol)
         if unread:  # many contracts' commissions take minutes and may have left no room for the account
             rest_pace.room(self.origin, self.weight(symbols))
-        snapshot = self.wallet()
+        snapshot = self.wallet(brake=False)
         config = self.get("/fapi/v1/accountConfig")
         # Conditional orders, then orders, then positions: whatever triggers or fills between two reads shows up
         # in the later one, so an account that was not flat can never read as flat.

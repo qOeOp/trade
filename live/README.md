@@ -184,7 +184,7 @@ limit entry's price still bounds it.
 **GTD.** Binance keeps an expiry to the second and refuses one less than 600 seconds ahead. The order rules require a whole
 second at least 605 seconds after the strategy submits it, on all three paths; Live sends it only with more than 601 seconds
 left by Binance's clock, one for its way there, so the other 4 are the account check's. Entries decided on no bar are sent one
-after another, about 14 a minute, and those of one close 3 about every 2.5 seconds; one that has 601 seconds or less left before its turn is denied natively, never sent, and the run goes on (`entry_denied`,
+after another, about 13 a minute, and those of one close 3 about every 2.5 seconds; one that has 601 seconds or less left before its turn is denied natively, never sent, and the run goes on (`entry_denied`,
 `entry_hold_expired`): give the entries of many contracts a longer life. The order can end up to a second early, or late in
 extreme markets, and may come back `CANCELED`, not `EXPIRED`. A stop placed GTD (a STOP_LIMIT) stops protecting when it ends.
 
@@ -470,7 +470,7 @@ Binance ban that also refuses the deletion of the listen key still ends the run 
 | any other start of an armed run | refused `LIVE_COLD_RESTART` |
 
 A start again reads the account first and checks the clock. On a flat account it then reads every contract's commission, which
-takes minutes with 75 contracts or more, and the account once more. It checks the account modes (`resuming`), builds the source,
+takes minutes with 68 contracts or more, and the account once more. It checks the account modes (`resuming`), builds the source,
 warms up and trades. One that holds or finishes a stop reads no commission.
 With anything open it **holds** (`resuming` with `held`): no source, no entries, the account read every 30 seconds (sooner while a settlement is awaited) until it is
 flat (its stops, or a close at Binance); then that start ends (`venue_flat_while_held`, exit 3) and the next one trades. STOP
