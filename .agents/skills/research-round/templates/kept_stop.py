@@ -7,10 +7,11 @@ position or its stop may have changed:
     on_order_accepted, on_order_canceled       `self.cache.position_id(event.client_order_id)`; on a cancel, first
                                                `self.stop_cancels.discard(event.client_order_id)`
     on_bar, each one-minute bar                every open position but those `close_passed_stops` returns
-In on_order_cancel_rejected only discard: the next one-minute bar looks again. A target that must hold the position's
+In on_order_cancel_rejected only discard: the next one-minute bar looks again. `submit_stop` sends a reduce-only IOC or market
+order for the position instead when the trigger is already passed, as on_order_rejected and on_order_denied do for a stop. A target that must hold the position's
 size is kept the same way, by its own tag."""
 
-from nautilus_trader.model import OrderType
+from nautilus_trader.model import OrderType, TimeInForce
 
 
 class KeptStop:
@@ -24,8 +25,10 @@ class KeptStop:
         if position is None or position.is_closed:
             self.stop_replaced.pop(position_id, None)
             return
-        stops = [order for order in self.position_orders(position_id)
-                 if order.is_reduce_only and order.order_type in self.STOP_TYPES and not order.is_closed]
+        orders = [order for order in self.position_orders(position_id) if order.is_reduce_only and not order.is_closed]
+        if any(order.order_type == OrderType.MARKET or order.time_in_force in (TimeInForce.IOC, TimeInForce.FOK) for order in orders):
+            return  # a close is on its way: beside it a stop, or a second close, would be too much
+        stops = [order for order in orders if order.order_type in self.STOP_TYPES]
         if not stops:
             self.submit_stop(position)
             return
@@ -44,6 +47,6 @@ class KeptStop:
             self.cancel_order(stop.client_order_id)
 
     def submit_stop(self, position):
-        """The source's own: one reduce-only stop for `position.quantity` on the closing side, with its tags and
-        `position_id=position.id`."""
+        """The source's own: one reduce-only stop for `position.quantity` on the closing side (the close above when its
+        trigger is passed), with its tags and `position_id=position.id`."""
         raise NotImplementedError

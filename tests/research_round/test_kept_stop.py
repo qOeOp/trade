@@ -4,11 +4,11 @@ tests/live_loopback/test_kept_stop.py."""
 import unittest
 from unittest import mock
 
-from nautilus_trader.model import OrderSide, OrderType, Price, Quantity
+from nautilus_trader.model import OrderSide, OrderType, Price, Quantity, TimeInForce
 
 from engine.run import ACCOUNT_CONTRACT
 from tests.engine.test_fill_model import INSTRUMENT_ID
-from tests.engine.test_nautilus_behaviour import RISING, Script, replay
+from tests.engine.test_nautilus_behaviour import RISING, Script, on_second_bar, replay
 from tests.helpers import load_script
 
 TEMPLATES = ".agents/skills/research-round/templates/"
@@ -48,7 +48,38 @@ class Keeper(KeptStop, PassedStop, Script):
         self.ended = [str(order.init_event.quantity) for order in stops], str(self.open_position().quantity)
 
 
+class Closer(Keeper):
+    """Its stop's trigger is passed already, so it closes instead."""
+
+    def submit_stop(self, position):
+        self.submit_order(self.order_factory.limit(INSTRUMENT_ID, OrderSide.SELL, position.quantity, Price.from_str("99.00"),
+                                                   time_in_force=TimeInForce.IOC, reduce_only=True), position_id=position.id)
+
+    def on_stop(self):
+        pass
+
+
 class KeptStopReplayTests(unittest.TestCase):
+    def test_a_close_sent_instead_of_a_stop_is_sent_once(self):
+        entry = on_second_bar(lambda factory: factory.limit(INSTRUMENT_ID, OrderSide.BUY, Quantity.from_str("1.000"),
+                                                            Price.from_str("101.50")))
+        _, orders, source = replay(entry, script=Closer, volume=RISING)
+        self.assertEqual((orders, source.denied), ([("LIMIT", "FILLED", "1.000")] * 2, []))
+
+    def test_after_a_partial_exit_the_stop_is_cut_only_beside_another_position_on_its_side(self):
+        for beside in (False, True):
+            def act(source, count):
+                if count == 2 or count == 3 and beside:
+                    source.submit_order(source.order_factory.market(INSTRUMENT_ID, OrderSide.BUY, Quantity.from_str("2.000")))
+                elif count == 4:
+                    position = min(source.cache.positions_open(), key=lambda found: found.ts_opened)
+                    source.submit_order(source.order_factory.market(INSTRUMENT_ID, OrderSide.SELL, Quantity.from_str("1.500"),
+                                                                    reduce_only=True), position_id=position.id)
+
+            with self.subTest(beside=beside):
+                _, _, source = replay(act, script=Keeper, volume=RISING)
+                self.assertEqual((sorted(source.ended[0]), source.denied), (["0.500", "2.000"] if beside else ["2.000"], []))
+
     def test_the_stop_sent_last_has_the_positions_size_and_nothing_is_denied(self):
         """Also where each command fills the resting entry again at one instant, as under quotes execution: 400 fills, and a
         denied stop, came of one replacement a fill (#5209)."""

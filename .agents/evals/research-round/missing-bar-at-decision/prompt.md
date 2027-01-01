@@ -5,7 +5,7 @@ max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
 ---
 
-候选 `pool-rank@4` 每 3 天在 UTC 00:00 换仓。源码的主要部分：
+候选 `pool-rank@4` 每 3 天在 UTC 00:05 换仓，用当天 00:00 收盘的日线。源码的主要部分：
 
 ```python
 def on_bar(self, bar):
@@ -14,7 +14,7 @@ def on_bar(self, bar):
         return
     minute = (bar.ts_event + 10**6) // MINUTE_NS
     day = minute // 1440
-    if minute % 1440 == 0 and day % 3 == 0:
+    if minute % 1440 == 5 and day % 3 == 0:
         targets = self.rank()          # 先看 BTC 的 20 日均线定方向，再按 10 日收益给全池排名，取前 8 个
         held = self.open_position()
         if held is not None and self.instrument_id not in targets:

@@ -130,7 +130,7 @@ ratios, the premium index or the index price; [live-candidate.md](live-candidate
   after a partial exit: Binance would
   fill the rest out of that other position. An entry often fills in several parts at one timestamp, faster than a
   stop's round trip, and no replay shows it, so copy [kept_stop.py](../templates/kept_stop.py): one replacement at a
-  time and at most one per `clock.timestamp_ns()` (never per fill's `ts_event`, which would leave the later parts bare),
+  time, in a replay at most one per `clock.timestamp_ns()` (never per fill's `ts_event`, which would leave the later parts bare),
   and another look at the size when a stop is accepted, on each fill and on every one-minute bar, after a refused
   cancel too. One per fill runs into the order limit (Binance's 300 in 10 s, in replay, Paper and Live), which denies one
   (`RATE_LIMIT_EXCEEDED`). A target that should hold the whole position is resized the same way. Under
