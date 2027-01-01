@@ -250,9 +250,9 @@ class Session:
 
     def settle_storage(self) -> bool:
         """check_storage once a late answer has come: for a claim that rests on what the native cache kept."""
-        while (kept := self.check_storage()) and self.persistence_late:
+        while self.check_storage() and self.persistence_late:
             time.sleep(0.05)
-        return kept
+        return not (self.persistence_failed or self.journal_failed)
 
     def observe_stop_intent(self) -> bool:
         """Apply operator intent at dispatch/submission, without waiting for a timer."""
