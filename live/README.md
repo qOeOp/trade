@@ -124,7 +124,7 @@ usable server time is an incomplete one (below); one whose read finds its contra
 (`contract_status`). One left too little time by its expiry or its hold is denied alone as well (`entry_hold_expired`; GTD, below).
 No order is sent again, no order event is fabricated and no dispatch queue persisted.
 
-Four more are denied alone, and you get a notice (at most one a minute for each cause): the strategy misses the entry, so long and
+Six more are denied alone, and you get a notice (at most one a minute for each cause): the strategy misses the entry, so long and
 short may be uneven for a time.
 
 - `entry_account_incomplete`: Binance's answer to the entry's account read was incomplete (`LIVE_ACCOUNT_RESPONSE`).
@@ -140,6 +140,13 @@ short may be uneven for a time.
   `OrderRejected`). The reason is in `reason`. Another entry the source sends in answer goes through the same checks. A
   stop or a close refused so still ends the run. So does a stop order that enters (STOP_MARKET, STOP_LIMIT) once it has triggered:
   Binance checks its margin only then, and what reaches the run (`REJECTED`) does not say why.
+- `entry_trigger_passed`, `entry_would_trade`: the price moved in the seconds before the order reached Binance, past the trigger of a
+  stop entry (`-2021`, `-4142`) or so far that a post-only entry would trade at once (`-5022`). The source gets `OrderRejected`. A
+  stop of a position refused so still ends the run, and so does a refusal of which only `REJECTED` is known. **A replay differs**: it
+  fills such a stop entry, at once when its trigger is passed as it is submitted and else in the bar that reaches it, and it holds
+  such a post-only entry until its price is met. `live compare` names the difference `entry_gate`. If the replay's never fills,
+  the two agree on that entry, and a trade the source then makes in one of them alone stays `unexplained`. A post-only entry that
+  would trade as it is submitted is rejected in a replay too, and fails it.
 
 An entry whose own account read fails within its 30 seconds (`LIVE_ACCOUNT_UNAVAILABLE`: Binance answers an HTTP error or
 refuses the connection; a 5xx, a 429 or a lost connection is tried three times), or has not ended by then
@@ -196,7 +203,7 @@ claim hostile-code isolation for the source.
 
 ### Entries denied alone
 
-Each is denied natively and never sent, but for one Binance refuses (`entry_margin_insufficient`); its source is told (`OrderDenied`), and the run goes on. `entry_denied` names it in `detail`:
+Each is denied natively and never sent, but for one Binance refuses (`entry_margin_insufficient`, `entry_trigger_passed`, `entry_would_trade`); its source is told (`OrderDenied`), and the run goes on. `entry_denied` names it in `detail`:
 
 | Detail | When |
 |---|---|
@@ -205,6 +212,8 @@ Each is denied natively and never sent, but for one Binance refuses (`entry_marg
 | `entry_position_smaller` | Binance holds less of the run's positions than the native cache |
 | `entry_equity_fell` | the open positions' loss since its submit took it past 3 times equity |
 | `entry_margin_insufficient` | the free margin does not cover it: Nautilus denied it, or Binance refused it (`-2019`; its source gets `OrderRejected`) |
+| `entry_trigger_passed` | Binance refused a stop entry, since the price had passed its trigger (`-2021`, `-4142`; `OrderRejected`) |
+| `entry_would_trade` | Binance refused a post-only entry, since it would have traded at once (`-5022`; `OrderRejected`) |
 | `entry_clock_skew` | its account read found only the clock over its limit |
 | `entry_hold_expired` | too little time was left for it: by its GTD expiry, by its 60 seconds, or because Redis kept answering late |
 | `entry_hold_bar` | it was held, and another bar of the type it was decided on came |
@@ -226,7 +235,7 @@ entry gate; reductions, cancels and closes go on over REST, and exchange stops s
 | While the gate is closed | What happens |
 |---|---|
 | a working entry | one native cancel; it can still fill if the cancel loses the race, and its source protects it as usual |
-| an entry submitted or still waiting for its account check | held unsent (`entry_held`). It is sent once, unchanged, if the gate reopens within 60 seconds of its decision (for GTD, with more than 601 seconds left) and before the source receives another bar of the type it decided on (`entry_released`). Otherwise it alone is denied natively, before that bar reaches the source, and the run goes on (`entry_denied`, `entry_hold_expired` or `entry_hold_bar`). Reopening takes a bar and 31 seconds, so a drop just after a decision usually costs the entries still waiting; a source that enters only at a rebalance is without them until the next |
+| an entry submitted or still waiting for its account check | held unsent (`entry_held`). It is sent once, unchanged, if the gate reopens within 60 seconds of its decision (for GTD, with more than 601 seconds left) and before the source receives another bar of the type it decided on (`entry_released`). Otherwise it alone is denied natively, before that bar reaches the source, and the run goes on (`entry_denied`, `entry_hold_expired` or `entry_hold_bar`). Reopening takes about 40 seconds, so a drop of a few seconds just after a decision usually still lets them go; those that do not get out before the next bar are lost, and a source that enters only at a rebalance is without them until the next |
 | a held entry its source cancels | never sent; the run goes on |
 | an entry submitted during the source's own market exit | denied natively (`entry_during_market_exit`); the run goes on |
 | the gate closed for a reason no check clears | entries are refused at once, held ones included, and the run ends, except after a missing bar or for a contract not trading (below) |
@@ -234,10 +243,12 @@ entry gate; reductions, cancels and closes go on over REST, and exchange stops s
 
 **Reopening** needs every socket back, two comparisons of a REST read with the native cache at least 30 seconds apart that
 both agree (each instance's positions per side and open orders by venue ID, the account modes, nothing on a symbol outside the
-run) and a live bar since the reconnect. The comparison also runs every five minutes while entries are open; two disagreeing
-reads in a row close them, or three when the first two are about different contracts only (after such two, an agreeing read is
-followed by another ten seconds later, not five minutes). Orders at Binance the cache does not know are canceled with every
-order on their contract, and entries then stay closed for the run, as after changed account modes.
+run), and a live bar since the reconnect or, while no kline due by then is missing, a mark price since it from every contract
+that trades. The entries so sent were decided on bars received before the drop; whether the next ones come is not known yet.
+The comparison also runs every five minutes while entries are open; two disagreeing reads in a row close them, or three when
+the first two are about different contracts only (after such two, an agreeing read is followed by another ten seconds later,
+not five minutes). Orders at Binance the cache does not know are canceled with every order on their contract, and entries
+then stay closed for the run, as after changed account modes.
 
 **A kline Binance did not push** by 15 seconds after its close is read once from its REST (`engine/live_refetch.py`,
 `klines_fetched` with the bar types read and those `unread`) and reaches the source in the same order as a pushed one, with its
@@ -266,7 +277,8 @@ entries and those waiting to be sent are denied natively, exits go on. The sourc
 
 While nothing is open, a connection older than 23 hours is renewed natively (`reconnect_socket`). `live compare` attributes
 what the gate delayed, withdrew or denied to the cause `entry_gate`
-([entry hold](../docs/plans/live-entry-hold-20261113.zh.md)). A socket down for a minute, a check not passed in ten, entries
+([entry hold](../docs/plans/live-entry-hold-20261113.zh.md)). A socket down for a minute, a check not passed in ten, ten minutes of comparisons without a usable read
+(`account_unread`, then `account_read`), entries
 closed for the run, for a missing bar or for a contract, and the reopening are Telegram notices. No custom reconciliation
 engine or second trading client is used.
 
@@ -358,7 +370,7 @@ protective orders until flat.
 without the 120-second bound.
 
 **A native rejection or denial fails the run** through the STOP path (`native_order_failure`), but for the entries the gate
-itself denies, an entry short of margin (`entry_margin_insufficient`) and a source's own close with nothing left to close (`engine/live_refused.py`): its stop or target filled while
+itself denies, an entry refused for its margin or the price ([Entries denied alone](#entries-denied-alone)) and a source's own close with nothing left to close (`engine/live_refused.py`): its stop or target filled while
 a reduce-only market or limit order that names the position was on its way, and Binance refuses that order (-2022) or Nautilus denies it
 (`REDUCE_ONLY_WOULD_INCREASE_POSITION`). The run journals `close_refused`, sends no entry (one that
 expires too soon for the wait is denied alone) and reads the account as
@@ -392,7 +404,7 @@ stops and fails the run too, without such a row.
 | `source_not_running` | yes | the source stopped, faulted or degraded by itself |
 | `warmup_failed` | yes | the warm-up failed and is not tried again |
 | `entry_admission_failed` | yes | an entry was refused, not denied alone |
-| `native_order_failure` | yes | Binance rejected or Nautilus denied an order, but not an entry short of margin |
+| `native_order_failure` | yes | Binance rejected or Nautilus denied an order, but not an entry denied alone |
 | `native_event_encoding` | yes | a native event could not be journaled |
 | `submission_unresolved` | yes | an order stayed unanswered for 120 seconds |
 | `protection_missing` | yes | a position was without stop coverage for 90 seconds |
@@ -443,7 +455,8 @@ A held start checks what protects the positions it inherited (`engine/live_held.
 at Binance that close it must hold at least the position's quantity. It journals `held_covered`, or `held_uncovered` with the
 `positions` short of stops and the `entries` still working, and withdraws the entry orders it inherited, again every 5 seconds
 while one stays open (`entry_cancel_requested`). **The check tells; it does not act**: a held start places no stop and closes
-nothing, and the drawdown brake does not run while it holds. A native rejection or denial of an inherited order fails the run.
+nothing, and the drawdown brake does not run while it holds. Three reads in a row that fail or come without the account
+are told as an answer that could not be read (`unreadable`, with the `code`), at most once an hour unless twenty in a row fail; the next one that shows something open says again what it found. A native rejection or denial of an inherited order fails the run.
 The Live page and Telegram tell each of these steps, a position with no stop in its own words.
 
 ## Reconciliation and custody

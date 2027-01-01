@@ -31,6 +31,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 import time
 import uuid
 
@@ -45,7 +46,7 @@ from engine import paper_checkpoint as checkpoint, signals
 from runtime.container import host_memory as _meminfo
 from paper import preparation
 from paper.memory import (BUDGET_DEFAULT, EGRESS_MEMORY, budget, live_reserve, mib, shortfall)
-from paper.recovery import bind, bound_terms, identity as recovery_identity, launched, operation, require_held, serialized
+from paper.recovery import PREPARING, bind, bound_terms, identity as recovery_identity, launched, operation, require_held, serialized
 
 
 # A runner's CPU limit, not a reservation: CPU is not admitted. A pool's warm-up must finish within 45 or 55 s of T; with 0.5
@@ -335,6 +336,14 @@ def _state(name: str) -> dict | None:
     return json.loads(found.stdout) if found.returncode == 0 else None
 
 
+def recovery_checks() -> list[str]:
+    """The containers of the recovery checks run from this temporary directory: each is kept until the command that runs it
+    removes it."""
+    found = _checked("ps", "--all", "--filter", f"label={container.OWNER}={os.path.realpath(tempfile.gettempdir())}",
+                     "--format", "{{.Names}}")
+    return [name for name in found.split() if name.startswith(preparation.STAGE)]
+
+
 def restart_egress(profile: db.LedgerProfile) -> dict[int, str]:
     """Start the egress proxy of each run whose runner runs without it, and say how each start went: nothing else would,
     and the run gets no data until then (#6736). Docker's own restart policy is refused to a run's containers
@@ -382,14 +391,14 @@ def _collect(profile: db.LedgerProfile, paper_id: int) -> None:
     shutil.rmtree(run_dir(profile, paper_id), ignore_errors=True)
 
 
-@serialized
 def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: str, symbols: list[str] | None,
           runtime: str | None, duration_seconds: int | None = None,
           op_id: str | None = None, *, research: db.LedgerProfile, research_at: str | None = None,
           leverage: str = ACCOUNT_CONTRACT["default_leverage"], pool: bool = False) -> dict:
     """paper start: copy a published candidate's source from the research ledger `research` (at `research_at`,
     default its head), declare one run of it at a Binance leverage on the contracts prepare() chooses, once it has
-    checked them, and start its containers."""
+    checked them, and start its containers. The preparation, which takes as long as the recovery check does, holds a
+    lock of its own, so other runs are stopped, sealed and resumed meanwhile (#6902)."""
     leverage = preparation.leverage_given(leverage)
     if duration_seconds is not None and duration_seconds < 1:
         raise refuse("USAGE_ERROR", "--duration-seconds must be positive")
@@ -399,10 +408,23 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
         return prior
     # Every refusal that needs no write comes before the source copy, so a refused start leaves the Paper
     # database as it was (write_status not_written is then true).
-    room = Room(profile, candidate)
-    identity, given = preparation.prepare(market, at, candidate, symbols, runtime, room, research=research,
-                              research_at=research_at, leverage=leverage, pool=pool)
-    return _launch(profile, identity, given, op_id, duration_seconds)
+    with operation(profile, PREPARING):
+        identity, given = preparation.prepare(market, at, candidate, symbols, runtime, Room(profile, candidate), research=research,
+                                              research_at=research_at, leverage=leverage, pool=pool)
+        return _admitted(profile, identity, given, op_id, asked, symbols)
+
+
+@serialized
+def _admitted(profile: db.LedgerProfile, identity: dict, given: dict, op_id: str | None, asked: dict,
+              symbols: list[str] | None) -> dict:
+    """Launch what start prepared, once what the preparation asked of this host without the lifecycle lock still holds: the operation
+    is not declared, its source does not run, and its memory fits."""
+    if prior := _declared(profile, op_id, asked, symbols):
+        return prior
+    room = Room(profile, given["candidate"])
+    room.source(given["source_sha256"])
+    room.memory(preparation.reservation(given))
+    return _launch(profile, identity, given, op_id, asked["duration_seconds"])
 
 
 def _declared(profile: db.LedgerProfile, op_id: str | None, asked: dict, symbols: list[str] | None) -> dict | None:

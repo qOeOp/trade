@@ -126,13 +126,14 @@ ratios, the premium index or the index price; [live-candidate.md](live-candidate
   `init_event.quantity` less its `filled_qty`: Binance resizes nothing, while the replay's and Paper's venue
   grows or shrinks a working reduce-only order to its position after each fill, which its `quantity` and
   `leaves_qty` then show, so a check reading them replaces nothing there that Live must. Replace a stop
-  that holds less than its position (check on its `OrderAccepted` and on later fills), and, while
-  another position is open on its side, one that holds more, as after a partial exit: Binance would
-  fill the rest out of that other position. Replace it at most
-  once per timestamp, leaving a
-  shortfall to the next one-minute bar: a replacement per fill sends orders for every part an entry
-  fills in, and across contracts they count against the order limit (Binance's 300 in 10 s, in
-  replay, Paper and Live), which denies one (`RATE_LIMIT_EXCEEDED`). Under
+  that holds less than its position, and, while another position is open on its side, one that holds more, as
+  after a partial exit: Binance would
+  fill the rest out of that other position. An entry often fills in several parts at one timestamp, faster than a
+  stop's round trip, and no replay shows it, so copy [kept_stop.py](../templates/kept_stop.py): one replacement at a
+  time, in a replay at most one per `clock.timestamp_ns()` (never per fill's `ts_event`, which would leave the later parts bare),
+  and another look at the size when a stop is accepted, on each fill and on every one-minute bar, after a refused
+  cancel too. One per fill runs into the order limit (Binance's 300 in 10 s, in replay, Paper and Live), which denies one
+  (`RATE_LIMIT_EXCEEDED`). A target that should hold the whole position is resized the same way. Under
   `bars`, market orders sent at one timestamp share the bar's close level (a quarter of its volume):
   one finding it all taken is REJECTED, which fails the run, where Binance would fill it. Close and
   reverse with one order for the net quantity, or send the second order on the next bar. To move or

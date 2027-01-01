@@ -13,6 +13,27 @@
   `clock.timestamp_ns()` is the wall clock, so `now + 300 s` lands on either side of the bar it
   means: count a deadline from a bar's `ts_event`. Act on it in `on_bar`, on the first one-minute bar whose
   `ts_event` reaches it (in replay and Paper its fills are in by then); a source that ever set a timer cannot be resumed on Paper.
+- A bar can fail to come: the archive lacks it, or a push was lost (Paper and Live wait a minute for a kline, then go on
+  without it). The source is not told and has to look:
+  - A decision is due on the first one-minute bar that reaches its time, never on the one whose minute equals it: without
+    that bar the contract misses every exit until the next decision. Save the last decision made (`on_save`). A late
+    entry may lapse; a late exit still goes out.
+  - Before a ranking or a signal exit, set apart each contract that has no kline ending at the decision's close. It is
+    unknown, not unselected: no entry and no `exit:signal`, while its stop, timed and universe exits go on. Without the
+    contract the others are judged by (a benchmark), all are unknown. The header says what ends a position that stays unknown.
+
+  ```python
+  # OFFSET_NS: the decision's delay after its close, a minute or more: the klines of that close come after its minute bar
+  at = bar.ts_event + 10**6 - self.OFFSET_NS
+  if self.decided is None:
+      self.decided = (at - 60 * 10**9) // self.PERIOD_NS
+  if at // self.PERIOD_NS > self.decided:
+      self.decided = at // self.PERIOD_NS
+      self.decide(self.decided * self.PERIOD_NS, bar)
+  # in decide(close_ns, bar), with history = {contract: its klines, oldest first}; a late decision can hold newer ones:
+  history = {name: [row for row in rows if row.ts_event < close_ns] for name, rows in history.items()}
+  known = {name for name, rows in history.items() if rows and rows[-1].ts_event + 10**6 == close_ns}
+  ```
 - Every input used to decide whether, how much or at what price to submit (signals, quantity
   inputs, specification-check prices, equity and account state included) must come from a
   completed event strictly earlier than submission; in replay a timestamp's MARK arrives before its

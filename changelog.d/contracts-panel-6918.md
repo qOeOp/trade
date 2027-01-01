@@ -1,0 +1,1 @@
+- Changed — IDE: a run's contracts are one short line, such as "513 contracts · this month's pool", that opens a panel with a search box and even columns; the Live launch and Run paper choose contracts in that panel. Up to three contracts are still printed by name (#6918).

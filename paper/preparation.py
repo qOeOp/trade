@@ -14,6 +14,7 @@ from engine.config import Refusal as RuntimeRefusal, leverage_of
 from ledger import db, paper as records, strategies
 from market.universe import offered, outside, selection
 from paper.memory import EGRESS_MEMORY, mib
+from replay import seams
 from runtime import container, image
 from shared.refusals import refuse
 
@@ -23,6 +24,7 @@ from shared.refusals import refuse
 # what the warm-up's history takes to read first (input_start_within).
 # A start judges the universe from its reading to this bound, as the runner judges T.
 INPUT_START_WITHIN_NS = 210 * 10**9
+STAGE, SCRATCH = "trade-paper-recovery-check-", "paper-recovery-check-"  # a recovery check's containers and directory
 
 
 def input_start_within(contracts: int, declared: Mapping[str, int]) -> int:
@@ -114,14 +116,14 @@ def recovery_diverges(market: dict, market_day: str, source: bytes, entry_class:
     first = start - max(declared.get("1-MINUTE", 0) * 60, declared.get("FUNDING", 0) * 8 * 3600) * 10**9
     argv = ["--symbols", *symbols, "--start", utc_text(first), "--trade-start", utc_text(start), "--end",
             utc_text(end), "--execution", "bars", "--leverage", leverage, "--recovery-check"]
-    scratch = Path(tempfile.mkdtemp(prefix="paper-recovery-check-"))
+    scratch = Path(tempfile.mkdtemp(prefix=SCRATCH))
 
     def replayed(path: Path) -> dict:
         # Its stages limited as a comparison's are (#6271), not to the whole stage limit; no fills counted: a day's
         # are within the limit's headroom, and a stage killed at it is replayed again at the whole limit.
         return unrecorded.replay_unrecorded(unrecorded.Unrecorded(
             market=market, at=market_day, source=source, entry_class=entry_class, runtime=image_ref, argv=argv,
-            name=f"trade-paper-recovery-check-{uuid.uuid4().hex[:8]}",
+            name=f"{STAGE}{uuid.uuid4().hex[:8]}",
             memory=rerun.stage_memory(len(symbols), 0, rerun.kline_periods(declared))), path)
     try:
         found = replayed(scratch / "replay")
@@ -163,6 +165,7 @@ def require_members(membership: dict, symbols: list[str], now: int, within: int)
                      f"input start: {', '.join(absent)}", missing=tuple(absent))
 
 
+@seams.stopping()  # a SIGTERM leaves neither the recovery check's container nor its directory (#6902)
 def prepare(market: dict, at: str | None, candidate: str, symbols: list[str] | None, runtime: str | None, room, *,
             research: db.LedgerProfile, research_at: str | None, leverage: str, pool: bool) -> tuple[dict, dict]:
     """What a start needs of the research ledger and the market, on this computer whichever machine runs it

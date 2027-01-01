@@ -319,6 +319,20 @@ def bypass_findings(source: bytes, guarded: Callable[[str], bool]) -> list[str]:
     return [f"line {line}: {text}" for line, text in sorted(found)]
 
 
+def read_names(source: bytes) -> set[str]:
+    """Every name and attribute the source reads, `x += 1` being a read."""
+    nodes = list(ast.walk(ast.parse(source)))
+    added = [node.target for node in nodes if isinstance(node, ast.AugAssign)]
+    return {node.attr if isinstance(node, ast.Attribute) else node.id for node in nodes
+            if isinstance(node, (ast.Attribute, ast.Name)) and (isinstance(node.ctx, ast.Load) or node in added)}
+
+
+def set_on_self(source: bytes) -> set[str]:
+    """Every attribute the source assigns on an instance: `self.x = 1`."""
+    return {node.attr for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Attribute)
+            and isinstance(node.ctx, ast.Store) and getattr(node.value, "id", None) == "self"}
+
+
 def check(source: bytes) -> None:
     """engine.source_check.check: refuse a source that reaches the runner, a file or dynamic execution
     (SOURCE_REACH), names an order API outside the order rules (ORDER_RULE), or routes past the runner's guard

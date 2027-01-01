@@ -279,8 +279,8 @@ class LiveViewTests(LiveViewFixture):
         for _ in range(5):
             self.native("entries_closed", reason="disconnected")
         self.native("entries_opened", reasons=["unverified"])
-        from live import notify
-        self.assertIn("entries are open", notify._gate_messages(self.gate(), "run")[-1][1])
+        from live import notify_gate
+        self.assertIn("entries are open", notify_gate.gate_messages(self.gate(), "run")[-1][1])
         self.native("entries_closed", reason="bars_missing")
         self.assertEqual([(row["event"], row["reasons"]) for row in self.gate()["gate"]],
                          [("entries_closed", ["unverified"]), ("connection_lost", []), ("entries_held", ["unverified"]),
@@ -289,23 +289,33 @@ class LiveViewTests(LiveViewFixture):
         self.native("entries_opened", reasons=["bars_missing"])
         self.assertEqual([row["event"] for row in self.gate()["gate"]], ["entries_opened", "entries_closed", "entries_opened"])
 
+    def test_a_check_binance_does_not_answer_is_told_and_its_end(self):
+        """#6912"""
+        from live import notify_gate
+        self.native("account_unread", seconds=600)
+        self.native("account_read")
+        texts = [text for _, text in notify_gate.gate_messages(views.run_view(self.root, self.run_id), "run")]
+        self.assertEqual(len(texts), 2)
+        self.assertIn("no usable answer", texts[0])
+        self.assertIn("answers the run's account check again", texts[1])
+
     def test_an_entry_denied_alone_is_told_for_each_cause_once_a_minute_each(self):
         """#6816; the owner, 2026-12-31: with a notice."""
-        from live import notify
-        self.assertEqual(set(notify.DENIED), views.TOLD_DENIALS)
+        from live import notify_gate
+        self.assertEqual(set(notify_gate.DENIED), views.TOLD_DENIALS)
         self.native("entry_denied", detail="entry_hold_expired")
-        for detail in (*sorted(notify.DENIED), *sorted(notify.DENIED)):
+        for detail in (*sorted(notify_gate.DENIED), *sorted(notify_gate.DENIED)):
             self.native("entry_denied", detail=detail)
-        texts = [text for _, text in notify._gate_messages(views.run_view(self.root, self.run_id), "run")]
-        self.assertEqual(len(texts), 4)
-        for detail in notify.DENIED:
-            self.assertEqual(sum(notify.DENIED[detail] in text for text in texts), 1)
+        texts = [text for _, text in notify_gate.gate_messages(views.run_view(self.root, self.run_id), "run")]
+        self.assertEqual(len(texts), len(notify_gate.DENIED))
+        for detail in notify_gate.DENIED:
+            self.assertEqual(sum(notify_gate.DENIED[detail] in text for text in texts), 1)
         self.native("entries_opened", reasons=["unverified"])  # what a smaller position closed
-        self.assertIn("entries are open", notify._gate_messages(views.run_view(self.root, self.run_id), "run")[-1][1])
+        self.assertIn("entries are open", notify_gate.gate_messages(views.run_view(self.root, self.run_id), "run")[-1][1])
         self.native("entry_denied", detail="entry_position_smaller")  # again within the minute
-        self.assertEqual(len(notify._gate_messages(views.run_view(self.root, self.run_id), "run")), 5)
+        self.assertEqual(len(notify_gate.gate_messages(views.run_view(self.root, self.run_id), "run")), len(notify_gate.DENIED) + 1)
         self.native("entries_opened", reasons=["unverified"])
-        self.assertIn("entries are open", notify._gate_messages(views.run_view(self.root, self.run_id), "run")[-1][1])
+        self.assertIn("entries are open", notify_gate.gate_messages(views.run_view(self.root, self.run_id), "run")[-1][1])
 
     def test_a_contract_not_trading_stays_closed_through_reopenings_until_it_trades_or_a_new_start(self):
         # #6774: entries on it alone are closed, whatever closes and reopens the run's.

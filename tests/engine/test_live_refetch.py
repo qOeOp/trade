@@ -36,8 +36,8 @@ class RefetchTests(unittest.TestCase):
         rest_pace.clear()
         self.addCleanup(rest_pace.clear)
         source = SimpleNamespace(_runner_klines={"bars": {KIND}, "flows": set()}, _live_symbol="BTCUSDT",
-                                 _boundary={"came": {KIND: CLOSE - STEP}, "handed": -1})
-        self.came = source._boundary["came"]
+                                 _runner_closes={"came": {KIND: CLOSE - STEP}, "handed": -1})
+        self.came = source._runner_closes["came"]
         self.session = SimpleNamespace(refetch=live_refetch.Refetch(), sources={"BTCUSDT": source}, event=mock.Mock(),
                                        connection=live_connection.Connection(), settlement=SimpleNamespace(ended=set()),
                                        manifest={"config": {"environment": "live"}}, any_source=lambda: source,
@@ -127,7 +127,7 @@ class RefetchTests(unittest.TestCase):
     def test_a_few_files_at_a_time_and_each_answer_calls_for_the_next(self):
         """rc7 lists the whole Catalog for every request: hundreds of files would take the minute."""
         kinds = {KIND.replace("BTC", f"C{number}") for number in range(live_refetch.HANDED + 2)}
-        self.source._runner_klines["bars"], self.came = kinds, self.source._boundary["came"]
+        self.source._runner_klines["bars"], self.came = kinds, self.source._runner_closes["came"]
         self.came.update(dict.fromkeys(kinds, CLOSE - STEP))
         with mock.patch.object(live_refetch.POOL, "submit",
                                lambda _, kind, *rest: rest[-1].start() or self.read((bar(CLOSE, kind), []))):
@@ -360,10 +360,10 @@ class RefetchTests(unittest.TestCase):
             with self.subTest(name):
                 self.session.refetch, self.rows = live_refetch.Refetch(), [kline := self.kline()]
                 self.session.event.reset_mock()
-                self.source._boundary["handed"] = -1
+                self.source._runner_closes["handed"] = -1
                 self.tick(16)
                 if name == "handed":
-                    self.source._boundary["handed"] = CLOSE + MINUTE_NS
+                    self.source._runner_closes["handed"] = CLOSE + MINUTE_NS
                 else:
                     self.session.connection.closed[name] = 0.0
                 self.assertTrue(live_refetch.answered(self.source, [answer(kline[0])]))
@@ -395,7 +395,7 @@ class RefetchTests(unittest.TestCase):
         for name, found, lost in (("read", self.kline(), []), ("not read", OSError("refused"), [KIND])):
             with self.subTest(name):
                 self.now, self.rows = CLOSE, [found]
-                self.source.__dict__["_boundary"] = {"came": {KIND: CLOSE - STEP, minute: CLOSE - MINUTE_NS}, "bars": {}, "events": [],
+                self.source.__dict__["_runner_closes"] = {"came": {KIND: CLOSE - STEP, minute: CLOSE - MINUTE_NS}, "bars": {}, "events": [],
                     "alerts": set(), "handed": CLOSE - MINUTE_NS, "seen": -1, "flows": {}, "paired": {}, "until": {}, "lost": {}}
                 self.session.refetch, seen, missing = live_refetch.Refetch(), [], []
 
@@ -421,7 +421,7 @@ class RefetchTests(unittest.TestCase):
         source = self.session.sources["BTCUSDT"]
         self.assertEqual(boundary.expected(source, CLOSE), {KIND})
         self.assertEqual(boundary.expected(source, CLOSE + MINUTE_NS), set())
-        source._boundary["handed"] = CLOSE
+        source._runner_closes["handed"] = CLOSE
         self.assertEqual(boundary.expected(source, CLOSE), set())
 
 

@@ -2,6 +2,7 @@ import { useEffect, useMemo } from "react";
 import { PhonePage } from "../../ui/PhoneBar";
 import { Skeleton } from "../../ui/Missing";
 import { Amount, Change, Contract, EntryMark, heldAside, PhoneHeading, PhoneTable, Unknown } from "../../ui/PhoneParts";
+import { Contracts } from "../../ui/Contracts";
 import { Side } from "../../ui/Position";
 import { health } from "../../widgets/runs/RunTile";
 import { useNow } from "../../ui/hooks/useNow";
@@ -82,7 +83,7 @@ export function PaperPage({ id }: { id: string }) {
       <PhonePage>
         <div className="space-y-1 px-3 pt-3">
           <p className="flex min-w-0 items-baseline gap-2 text-dense"><Version name={run.candidate} /><span className={`shrink-0 ${textClass(h.tone)}`}>{h.text}</span></p>
-          <p className="text-small text-fg-faint">{run.symbols.join(", ")} · Sandbox fills{start !== null && ` · since ${since(start, zone, now)}`}</p>
+          <p className="text-small text-fg-faint"><Contracts symbols={run.symbols} /> · Sandbox fills{start !== null && ` · since ${since(start, zone, now)}`}</p>
           <p className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1"><Amount value={money.equity} /><Change ratio={money.ret} /></p>
           <p className="text-small">
             {issues.map((i, k) => <span key={i.text} className={textClass(i.tone)}>{k ? " · " : ""}{i.text}</span>)}

@@ -260,7 +260,8 @@ REFUSALS: dict[str, str] = {
                                      "option data, a native type through subscribe_data, the Binance client's own custom data "
                                      "other than a subscribed kline's BinanceBar, or bars "
                                      "other than Binance's LAST klines, 1-MINUTE or a period "
-                                     "WARMUP declares, as -LAST-EXTERNAL).",
+                                     "WARMUP declares, as -LAST-EXTERNAL; anything of a contract the run does not hold; a "
+                                     "custom type nobody publishes, or one a run streams with more than the metadata instrument_id).",
     "ORDER_RULE": "A strategy's order command broke the order rules of engine.order_rules; it was not sent.",
     "METRICS_MISSING": "--metrics is given but some UTC month of an active contract's trading window is not imported. Days "
                        "without rows in an imported month are a limitation of the result. So are those of a month in which the contract, "
@@ -304,6 +305,8 @@ REFUSALS: dict[str, str] = {
     "HOOK_MISSING": "replay_diagnostics or replay_integrity_findings is not callable.",
     "WARMUP_INVALID": "WARMUP is not a dict from Binance kline periods (1, 3, 5, 15, 30 minutes; 1, 2, 4, 6, 8, 12 "
                       "hours; 1 day) to whole numbers of bars, and FUNDING to a whole number of settlements.",
+    "CALLBACK_UNKNOWN": "The source defines an on_... method that no run calls and the source never does.",
+    "DECLARATION_UNKNOWN": "A name near WARMUP or METRICS, or one of them at module level or set on self, that nothing reads.",
     "METRICS_INVALID": "METRICS is not one of the rhythms of open interest and long/short ratios (5-MINUTE, 1-HOUR).",
     "METRICS_OVER_LIMIT": "Paper or Live: the source follows the open interest and ratios of more contracts than Binance's "
                           "1 000 requests in 5 minutes serve in its rhythm with room to read missing ones again (200 every five minutes, 700 every hour).",

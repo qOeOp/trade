@@ -512,6 +512,12 @@ class ReplayWarmupTests(unittest.TestCase):
             (source(self.root, {"15-MINUTE": 0}, on_start=(
                 "self.subscribe_bars(BarType.from_str(f'{self.iid}-5-MINUTE-LAST-EXTERNAL'))")),
              "SUBSCRIPTION_OUTSIDE_CONTRACT", "a period WARMUP declares"),
+            (source(self.root, {"15-MINUTE": 0}, on_start=(
+                "self.subscribe_bars(BarType.from_str('ETHUSDT-PERP.BINANCE-15-MINUTE-LAST-EXTERNAL'))")),
+             "SUBSCRIPTION_OUTSIDE_CONTRACT", "subscribe_bars of ETHUSDT-PERP.BINANCE, a contract this run does not hold"),
+            (source(self.root, {"15-MINUTE": 0}, on_start=(
+                "self.subscribe_mark_prices(BarType.from_str('ETHUSDT-PERP.BINANCE-15-MINUTE-LAST-EXTERNAL').instrument_id)")),
+             "SUBSCRIPTION_OUTSIDE_CONTRACT", "subscribe_mark_prices of ETHUSDT-PERP.BINANCE"),
         )
         for loaded, code, text in cases:
             with self.subTest(code=code, text=text):
@@ -960,7 +966,7 @@ class FetchTests(unittest.TestCase):
         source._warming_state, source._warming_clock = (lambda: state), (lambda: clock)  # type: ignore[method-assign]
         source._warming_failed = mock.Mock()  # type: ignore[method-assign]
         state["read"], state["thread"] = mock.Mock(side_effect=OSError("reset")), concurrent.futures.Future()
-        actor.when_read(state["thread"], source._warming_wait)
+        actor.when_read(state["thread"], source._warming_wait, source)
         actor.follow_reads()
         clock.set_time_alert_ns.assert_not_called()  # the read has not ended
         now[0] = at + warmup_venue.SETTLE_NS
@@ -1021,7 +1027,7 @@ class FetchTests(unittest.TestCase):
                 actor.follow.assert_not_called()
             if reads:
                 state["priming"].result(READ_WAIT_S)
-                actor.when_read.assert_called_once_with(state["priming"], source._warming_primed)
+                actor.when_read.assert_called_once_with(state["priming"], source._warming_primed, source)
             else:
                 self.assertIsNone(state["priming"])
                 actor.when_read.assert_not_called()

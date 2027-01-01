@@ -41,6 +41,19 @@ class CacheUnavailable(Exception):
     """The native cache process exited or does not answer: the run cannot keep the cache its checkpoint needs."""
 
 
+def _compact(events, form) -> list[str] | None:
+    """The digest of each event's `form`, an event repeated in a row once; None when one event ID has two."""
+    seen: dict[str, str] = {}
+    compact: list[str] = []
+    for event in events:
+        digest = hashlib.sha256(form(event).encode()).hexdigest()
+        if seen.setdefault(str(event.event_id), digest) != digest:
+            return None
+        if not compact or compact[-1] != digest:
+            compact.append(digest)
+    return compact
+
+
 class NativeCache:
     def __init__(self, output: Path, identity: str, trader_id: str):
         self.output, self.identity = output, identity
@@ -173,18 +186,29 @@ class NativeCache:
             # Before the node exists the native cache has no account or strategies to lose.
             # This writer's own FIFO is the only one, so an interrupted warm-up can continue.
             self.reader.insert(f"general:{MARKER}", [marker])
-            expected: dict[str, list[str]] = {key: [] for key in ("accounts", "orders", "positions")}
+            accounts: list = []
+            expected: dict[str, list[str]] = {"orders": [], "positions": []}
         else:
             account = cache.account_for_venue(Venue(ACCOUNT_CONTRACT["venue"]))
             if account and account.calculate_account_state is not True:
                 raise checkpoint.fail("the Sandbox account calculation mode is not initialized")
-            expected = {"accounts": self._native([account] if account else []),
-                        "orders": self._native(cache.orders()), "positions": self._native(cache.positions())}
+            accounts = [account] if account else []
+            expected = {"orders": self._native(cache.orders()), "positions": self._native(cache.positions())}
             cache.add(MARKER, marker)
         # RedisCacheDatabase.read drives its own Tokio runtime. Running it on a LiveNode
         # callback's Tokio thread aborts the process (published rc7). Keep the owner blocked
         # while a separate I/O thread drains that same native FIFO and freezes the file.
-        return self.io.submit(self._freeze, marker, expected).result()
+        return self.io.submit(self._freeze, marker, accounts, expected).result()
+
+    def _accounts_differ(self, owned: list, loaded: list) -> bool:
+        """Whether the accounts' events differ, or one event ID holds two payloads. Every event is compared at every cut, by
+        its native text first: that holds every field to_dict does (tests.engine.test_paper_redis) and takes a fifth of
+        its time, of a whole day's states on the node's thread (#6917). Only to_dict finds a difference. rc7's own
+        `==` of two events looks at no balance, margin or time."""
+        texts = [[_compact(account.events, repr) for account in accounts] for accounts in (owned, loaded)]
+        if None not in texts[0] and texts[0] == texts[1]:
+            return False
+        return self._native(owned) != self._native(loaded)
 
     @staticmethod
     def _native(values) -> list[str]:
@@ -202,15 +226,9 @@ class NativeCache:
                 # A restore recomputes them from the positions the readback does compare.
                 # One event at a time, kept as its digest: a day of them, each with a margin for every contract held,
                 # took a run past its memory limit as one dict (#6713). rc7's to_dict of an account holds no more.
-                events: dict[str, str] = {}
-                compact: list[str] = []
-                for event in value.events:
-                    row = event.to_dict()
-                    digest = hashlib.sha256(json.dumps(row, sort_keys=True, default=str).encode()).hexdigest()
-                    if events.setdefault(row["event_id"], digest) != digest:
-                        raise checkpoint.fail("a native account event UUID has conflicting payloads")
-                    if not compact or compact[-1] != digest:
-                        compact.append(digest)
+                compact = _compact(value.events, lambda event: json.dumps(event.to_dict(), sort_keys=True, default=str))
+                if compact is None:
+                    raise checkpoint.fail("a native account event UUID has conflicting payloads")
                 found.append(json.dumps(compact))
                 continue
             data = value.to_dict()
@@ -222,7 +240,7 @@ class NativeCache:
             found.append(json.dumps(data, sort_keys=True, default=str))
         return sorted(found)
 
-    def _freeze(self, marker: bytes, expected: dict) -> dict:
+    def _freeze(self, marker: bytes, accounts: list, expected: dict) -> dict:
         deadline = time.monotonic() + SECONDS
         while self.reader.read(f"general:{MARKER}") != [marker]:
             if time.monotonic() >= deadline:
@@ -234,7 +252,8 @@ class NativeCache:
         if not self.trim():  # every write has reached Redis: the first event the purge kept is there
             raise checkpoint.fail("the native cache does not hold the account's first event the purge kept")
         loaded = self.reader.load_all()
-        if any(self._native(loaded[key].values()) != values for key, values in expected.items()):
+        if (self._accounts_differ(accounts, list(loaded["accounts"].values()))
+                or any(self._native(loaded[key].values()) != values for key, values in expected.items())):
             raise checkpoint.fail("native cache readback differs from the owner; the checkpoint stays dirty")
         try:
             saved = redis_child.command(self.port, "SAVE", timeout=SECONDS)

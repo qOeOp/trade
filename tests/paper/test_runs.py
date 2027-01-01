@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 import subprocess
 import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -20,7 +21,7 @@ from unittest import mock
 from deploy import release_host
 from runtime import container
 from ledger import db, strategies
-from paper import memory, preparation, recovery, runs
+from paper import memory, preparation, recovery, release as release_plane, runs
 from replay import room, unrecorded
 from tests.ledger.dolt import BINARY, IDENTITY, SKIP, Service, sha, source
 from shared import clock
@@ -571,9 +572,9 @@ class StartFailureTests(unittest.TestCase):
     """A declared run whose inputs cannot be written is sealed with START_FAILED, not left for the orphan sweep."""
 
     def setUp(self):
-        held = mock.patch.object(runs, "require_held")  # start is called without the cross-process lock
-        held.start()
-        self.addCleanup(held.stop)
+        self.enterContext(mock.patch.object(runs, "require_held"))  # without the cross-process lock
+        self.enterContext(mock.patch.object(recovery, "operation", lambda *_: contextlib.nullcontext()))
+        self.enterContext(mock.patch.object(runs, "operation", lambda *_: contextlib.nullcontext()))
 
     def start(self, root, failing, sealing=None):
         profile = SimpleNamespace(database="paper", service_root=root.parent)
@@ -594,7 +595,7 @@ class StartFailureTests(unittest.TestCase):
                 mock.patch.object(runs, "bind", side_effect=failing), \
                 mock.patch.object(runs, "_run_containers", side_effect=AssertionError("no containers after a failure")), \
                 mock.patch.object(runs, "seal", return_value={"paper_id": 7}, side_effect=sealing) as seal:
-            caught = refused(runs.start.__wrapped__, profile, {}, None, "example@1", None, None, research=profile,
+            caught = refused(runs.start, profile, {}, None, "example@1", None, None, research=profile,
                              pool=True)
         limit = container.runner_mib(1, LONG)
         self.assertGreater(limit, container.runner_mib(1, {}))
@@ -632,11 +633,11 @@ class StartFailureTests(unittest.TestCase):
         with mock.patch.object(runs.db, "connect", side_effect=AssertionError("ledger reached")), \
                 mock.patch.object(runs.image, "resolve", side_effect=AssertionError("image reached")), \
                 mock.patch.object(runs, "containers", side_effect=AssertionError("docker reached")):
-            caught = refused(runs.start.__wrapped__, profile, {}, None, "example@1", ["BTCUSDT"], None, 0,
+            caught = refused(runs.start, profile, {}, None, "example@1", ["BTCUSDT"], None, 0,
                              research=profile)
             self.assertEqual(caught.code, "USAGE_ERROR")
             with self.assertRaisesRegex(AssertionError, "ledger reached"):  # one second is a duration
-                runs.start.__wrapped__(profile, {}, None, "example@1", ["BTCUSDT"], None, 1, research=profile)
+                runs.start(profile, {}, None, "example@1", ["BTCUSDT"], None, 1, research=profile)
 
 
 class RecoveryCheckTests(unittest.TestCase):
@@ -714,9 +715,6 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
     source copy comes after every refusal that needs no write (memory admission, a running run of the source)."""
 
     def setUp(self):
-        held = mock.patch.object(runs, "require_held")  # start is called without the cross-process lock
-        held.start()
-        self.addCleanup(held.stop)
         service = Service()
         self.addCleanup(service.close)
         self.research = service.ledger("research")
@@ -749,13 +747,32 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
                     "budget": 8192, "reserved": 8192 if admit == "full" else 0, "host_available": None,
                     "free": 0 if admit == "full" else 8192, "room": 8192, "smallest": 640}), \
                 mock.patch.object(runs.records, "open_paper_run", side_effect=declared or AssertionError("declared")):
-            runs.start.__wrapped__(self.profile, {}, None, candidate, symbols, None, research=self.research,
+            runs.start(self.profile, {}, None, candidate, symbols, None, research=self.research,
                                    pool=symbols is None)
 
     def test_a_source_whose_recovery_diverges_is_refused_before_its_copy(self):
         caught = refused(self.start, checked=refuse("PAPER_RECOVERY_DIVERGES", "differ"))
         self.assertEqual((caught.code, caught.write_status), ("PAPER_RECOVERY_DIVERGES", "not_written"))
         self.assertEqual(self.copies(), 0)
+
+    def test_the_recovery_check_holds_back_a_release_alone_and_what_changed_meanwhile_is_asked_again(self):
+        """#6902: a check of a quarter of an hour kept every other run from being stopped, sealed and resumed."""
+        present, free, held = [], [], []
+
+        def checked(*_):
+            def other():  # another command: a thread has the locks it took
+                with recovery.operation(self.profile):
+                    free.append(True)
+                held.append(refused(release_plane.barrier, self.profile).code)  # it stops the controller the start runs in
+            with mock.patch.object(recovery, "WAIT_SECONDS", 0):
+                thread = threading.Thread(target=other)
+                thread.start()
+                thread.join()
+            present.append({"paper_id": 1, "role": "runner", "running": True, "source_sha256": self.sha})
+        with mock.patch.object(runs, "_source_running", lambda found, _: bool(present)), \
+                mock.patch.object(runs, "paused_runs", return_value=set()):
+            caught = refused(self.start, checked=checked)
+        self.assertEqual((free, held, caught.code, self.copies()), ([True], ["PAPER_LIFECYCLE_BUSY"], "PAPER_RUN_ACTIVE", 0))
 
     def test_a_start_refused_for_memory_copies_no_source(self):
         caught = refused(self.start, admit="full")

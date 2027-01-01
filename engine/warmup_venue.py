@@ -23,7 +23,7 @@ from typing import Any, cast
 from nautilus_trader.persistence import ParquetDataCatalog
 from nautilus_trader.trading import Strategy
 
-from engine import history, warmup, warmup_log
+from engine import boundary, history, warmup, warmup_log
 from engine.config import MINUTE_NS, Refusal
 from engine.history import SECOND_NS, requests, utc
 
@@ -186,6 +186,9 @@ class Warming(history.Warming):
         for part in ("early", "at-t"):  # an earlier run's in this process
             SHELVED.pop((str(instrument_id), part), None)
 
+    def _warming_clock(self):
+        return boundary.RunnerClock(super()._warming_clock(), self)
+
     def on_start(self):
         state = self._warming_state()
         fetching = state["fetch"] and (requests(state["at"], state["declared"], state["since"]) or state["funding"]
@@ -236,7 +239,7 @@ class Warming(history.Warming):
                                                               precisions, since=state["since"], prime=True,
                                                               **wanted))
         state["priming"].add_done_callback(lambda _: warmup_log.mark(state, "prime_read"))
-        actor.when_read(state["priming"], self._warming_primed)
+        actor.when_read(state["priming"], self._warming_primed, self)
 
     def _warming_wanted(self) -> dict:
         """Where fetch puts the klines' trades and taker buys, for a source that receives them. Not for a
@@ -296,7 +299,7 @@ class Warming(history.Warming):
         state["read"] = read
         state["thread"] = POOL.submit(state["read"])
         state["thread"].add_done_callback(lambda _: warmup_log.mark(state, "read_at_t"))
-        cast("WarmupActor", history.ACTORS[0]).when_read(state["thread"], self._warming_wait)
+        cast("WarmupActor", history.ACTORS[0]).when_read(state["thread"], self._warming_wait, self)
         # history.Warming cancels it by this name once the warm-up is over
         self._warming_clock().set_time_alert_ns("runner-warmup-wait", state["at"] + self._warming_limit(),
                                                self._warming_late)
@@ -329,7 +332,7 @@ class Warming(history.Warming):
         state = self._warming_state()
         if not state["done"]:
             state["thread"] = POOL.submit(state["read"])
-            cast("WarmupActor", history.ACTORS[0]).when_read(state["thread"], self._warming_wait)
+            cast("WarmupActor", history.ACTORS[0]).when_read(state["thread"], self._warming_wait, self)
 
     def _warming_wait(self) -> None:
         """The warm-up's read, on POOL, has ended: a network failure (OSError) is read again RETRY_NS later, on a clock
@@ -439,9 +442,10 @@ class WarmupActor(history.WarmupActor):
             warmup_log.watch(self.clock, lambda: all(state["done"] for state in history.STATES.values()))
             self.clock.set_timer("runner-warmup-reads", WAIT, callback=self.follow_reads)
 
-    def when_read(self, future: concurrent.futures.Future, then: Callable[[], None]) -> None:
-        """Call `then` on the node's thread once `future`, a read on POOL, has ended. One timer serves every contract: a
+    def when_read(self, future: concurrent.futures.Future, then: Callable[[], None], source) -> None:
+        """Call `then` on the node's thread once `future`, a read on POOL of `source`'s, has ended. One timer serves every contract: a
         timer each, 515 of them every WAIT, kept a slow node from its data until the last read was in (#6705)."""
+        then = boundary.receipted("warmup_read", then, source)
         future.add_done_callback(lambda _: self.read.put(then))
 
     def follow_reads(self, _event=None) -> None:

@@ -1,0 +1,1 @@
+- Strategy loading refuses what would silently deliver nothing, the same in replay, Paper and Live: an `on_...` method no run calls (`CALLBACK_UNKNOWN`), a misspelled or misplaced `WARMUP` or `METRICS` (`DECLARATION_UNKNOWN`), and a subscription to a contract the run does not hold, to a custom type nobody publishes or with extra metadata (`SUBSCRIPTION_OUTSIDE_CONTRACT`) (#6911).

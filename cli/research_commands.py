@@ -190,7 +190,7 @@ def source_review(args):
                      missing=tuple(sorted({"trial_id", "verdict"} & set(items))))
     body = {**items, "trial_id": args.trial_id, "verdict": args.verdict}
     recorded = precheck.record_review(research_profile(args), body, args.reviewer, candidate=args.candidate,
-                                      image_digest=identity["image_digest"])
+                                      image_digest=identity["image_digest"], brief=args.brief_code)
     return {"review_id": recorded["review_id"], "candidate": args.candidate, "source_sha256": recorded["source_sha256"],
             "image_digest": recorded["image_digest"], "precheck_trial": args.trial_id, "verdict": args.verdict,
             "ledger_commit": recorded["ledger_commit"], "replayed": recorded["replayed"]}
@@ -403,7 +403,7 @@ COMMANDS = [
         "(LINE_ENDED (the line is closed or its closing has begun), INTERPRETATION_REQUIRED, REVIEW_DUE, MARKET_DAY_UNRESOLVED (the active market lacks the line's "
         "market day), "
         "RESEARCH_LINE_REQUIRED (no open line), LINE_AMBIGUOUS (several open lines, no --line): reported, not "
-        "raised), judgment_history, earlier, facts (candidate list and research status, with --full), next_actions (the steps the gates call for: `line select`, --line, or each gate's repair; without a gate, going on with the line's next experiment); line.ledger_commit is the commit "
+        "raised), judgment_history, earlier, facts (candidate list and research status, with --full), next_actions (the steps the gates call for: `line select`, --line, or each gate's repair; without a gate, a due change of approach, then going on with the line's next experiment); line.ledger_commit is the commit "
         "read, not the "
         "line's own; large with --full"),
          LEDGER, option("--line", help="research line name (default: the only open line)"),
@@ -561,6 +561,8 @@ COMMANDS = [
          option("--runtime", required=True, help=RUNTIME_HELP + "; the precheck's image"),
          option("--trial-id", required=True, type=int,
                 help="the precheck trial reviewed: a precheck of this source on this image, with its capture"),
+         option("--brief-code", help="the code stated in the brief.md the product wrote for this review, which the "
+                "reviewer reads (`send_to_reviewer`); required unless the precheck did not complete cleanly"),
          option("--verdict", required=True, choices=("passed", "failed"),
                 help="passed (only when every item passed, on a precheck that completed cleanly) or failed"),
          option("--items", required=True,

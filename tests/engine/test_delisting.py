@@ -128,6 +128,17 @@ class PollTests(unittest.TestCase):
             poll.tick(lambda source, status: handed.append(status.action.name))
             self.assertEqual(handed, expected)
 
+    def test_reads_that_fail_for_ten_minutes_are_told_once_and_their_end(self):
+        """#6916: no delisting is seen meanwhile."""
+        told: list = []
+        poll = delisting.Poll(list, clock=lambda: self.now[0], journal=lambda kind, **fields: told.append((self.now[0], kind, fields)))
+        for failed in [True] * 25 + [False] * 2 + [True] * 2:
+            poll.tick(lambda *_: None)
+            self.reads[-1].set_exception(OSError("down")) if failed else self.reads[-1].set_result([row()])
+            poll.tick(lambda *_: None)
+            self.now[0] += delisting.POLL_SECONDS
+        self.assertEqual(told, [(600, "contracts_unread", {"failure_type": "OSError"}), (750, "contracts_read", {})])
+
     def test_it_reads_at_most_every_poll_and_gives_the_rows_of_each_read_once(self):
         handed = []
         poll = delisting.Poll(list, clock=lambda: self.now[0])

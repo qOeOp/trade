@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { runKey, type PaperRun } from "../../lib/paperApi";
 import { brief, duration, plural } from "../../lib/format";
 import { clockTime, dateTime, displayDay } from "../../lib/time";
-import { contracts } from "../../model/stage";
+import { contracts } from "../../model/contracts";
 import { createdNs, isContinued } from "../../model/chain";
 import { ending } from "../../model/ending";
 import { historyOf, startedMs, type Step } from "../../model/paperHistory";
