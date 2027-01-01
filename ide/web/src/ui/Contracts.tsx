@@ -30,15 +30,20 @@ function Panel({ symbols, edit, focus }: { symbols: readonly string[]; edit?: Ed
   const all = edit ? members(edit.offered, symbols) : symbols, chosen = new Set(symbols), name = shortName(all);
   const found = searched(query, all, symbols), add = edit ? found.add : [];
   const set = (list: readonly string[], on: boolean) => edit?.onChange(changed(edit.offered, symbols, list, on));
-  const enter = () => { if (add.length) { set(add, true); setQuery(""); } };
-  // While something is typed Enter is the box's, with ⌘ too: a dialog around it does not start without what was typed.
-  const key = (e: KeyboardEvent) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && edit && query.trim()) { e.stopPropagation(); enter(); } };
+  const enter = () => { if (add.length) { set(add, true); setQuery(found.bad.join(" ")); } };  // what is no symbol stays, said as such
+  // While something is typed Enter in the box, and ⌘Enter anywhere here, adds it: a dialog around it does not start without it.
+  const key = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.key !== "Enter") return move(e);
+    if (e.nativeEvent.isComposing || !edit || !query.trim()) return;
+    e.stopPropagation();
+    if (e.metaKey || e.ctrlKey || (e.target as HTMLInputElement).type === "text") { e.preventDefault(); enter(); }
+  };
   const note = edit && found.bad.length ? `Not a Binance symbol: ${found.bad.slice(0, 3).join(", ")}` : null;
-  return <div className="flex flex-col gap-2 p-2 text-dense" onKeyDown={move}>
+  return <div className="flex flex-col gap-2 p-2 text-dense" onKeyDown={key}>
     {edit?.whole ? <p className="grid h-60 place-items-center text-center text-fg-faint">{edit.whole}</p> : <>
       <div className="flex items-center gap-2">
         <input autoFocus={focus} aria-label={edit ? "Find or add contracts" : "Find a contract"} aria-describedby={about} value={query} spellCheck={false} autoCapitalize="characters"
-          placeholder={edit ? "Find or add, such as SOLUSDT" : `Search ${all.length} contracts`} onChange={(e) => setQuery(e.target.value)} onKeyDown={key}
+          placeholder={edit ? "Find or add, such as SOLUSDT" : `Search ${all.length} contracts`} onChange={(e) => setQuery(e.target.value)}
           className="h-(--form-h) min-w-0 flex-1 rounded-control border border-line-strong bg-island px-2 text-fg outline-none placeholder:text-fg-faint focus:border-focus" />
         {add.length > 0 && <TextButton size="form" onClick={enter} className="shrink-0">Add {contracts(add)}</TextButton>}
       </div>

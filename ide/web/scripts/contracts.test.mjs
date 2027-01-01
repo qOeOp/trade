@@ -71,11 +71,14 @@ test("the panel's boxes, Enter, Clear and lists send the changed list", async ()
   const held = [0, 600].map((scrollTop) => { let stopped = false; draw().find((el) => el.props?.role === "group").props.onTouchStart({ currentTarget: { scrollTop }, stopPropagation: () => { stopped = true; } }); return stopped; });
   assert.deepEqual(held, [false, true], "a list scrolled down keeps the drag from closing the sheet");
   let bubbled = 1;
-  const enter = (more = {}) => find().onKeyDown({ key: "Enter", nativeEvent: { isComposing: false }, stopPropagation: () => { bubbled = 0; }, ...more });
+  const enter = (more = {}) => draw()[0].props.onKeyDown({ key: "Enter", target: { type: "text" }, nativeEvent: { isComposing: false }, preventDefault() {}, stopPropagation: () => { bubbled = 0; }, ...more });
   enter({ nativeEvent: { isComposing: true } });
   assert.deepEqual([sent.length, bubbled], [0, 1], "the Enter that ends a composition adds nothing");
-  enter({ metaKey: true });
+  enter({ metaKey: true, target: { type: "button" } });
   assert.deepEqual([sent.splice(0), find().value, bubbled], [[[...POOL.slice(1), "ADAUSDT"]], "", 0], "⌘Enter adds what is typed and starts nothing");
   bubbled = 1; enter({ metaKey: true });
   assert.equal(bubbled, 1, "with nothing typed it is the dialog's");
+  find().onChange({ target: { value: "BTC-X SOLUSDT" } }); enter();
+  assert.deepEqual([sent.splice(0), find().value], [[[...POOL.slice(1), "SOLUSDT"]], "BTC-XUSDT"], "what is no symbol stays in the box");
+  assert.match(text(draw()[0]), /Not a Binance symbol: BTC-XUSDT/);
 });
