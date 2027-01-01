@@ -393,7 +393,7 @@ def parts(pack: Mapping, balance: str, snapshot: Mapping, settled: list[dict]) -
          and row.get("result") is not None), key=lambda point: point[0]), settled)
     # One process (segment): its side connection is down from its first journal line to its first up.
     return {"side_starts": [row["observed_ns"] for row in pack["events"][:1] if isinstance(row.get("observed_ns"), int)],
-            "events": pack["orders"], "gate": gate(pack["events"]),
+            "events": pack["orders"], "gate": gate(pack["events"]), "venue_fills": True,
             "delisted": delisted(pack), "noticed": noticed(pack["events"]),
             "settlements": settled, "equity": equity,
             "terms": dict((pack["manifest"].get("market") or {}).get("terms") or {}),

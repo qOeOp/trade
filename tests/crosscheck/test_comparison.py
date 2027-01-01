@@ -73,7 +73,7 @@ def compared(run_events: list[dict], replay_events: list[dict], minutes: int = 4
     events = [sent(i) for i in range(minutes) if i not in unknown]
     run = {"bars": bars, "kline_events": events, "events": run_events,
            **{key: context.pop(key) for key in ("warmup", "terms", "fees", "settlements",
-                                                                                   "gate", *fed.VALUES, "unbooked", "paused", "matched_on_arrival") if key in context}}
+                                                                                   "gate", *fed.VALUES, "unbooked", "paused", "matched_on_arrival", "venue_fills") if key in context}}
     return comparison.compare(run, replay_events, {"BTCUSDT": archived(minutes)}, None, START, START + minutes * MINUTE,
                              **context)
 
@@ -599,6 +599,47 @@ class Attribution(unittest.TestCase):
         for gate, refused in (*(({kind: ["p-E"]}, False) for kind in ("denied", "withdrawn", "withheld")), ({"missing": ["p-E"], "klines": []}, False), ({}, True)):
             found = compared(denied, [{**entry[0], "client_order_id": "r-E"}], gate=gate)
             self.assertEqual(rerun.divergence(found) is not None, refused)
+
+    def test_a_live_stop_exchanged_while_its_entry_fills_in_parts_is_the_replays_one_stop(self):
+        t, ms = close_of(1), 10**6
+
+        def stop(name, at, qty, ended=None, kind="OrderCanceled", trigger="95.0"):
+            return [order(name, "STOP_LOSS", "SELL", t + at * ms, qty, kind="STOP_MARKET", price=None, trigger=trigger),
+                    *([] if ended is None else [{"type": kind, "client_order_id": name, "instrument_id": BTC, "ts_event": t + ended * ms}])]
+
+        def entry(*parts):
+            return [order("E", "ENTRY", "BUY", t, "4"), *(fill("E", t + at * ms, "100.0", qty, "BUY", "P", f"{25 * int(qty)}e-3 USDT") for at, qty in parts)]
+        two, four = ((1, "1"), (3, "3")), ((1, "1"), (3, "1"), (5, "1"), (7, "1"))
+        replay = [*bracket("r", t, t, "R", qty="4")]
+        for name, run, same in (
+                ("small, then full", [*entry(*two), *stop("a", 2, "1", 20), *stop("b", 21, "4")], True),
+                ("small, denied, full", [*entry(*two), *stop("a", 2, "1", 20), *stop("x", 4, "4", 4, "OrderDenied"), *stop("b", 21, "4")], True),
+                ("several exchanges", [*entry(*four), *stop("a", 2, "1", 20), *stop("b", 21, "3", 40), *stop("c", 41, "4")], True),
+                ("a part long after the others", [*entry((1, "1"), (3, "1"), (30_000, "2")), *stop("a", 2, "1", 20), *stop("b", 21, "2", 30_020), *stop("c", 30_021, "4")], True),
+                ("too small to the end", [*entry(*two), *stop("a", 2, "1", 20), *stop("b", 21, "3")], False),
+                ("missing", [*entry(*two), *stop("a", 2, "1", 20), *stop("x", 4, "4", 4, "OrderDenied")], False),
+                ("never exchanged", [*entry(*two), *stop("a", 2, "1")], False),
+                ("the full one cancelled at once", [*entry(*two), *stop("a", 2, "1", 20), *stop("b", 21, "4", 50)], False),
+                ("too late", [*entry(*two), *stop("a", 2, "1", 11_000), *stop("b", 11_001, "4")], False),
+                ("more than the position meanwhile", [*entry(*two), *stop("a", 2, "1", 20), *stop("b", 15, "4")], False),
+                ("none for an hour between two parts", [*entry((1, "2"), (3_600_000, "2")), *stop("a", 2, "2", 11_000), *stop("b", 3_600_001, "4")], False),
+                ("too small for long while parts go on", [*entry((1, "1"), (9_000, "1"), (18_000, "2")), *stop("a", 2, "1", 19_000), *stop("b", 19_001, "4")], False),
+                ("a part short for 18 s, which a run's clock behind Binance's shows as less", [
+                    order("E", "ENTRY", "BUY", t, "4"), *({**fill("E", t + (1 + 9_000 * i) * ms, "100.0", "1", "BUY", "P", "25e-3 USDT"), "ts_init": t + (9_000 * i - 15) * ms} for i in range(4)),
+                    *({**event, **({"ts_init": event["ts_event"] - 61 * ms} if event["type"] == "OrderCanceled" else {})}
+                      for event in (*stop("a", 2, "1", 18_050), *stop("b", 17_990, "2", 27_050), *stop("c", 26_990, "4")))], False),
+                ("after a part the run heard of late", [*entry(two[0]), {**fill("E", t + 3 * ms, "100.0", "3", "BUY", "P", "75e-3 USDT"), "ts_init": t + 300_000 * ms},
+                                                        *stop("a", 2, "1", 300_001), *stop("b", 300_002, "4")], False),
+                ("the full one refused by Binance later", [*entry(*two), *stop("a", 2, "1", 20), *stop("b", 21, "4", 11_000, "OrderRejected")], False),
+                ("another trigger", [*entry(*two), *stop("a", 2, "1", 20), *stop("b", 21, "4", trigger="94.0")], False),
+                ("the small one filled", [*entry(*two), *stop("a", 2, "1"), fill("a", t + 10 * ms, "95.0", "1", "SELL", "P"), *stop("b", 21, "3")], False),
+                ("an entry in one part", [*entry((1, "4")), *stop("a", 2, "1", 20), *stop("b", 21, "4")], False)):
+            with self.subTest(name):
+                self.assertEqual(compared(run, replay, venue_fills=True)["groups"][0]["class"] == "same", same)
+                self.assertEqual(compared(run, replay)["groups"][0]["class"], "differs")  # Paper's are not read so
+                if same:
+                    row = next(row for row in compared(run, replay, venue_fills=True)["groups"][0]["orders"] if row["role"] == "stop")
+                    self.assertEqual(len(row["run"]["exchanged"]), sum(item["type"] == "OrderInitialized" for item in run) - 2)
 
     def test_funding_papers_account_did_not_book_explains_a_later_entrys_size_in_its_direction(self):
         """#3717: the Sandbox books no settlement, a replay books each, so an equity-sized entry after a cost is larger

@@ -75,10 +75,11 @@ from crosscheck.equity import (LISTED, Ranges, MILLISECOND_NS, MINUTE_NS, amount
                            replay_equity, replay_funding, run_funding, text)
 
 
-FORMAT = "run-comparison@2027-01-01"
+FORMAT = "run-comparison@2027-01-02"
 PAIR_NS = 10 * MINUTE_NS  # an uncalibrated example value: entries further apart are different trades
 ROLES = {"ENTRY": "entry", "STOP_LOSS": "stop", "TAKE_PROFIT": "target"}
 BAR_FIELDS = ("open", "high", "low", "close", "volume")
+EXCHANGE_NS = 10 * 10**9  # how long a Live position may be under less than its whole stop while that is exchanged
 TRAILING = ("TRAILING_STOP_MARKET", "TRAILING_STOP_LIMIT")  # the order types whose terms include a trail
 UNKNOWN = "unknown"  # a trailing stop's trail its events do not carry: never compared equal or unequal
 FINAL = {"OrderFilled": "filled", "OrderCanceled": "canceled", "OrderExpired": "expired",
@@ -103,7 +104,7 @@ def orders(events: Iterable[Mapping]) -> list[dict]:
                                        "side": event.get("order_side"), "type": event.get("order_type"),
                                        "role": "other", "reduce_only": False, "init_ns": event.get("ts_event"),
                                        "qty": None, "price": None, "trigger": None, "trail": None, "status": "open",
-                                       "position": None, "parent": None, "filled": None})
+                                       "position": None, "parent": None, "filled": None, "parts": [], "ended": None})
         if kind == "OrderInitialized":
             tags = event.get("tags") or []
             # An OrderInitialized's ts_event is its ts_init; Paper's journal (engine.paper) records only ts_event.
@@ -123,6 +124,7 @@ def orders(events: Iterable[Mapping]) -> list[dict]:
             assert qty is not None and px is not None, "a Nautilus OrderFilled always carries last_qty and last_px"
             filled = item["filled"] or {"ts_ns": event.get("ts_event"), "seen_ns": event.get("ts_init", event.get("ts_event")),
                                         "qty": Decimal(0), "notional": Decimal(0), "commission": Decimal(0)}
+            item["parts"].append((event.get("ts_event"), event.get("ts_init", event.get("ts_event")), qty))
             filled["qty"] += qty
             filled["notional"] += qty * px
             filled["commission"] += amount(event.get("commission")) or Decimal(0)
@@ -130,12 +132,50 @@ def orders(events: Iterable[Mapping]) -> list[dict]:
             item["position"] = item["position"] or event.get("position_id")
             item["status"] = "filled"
         elif kind in FINAL:
-            item["status"] = FINAL[kind]
+            item["status"], item["ended"] = FINAL[kind], (event.get("ts_event"), event.get("ts_init", event.get("ts_event")))
     for item in found.values():
         if item["filled"]:
             filled = item["filled"]
             filled["px"] = filled.pop("notional") / filled["qty"]
     return sorted(found.values(), key=lambda item: (item["init_ns"] or 0, item["order"]))
+
+
+def exchanged(group: dict) -> dict:
+    """`group` of a Live run with the stops it exchanged while its entry filled in parts as the one they end in: the source
+    stops a part as it fills, then cancels that stop and sends a larger one, where a replay, whose entry fills at once, sends
+    one. Only when they are one stop but for the size, each but the last was cancelled or denied alone (engine.live_connection)
+    and none of these filled, none was sent for more than the position the run then knew of, and up to EXCHANGE_NS after the last
+    part the position was never under less than its whole size for longer than that at a stretch, both by Binance's times of its
+    fills and of each stop's end and by when the run knew of them (a stop is sent by the run's clock, which can be off from
+    Binance's); else the group as it is, in which they differ."""
+    parts = group["entry"]["parts"] if group["entry"] else []
+    stops = [item for item in group["exits"] if item["role"] == "stop" and parts and parts[0][1] <= (item["init_ns"] or 0) <= parts[-1][1] + EXCHANGE_NS]
+    if len(parts) < 2 or len(stops) < 2:
+        return group
+    *earlier, last = stops
+    sent = [item for item in stops if item["status"] not in ("denied", "rejected")]
+    closed = [part for item in group["exits"] for part in item["parts"]]
+
+    def missing(at: int, clock: int) -> Decimal:
+        """The position less its stops at `at`, by Binance's clock (0) or when the run knew (1)."""
+        return (sum((part[2] for part in parts if part[clock] <= at), Decimal(0)) - sum((part[2] for part in closed if part[clock] <= at), Decimal(0))
+                - sum((item["qty"] for item in sent if item["init_ns"] <= at and (item["ended"] is None or at < item["ended"][clock])), Decimal(0)))
+
+    def exposed(clock: int) -> bool:
+        """Whether the stops were too small for too long, or still are at the end."""
+        end, short = max(part[clock] for part in parts) + EXCHANGE_NS, None
+        for at in sorted({*(part[clock] for part in [*parts, *closed]), *(item["init_ns"] for item in sent), *(item["ended"][clock] for item in sent if item["ended"]), end}):
+            if at <= end:
+                if short is not None and at - short > EXCHANGE_NS:
+                    return True
+                short = (at if short is None else short) if missing(at, clock) > 0 else None
+        return short is not None
+    if (len({(item["type"], item["side"], item["trigger"], item["price"], item["trail"]) for item in stops}) > 1
+            or any(item["filled"] or item["status"] not in ("canceled", "denied") for item in earlier) or last not in sent or exposed(0) or exposed(1)
+            or any(missing(item["init_ns"], 1) < 0 for item in sent)):
+        return group
+    one = {**last, "init_ns": stops[0]["init_ns"], "exchanged": [item["order"] for item in earlier]}
+    return {**group, "exits": [one if item is last else item for item in group["exits"] if all(item is not stop for stop in earlier)]}
 
 
 def _opposite(side: str | None) -> str | None:
@@ -267,6 +307,7 @@ def _view(order: Mapping | None) -> dict | None:
     return {"order": order["order"], "type": order["type"], "init": utc_text(order["init_ns"] or 0),
             "init_ns": order["init_ns"], "qty": text(order["qty"]), "price": text(order["price"]),
             "trigger": text(order["trigger"]), "status": order["status"],
+            **({"exchanged": order["exchanged"]} if order.get("exchanged") else {}),  # the stops before it, sent from `init` on
             **({"trail": UNKNOWN} if order["trail"] == UNKNOWN else
                {"activation": text(order["trail"][0]), "trailing_offset": text(order["trail"][1]),
                 "trailing_offset_type": order["trail"][2]} if order["trail"] else {}),
@@ -380,8 +421,8 @@ def run_record(market: Iterable[Mapping], **run) -> dict:
     evidence pack; other rows are passed over), its bars, kline events and fed rows (crosscheck.fed) as Contracts, and `run`'s own parts as given:
     side_starts (its processes' starts), events (its native order events), settlements, equity, taken, terms, fees,
     ended (the delisted contracts, {symbol: (when (ns), its settlement price)}), and
-    Paper's held, interrupted, paused and unbooked (its settlements: its account booked none) or Live's gate and
-    delisted; `noticed` ({symbol: when (ns) it gave the source the contract's PRE_CLOSE or, never given, ended its membership for the delisting}) is the replay's (crosscheck.rerun)."""
+    Paper's held, interrupted, paused and unbooked (its settlements: its account booked none) or Live's gate,
+    delisted and venue_fills (its entries can fill in parts: exchanged); `noticed` ({symbol: when (ns) it gave the source the contract's PRE_CLOSE or, never given, ended its membership for the delisting}) is the replay's (crosscheck.rerun)."""
     kept: dict = {"bars": Contracts(BAR_KEYS), "warmup": [], "kline_events": Contracts(EVENT_KEYS), "kline_sockets": [],
                   "late_aggregates": [], **{name: Contracts(keys) for name, keys in fed.KEYS.items()}, "clock": Clock()}
     for row in market:  # one pass keeping the market rows alone: a sealed Paper journal is read, never held (#4783)
@@ -580,6 +621,8 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
     else:
         replay_orders = orders(replay_events)
         mine, run_groups = run_funding(run.get("settlements") or []), groups(run_orders)
+        if run.get("venue_fills"):  # Live's
+            run_groups = [exchanged(group) for group in run_groups]
 
         def against(made: list[dict], reports: Path | None) -> list[dict]:
             theirs = replay_funding(reports)
