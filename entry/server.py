@@ -604,8 +604,8 @@ PREPARE = types.Tool(name="prepare", description=(
     "that names another `line`, that line's newest), and give `data` (the data directory's absolute host path: an "
     "existing directory the owner owns) with `uid` and `gid` (`id -u`, `id -g`); called without them it says which "
     "directory to ask the user about. It moves to a later line only once the user confirmed it in the IDE (`status`). "
-    "`check_environment` says first what it would do. While that one's setup runs or its outcome is unread, `prepare` "
-    "refuses SETUP_BUSY."),
+    "`check_environment` says first what it would do. While that one's setup runs or, for ten minutes, its outcome is "
+    "unread, `prepare` refuses SETUP_BUSY."),
     input_schema={"type": "object", "properties": {
         "data": {"type": "string"}, "uid": {"type": "integer", "minimum": 0}, "gid": {"type": "integer", "minimum": 0}},
         "additionalProperties": False},
