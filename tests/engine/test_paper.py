@@ -660,7 +660,8 @@ class RecorderGuardTests(unittest.TestCase):
     def setUp(self):
         for value in (paper_journal.STOP, paper_journal.STOP_REASON, strategy_runtime.FAILURES, strategy_runtime._SIGNATURES):
             self.addCleanup(value.clear)
-        self.enterContext(mock.patch.object(paper_journal, "SESSION", SimpleNamespace(callback=nullcontext)))
+        self.enterContext(mock.patch.object(paper_journal, "SESSION", SimpleNamespace(
+            callback=nullcontext, saved=None, supported=False, holding=False)))
         self.recorder = paper_recorder.Recorder(paper_recorder.RecorderConfig([str(IID)], {}))
         self.recorder.handle = self.handle = mock.Mock()
 
