@@ -596,6 +596,24 @@ class StrategyLoaderTests(unittest.TestCase):
                 found[name] = parameters.index("callback") - parameters.index("$self") - 1
         self.assertEqual(found, strategy_runtime.CLOCK_CALLBACK_APIS)
 
+    def test_the_lists_kept_by_hand_hold_every_native_name_of_their_kind(self):
+        """A name the pinned Nautilus adds must be put into its list, or here beside it, before the version moves (#6916, #4512)."""
+        from nautilus_trader.common import Cache
+        from nautilus_trader.trading import Strategy
+        from engine import source_check
+
+        def native(holder, words: str) -> set[str]:
+            return {name for name in dir(holder) if re.match(f"({words})(_|$)", name)}
+        writes = native(Cache, "add|build|cache|check|clear|delete|dispose|drop|flush|insert|load|purge|remove|replace|reset|set|snapshot|sync|update")
+        self.assertEqual({name for name in writes if not name.startswith("purge_")}, set(strategy_runtime.CACHE_WRITES))
+        commands = native(Strategy, "amend|batch|cancel|close|flatten|market|modify|replace|send|submit")
+        self.assertEqual(commands - source_check.FORBIDDEN_ORDER_APIS - {"cancel_gtd_expiry"}, source_check.ORDER_COMMANDS)
+        data = {name for name in native(Strategy, "on") if not name.startswith(("on_order_", "on_position_", "on_historical_"))}
+        unserved = {"on_book", "on_book_deltas", "on_book_depth", "on_instrument", "on_option_chain", "on_option_greeks", "on_signal"}
+        own = {"on_degrade", "on_dispose", "on_fault", "on_load", "on_market_exit", "on_queue_state", "on_reset", "on_resume",
+               "on_save", "on_socket_state", "on_start", "on_stop", "on_time_event"}
+        self.assertEqual(data - unserved - own, set(strategy_runtime.DATA_CALLBACKS))
+
     def test_a_raising_clock_callback_leaves_a_receipt_though_the_engine_goes_on(self):
         from datetime import datetime
         from datetime import timedelta

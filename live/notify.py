@@ -379,6 +379,17 @@ def messages(run: dict) -> list[tuple[str, str]]:
     return [(key, text + link) for key, text in _messages(run)]
 
 
+def _group(made: Callable[[dict, str], list[tuple[str, str]]], run: dict, name: str) -> list[tuple[str, str]]:
+    """What `made` says of the run; one notice in its place when a record cannot be put into words, which would end the run's
+    other notices, its end among them, and every other run's (#6916)."""
+    try:
+        return made(run, name)
+    except Exception as exc:
+        kind = made.__name__.strip("_").removesuffix("_messages")
+        return [(f"{run['run_id']}:unformatted:{kind}", f"{name}: a record could not be put into a notice ({type(exc).__name__}), so "
+                 f"its {kind.replace('_', ' ')} notices are missing. Look at the Live page.")]
+
+
 def _messages(run: dict) -> list[tuple[str, str]]:
     run_id, host = run["run_id"], run.get("host") or {}
     name = f"{title(run)} run {run_id} ({run.get('source_name')})"
@@ -388,16 +399,16 @@ def _messages(run: dict) -> list[tuple[str, str]]:
     if current == "running" and mode in {"run", "reconcile"}:
         result.append((f"{run_id}:running:{mode}",
                        f"{name} started." if mode == "run" else f"{name} is reconciling with Binance."))
-    result.extend(gate_messages(run, name))
-    result.extend(_restart_messages(run, name))
-    result.extend(_brake_and_key_messages(run, name))
-    result.extend(_compare_messages(run, name))
+    result.extend(_group(gate_messages, run, name))
+    result.extend(_group(_restart_messages, run, name))
+    result.extend(_group(_brake_and_key_messages, run, name))
+    result.extend(_group(_compare_messages, run, name))
     if run.get("trouble"):
         key, text = run["trouble"]
         result.append((key, f"{name} {text}"))
     if current in FINAL:
         result = [(key, f"{text} The run has since ended: {NAMES[current]}.") for key, text in result]
-    result.extend(_fill_messages(run, name))
+    result.extend(_group(_fill_messages, run, name))
     if current in FINAL:
         attention = []
         if type(host.get("exit_code")) is int and host["exit_code"] != 0:

@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # The modules that write the Paper journal: engine.paper_journal's journal() and market(), their callers, and the
 # writers it hands them to (engine.realtime.MarketRows, engine.membership.Membership, engine.paper_terms.release,
 # engine.settlement.Settlements).
-WRITERS = {"paper.py": "journal", "paper_journal.py": "journal", "paper_source.py": "journal",
+WRITERS = {"delisting.py": "journal", "paper.py": "journal", "paper_journal.py": "journal", "paper_source.py": "journal",
            "paper_recorder.py": "journal", "realtime.py": "_write", "membership.py": "_record", "paper_terms.py": "record",
            "paper_klines.py": "journal",
            "settlement.py": "journal"}

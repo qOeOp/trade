@@ -1221,7 +1221,7 @@ class StartedTests(unittest.TestCase):
     def test_a_resumed_run_knows_which_of_its_contracts_binance_says_stopped_trading(self):
         rows = [{"symbol": "AAAUSDT", "status": "TRADING"}, {"symbol": "BBBUSDT", "status": "SETTLING"}, {"symbol": "CCCUSDT"}]
         dated = [{"symbol": "BBBUSDT", "status": "SETTLING", "contractType": "PERPETUAL", "deliveryDate": 1_790_000_000_000}]
-        for found, expected in ((rows, {"BBBUSDT-PERP.BINANCE": None}), (OSError("no network"), {}),
+        for found, expected in ((rows, {"BBBUSDT-PERP.BINANCE": None}), (OSError("no network"), None),
                                 (dated, {"BBBUSDT-PERP.BINANCE": 1_790_000_000_000 * 10**6})):
             with self.subTest(expected=expected), mock.patch.object(klines, "contracts", side_effect=[found]):
                 self.assertEqual(paper.stopped_trading(["AAAUSDT", "BBBUSDT", "CCCUSDT", "DDDUSDT"], None), expected)
@@ -1256,6 +1256,10 @@ class StartedTests(unittest.TestCase):
     def test_a_resumed_run_keeps_the_pauses_summary_until_its_node_runs(self):
         """#6583: a run killed later writes none, and its seal took the pause's end for its own; a resume refused before
         its node runs traded nothing, so there the pause's end is the run's."""
+        class HeldSession(paper.Session):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.fallen = "a gap"
         saved = {"started_ns": 1, "input_start_ns": 1, "cut_ns": 10, "recorder": {"funding": {}}, "sources": {}}
         for refusal in (None, Refusal("PAPER_NOT_IN_UNIVERSE", "BTCUSDT is not in the universe at T")):
             with self.subTest(refusal=refusal), tempfile.TemporaryDirectory() as name:
@@ -1270,15 +1274,15 @@ class StartedTests(unittest.TestCase):
                                        taker_fee="0", terms=root / "terms.json", proxy_url=None, left_out=[])
                 backend = mock.Mock(output=root, **{"state.return_value": saved, "accounts.return_value": {}})
                 loaded = SimpleNamespace(strategy_class=Reassigned, warmup=(), funding=0, metrics="5-MINUTE")
-                found, node = [], mock.Mock()
+                found, node, recorder = [], mock.Mock(), mock.Mock()
                 node.run.side_effect = lambda: found.append(((root / "summary.json").exists(), (root / "reports").exists()))
                 with mock.patch.object(paper_journal, "JOURNAL", None), mock.patch.object(paper_journal, "SESSION", None), \
                         mock.patch.object(paper, "NativeCache", return_value=backend), \
                         mock.patch.object(paper, "load_strategy", return_value=loaded), \
                         mock.patch.object(paper, "read_universe"), mock.patch.object(paper, "strategy_metadata", return_value={}), \
-                        mock.patch.object(paper, "stopped_trading", return_value={}), mock.patch.object(paper, "plan"), \
-                        mock.patch.object(paper, "build_node", return_value=(node, mock.Mock()), side_effect=refusal), \
-                        mock.patch.object(paper, "watch"), mock.patch.object(paper, "KlineEvents"), \
+                        mock.patch.object(paper, "stopped_trading", return_value=None), mock.patch.object(paper, "plan"), \
+                        mock.patch.object(paper, "build_node", return_value=(node, recorder), side_effect=refusal), \
+                        mock.patch.object(paper, "watch"), mock.patch.object(paper, "Session", HeldSession), mock.patch.object(paper, "KlineEvents"), \
                         mock.patch.object(paper, "summary", return_value={"stop_reason": "STOP"}), \
                         mock.patch.object(paper_journal, "pausing", return_value=True), \
                         mock.patch.object(paper_journal, "STOP_REASON", ["SIGTERM"]), \
@@ -1291,6 +1295,10 @@ class StartedTests(unittest.TestCase):
                     else:
                         paper._main(args)
                         self.assertEqual(found, [(False, True), "missed", "reports", "cut"])  # #6636: the cut knows what was missed
+                        self.assertIs(recorder.delisting.told, True)
+                # #6916: which contracts still trade was not read; never between `resumed` and a held run's refusal.
+                kinds = [json.loads(line)["kind"] for line in (root / "events.jsonl").read_text().splitlines()]
+                self.assertEqual(kinds[:3], ["resumed", "refusal", "contracts_unread"])
                 backend.retain_attempt.assert_called_once_with()
 
     def test_a_run_without_its_recovery_binding_is_refused(self):

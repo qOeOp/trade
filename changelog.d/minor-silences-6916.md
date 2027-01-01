@@ -1,0 +1,1 @@
+- Paper's event list says when Binance's contract list could not be read, for ten minutes or as the run resumed: a delisting would not be seen. One Live run whose record cannot be put into words no longer stops every run's Telegram notices (#6916).
