@@ -6,6 +6,7 @@ import email.message
 import functools
 import hashlib
 import io
+import json
 import tempfile
 import threading
 import time
@@ -25,7 +26,7 @@ from nautilus_trader.model import (BarType, CustomData, FundingRateUpdate, Instr
 from nautilus_trader.trading import Strategy
 
 from engine import (flow, history, klines, order_rules, paper, paper_journal, paper_recorder,
-                    paper_session, paper_source, realtime, warmup_read, warmup_venue)
+                    paper_session, paper_source, protection, realtime, warmup_read, warmup_venue)
 from engine.paper_account import PaperAccount
 from engine.paper_redis import CacheUnavailable
 from engine.cadence import Cadence
@@ -225,7 +226,8 @@ class HoldTests(unittest.TestCase):
 
             def on_instrument_status(self, status):
                 seen.append(("status", status.action.name))
-        cls = type("PaperStatus", (paper_source._PaperConfigured, Source), {**paper_source.paper_callbacks(Source), "clock": None})
+        cls = type("PaperStatus", (paper_source._PaperConfigured, Source), {
+            **paper_source.paper_callbacks(Source), "clock": None, "cache": mock.Mock()})
         source = object.__new__(cls)
         source._paper_held, source._paper_released_ns = [], 0
         source._paper_cadence = {str(IID): mock.Mock(**{"mark.return_value": False})}
@@ -238,7 +240,7 @@ class HoldTests(unittest.TestCase):
         rows = delisting.rows_by_instrument([{"symbol": "BTCUSDT", "contractType": "PERPETUAL", "status": "TRADING",
                                               "deliveryDate": (DAY + 7 * DAY_NS) // 10**6}])
         with mock.patch.object(paper_journal, "JOURNAL") as journal:
-            delisting.announce(rows, due, lambda handed, status: handed._status_handed(status))  # the recorder's timer
+            delisting.announce(rows, due, lambda handed, status: handed._paper_status(status))  # the recorder's timer
             self.assertEqual(seen, [], "it releases no held callback: the bar still waits for its fills")
             source.on_mark_price(mark(due + 1))  # the next data dispatch
         self.assertEqual(seen, [("bar", due), ("status", "PRE_CLOSE")])
@@ -278,7 +280,7 @@ class MetricsJournalTests(unittest.TestCase):
         for seen in ([], None):
             with self.subTest(reads=seen is not None), mock.patch.object(paper_journal, "JOURNAL") as journal:
                 self.instance(seen).on_data(self.row())
-                self.assertEqual(journal.write.call_args_list, [mock.call(
+                self.assertEqual(journal.market.call_args_list, [mock.call(
                     "metrics", instrument_id=str(IID), ts_event=DAY, sum_open_interest="97897.5650000000000000",
                     count_toptrader_long_short_ratio="3.6904", sum_toptrader_long_short_ratio=None,
                     count_long_short_ratio="2.0001")])
@@ -303,7 +305,7 @@ class MetricsJournalTests(unittest.TestCase):
         self.addCleanup(feed.ROWS.clear)
         with mock.patch.object(paper_journal, "JOURNAL") as journal:
             self.assertTrue(source._runner_step(state, DAY + VISIBLE_NS))
-        self.assertEqual(journal.write.call_args_list, [mock.call("metrics", instrument_id=str(IID), ts_event=DAY,
+        self.assertEqual(journal.market.call_args_list, [mock.call("metrics", instrument_id=str(IID), ts_event=DAY,
                                                             **{name: "1.5000000000000000" for name in metrics.ENDPOINTS})])
 
     def test_the_feeds_hand_over_releases_no_held_callback_before_its_fills(self):
@@ -343,7 +345,7 @@ class MetricsJournalTests(unittest.TestCase):
             self.assertEqual(seen, [("bar", due)], "the row waits for the fills of what the bar's on_bar sent")
             source.on_mark_price(mark(due + MINUTE_NS))  # a dispatch after it
         self.assertEqual(seen, [("bar", due), ("metrics", DAY)])
-        self.assertEqual([call.args[0] for call in journal.write.call_args_list], ["metrics", "order"],
+        self.assertEqual([call.args[0] for call in journal.method_calls], ["metrics", "order"],
                          "no release_late: the fill reached the cache before the on_bar of its bar ran")
         self.assertEqual(source._paper_held, [])
 
@@ -386,7 +388,7 @@ class MetricsJournalTests(unittest.TestCase):
                 mock.patch.object(paper_journal, "JOURNAL") as journal:
             source._runner_unfollow(open_interest(), str(IID))
             source._runner_unfollow(open_interest(), str(IID))  # no longer followed: nothing to record
-        self.assertEqual(journal.write.call_args_list, [mock.call("metrics_unsubscribed", instrument_id=str(IID))])
+        self.assertEqual(journal.market.call_args_list, [mock.call("metrics_unsubscribed", instrument_id=str(IID))])
         self.assertEqual(source._runner_followed, {})
         clock.cancel_timer.assert_called_with("runner-feed")
 
@@ -460,6 +462,69 @@ class JournalFailureTests(unittest.TestCase):
         journal.state({"positions": []})  # skipped, not raised
         self.assertFalse((journal.output / "state.json").exists())
 
+    def test_market_rows_go_in_one_write_with_the_next_line_the_timer_or_the_recovery_point(self):
+        """#6874: a row a write held the node's thread on a slow disk, and with it every later bar and order."""
+        journal = self.journal([])
+        path = journal.output / "events.jsonl"
+        self.minute(7)
+        journal.market("bar", ts_event=7 * MINUTE_NS - 1)  # a minute's first row does not wait
+        kinds = lambda: [json.loads(line)["kind"] for line in path.read_text().splitlines()]  # noqa: E731
+        for ends in (lambda: journal.write("order"), journal.flush, journal.sync, journal.close):
+            before = kinds()
+            journal.market("bar", ts_event=7 * MINUTE_NS - 1)
+            journal.market("metrics")
+            self.assertEqual(kinds(), before)
+            with mock.patch.object(journal, "_stream", wraps=journal._stream) as stream:
+                ends()
+            self.assertEqual(stream.write.call_count, 1)
+            self.assertEqual(kinds()[len(before):], ["bar", "metrics", *(["order"] if len(before) == 1 else [])])
+
+    def test_a_minutes_first_row_does_not_wait_so_a_kill_shortens_no_compared_window(self):
+        """The last line's minute ends the window a killed run is compared in (paper.compare.window), and what differs in
+        the window's last minute is its end's: one minute less excused a difference of the minute before."""
+        journal, minutes = self.journal([]), []
+        for minute in (7, 8):
+            self.minute(minute)
+            for _ in range(3):
+                journal.market("metrics")
+            minutes.append([json.loads(line)["wall_ns"] // MINUTE_NS for line in (journal.output / "events.jsonl").read_text().splitlines()])
+        self.assertEqual(minutes, [[7], [7, 7, 7, 8]])
+        self.minute(7)  # the clock set back
+        journal.market("metrics")
+        self.assertEqual(len((journal.output / "events.jsonl").read_text().splitlines()), 7)
+        journal.market("bar", ts_event=7 * MINUTE_NS - 1)
+        self.assertEqual(len((journal.output / "events.jsonl").read_text().splitlines()), 7)
+        journal.market("bar", ts_event=6 * MINUTE_NS - 1)  # over a minute late
+        self.assertEqual(len((journal.output / "events.jsonl").read_text().splitlines()), 9)
+
+    def minute(self, at: int):
+        clock = mock.patch.object(paper_journal.time, "time_ns", return_value=at * MINUTE_NS)
+        clock.start()
+        self.addCleanup(clock.stop)
+
+    def test_a_refused_market_row_stops_the_run_and_no_recovery_point_follows_it(self):
+        stops: list = []
+        journal = self.journal(stops)
+        self.minute(7)
+        journal.market("bar", ts_event=7 * MINUTE_NS - 1)
+        self.refusing(journal, write=self.FULL)
+        journal.market("bar", ts_event=7 * MINUTE_NS - 1)
+        self.assertEqual(stops, [])
+        with self.assertRaises(OSError):
+            journal.sync()
+        journal.write("order")
+        journal._stream.write.assert_called_once()
+        self.assertEqual(stops, ["stop"])
+
+    def test_the_rows_that_wait_are_written_when_another_file_is_refused(self):
+        journal = self.journal(stops := [])
+        journal.market("bar", ts_event=7 * MINUTE_NS - 1)
+        journal.fail(self.FULL)
+        journal.market("bar", ts_event=7 * MINUTE_NS - 1)
+        journal.write("order")
+        self.assertEqual((stops, [json.loads(line)["kind"] for line in (journal.output / "events.jsonl").read_text().splitlines()]),
+                         (["stop"], ["bar"]))
+
     def test_a_refused_flush_or_state_file_is_the_same_failure(self):
         for name in ("sync", "state"):
             with self.subTest(name):
@@ -530,16 +595,19 @@ class KlineEventTests(unittest.TestCase):
         klines = SimpleNamespace(drain=lambda: [(str(IID), 59_999_000_000, 60_005_000_000)],
                                  drain_states=lambda: [("up", 58_000_000_000, None),
                                                        ("down", 61_000_000_000, "silent")])
-        session = SimpleNamespace(backend=SimpleNamespace(health=mock.Mock()), ready=True, held=False,
-                                  try_cut=calls.try_cut)
-        with mock.patch.object(paper_journal, "KLINES", klines), mock.patch.object(paper_journal, "SESSION", session), \
-                mock.patch.object(paper_journal, "JOURNAL", SimpleNamespace(write=calls.journal)), mock.patch.object(recorder, "_protection"), \
+        session = SimpleNamespace(backend=SimpleNamespace(health=mock.Mock()), ready=True, held=False, refused=None, supported=True,
+                                  callback=nullcontext, try_cut=calls.try_cut)
+        with mock.patch.object(paper_recorder.paper_terms, "QUEUE", ["an entry"]), mock.patch.object(paper_recorder.paper_terms, "release", calls.release), \
+                mock.patch.object(paper_journal, "KLINES", klines), mock.patch.object(paper_journal, "SESSION", session), \
+                mock.patch.object(paper_journal, "JOURNAL", SimpleNamespace(market=calls.journal, flush=calls.flush)), mock.patch.object(recorder, "_protection"), \
                 mock.patch.object(paper_recorder.Recorder, "cache", new_callable=mock.PropertyMock):
             recorder.on_stop_timer(None)
-        self.assertEqual(calls.mock_calls[:4], [
+        self.assertEqual(calls.mock_calls[:6], [
             mock.call.journal("kline_socket", state="up", at_ns=58_000_000_000),
             mock.call.journal("kline_socket", state="down", at_ns=61_000_000_000, reason="silent"),
             mock.call.journal("kline_events", ts_event=59_999_000_000, sent_ms=[["BTCUSDT", 6]]),
+            mock.call.flush(),  # a disk that refuses it stops the run, so no entry is sent on what it lost
+            mock.call.release(mock.ANY, mock.ANY, stopping=mock.ANY, pausing=mock.ANY, missing=mock.ANY),
             mock.call.try_cut(mock.ANY)])
 
 
@@ -684,7 +752,8 @@ class PauseTests(unittest.TestCase):
                 self.recorder.handle, self.recorder.stopping_since = mock.Mock(), None
                 handle = self.recorder.handle
                 paper.checkpoint.dirty.side_effect = disk_error
-                failed = SimpleNamespace(fail=lambda exc: paper_journal.request_stop(paper.JOURNAL_WRITE_FAILED))
+                failed = SimpleNamespace(flush=mock.Mock(),
+                                         fail=lambda exc: paper_journal.request_stop(paper.JOURNAL_WRITE_FAILED))
                 session = SimpleNamespace(backend=SimpleNamespace(health=mock.Mock(), output=Path("out")),
                                           ready=False, refused=reason, restore_deadline=float("inf"), supported=True,
                                           held=False, saved={"sources": {}}, before_stop=mock.Mock(),
@@ -752,7 +821,7 @@ class PauseTests(unittest.TestCase):
 
     def test_a_pause_waits_for_a_bar_or_event_held_for_its_close(self):
         """Session.cut refuses while engine.boundary holds something, so the pause waits for it."""
-        self.source.__dict__["_boundary"] = {"bars": {MINUTE_NS: [(object(), None)]}, "events": []}
+        self.source.__dict__["_runner_closes"] = {"bars": {MINUTE_NS: [(object(), None)]}, "events": []}
         session = SimpleNamespace(backend=SimpleNamespace(health=mock.Mock()), ready=True, refused=None, held=False,
                                   supported=True, saved=None, before_stop=mock.Mock(), try_cut=mock.Mock(),
                                   due=mock.Mock(return_value=None))
@@ -762,7 +831,7 @@ class PauseTests(unittest.TestCase):
             self.recorder.on_stop_timer(None)
             self.recorder.on_stop_timer(None)
             handle.stop.assert_not_called()
-            self.source.__dict__["_boundary"]["bars"].clear()
+            self.source.__dict__["_runner_closes"]["bars"].clear()
             self.recorder.on_stop_timer(None)
         handle.stop.assert_called_once()
 
@@ -1153,7 +1222,7 @@ class StartedTests(unittest.TestCase):
     def test_a_resumed_run_knows_which_of_its_contracts_binance_says_stopped_trading(self):
         rows = [{"symbol": "AAAUSDT", "status": "TRADING"}, {"symbol": "BBBUSDT", "status": "SETTLING"}, {"symbol": "CCCUSDT"}]
         dated = [{"symbol": "BBBUSDT", "status": "SETTLING", "contractType": "PERPETUAL", "deliveryDate": 1_790_000_000_000}]
-        for found, expected in ((rows, {"BBBUSDT-PERP.BINANCE": None}), (OSError("no network"), {}),
+        for found, expected in ((rows, {"BBBUSDT-PERP.BINANCE": None}), (OSError("no network"), None),
                                 (dated, {"BBBUSDT-PERP.BINANCE": 1_790_000_000_000 * 10**6})):
             with self.subTest(expected=expected), mock.patch.object(klines, "contracts", side_effect=[found]):
                 self.assertEqual(paper.stopped_trading(["AAAUSDT", "BBBUSDT", "CCCUSDT", "DDDUSDT"], None), expected)
@@ -1182,12 +1251,16 @@ class StartedTests(unittest.TestCase):
                     self.assertRaises(StopIteration):
                 paper._run(args)
         session = plan.call_args.kwargs["fetch"].keywords["session"]
-        self.assertEqual((plan.call_args.args[0], session.ended, session.fallen),
-                         (["AAAUSDT", "BBBUSDT"], {iid}, None))
+        self.assertEqual((plan.call_args.args[0], session.ended, session.paused, session.fallen),
+                         (["AAAUSDT", "BBBUSDT"], {iid}, {iid}, None))
 
     def test_a_resumed_run_keeps_the_pauses_summary_until_its_node_runs(self):
         """#6583: a run killed later writes none, and its seal took the pause's end for its own; a resume refused before
         its node runs traded nothing, so there the pause's end is the run's."""
+        class HeldSession(paper.Session):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.fallen = "a gap"
         saved = {"started_ns": 1, "input_start_ns": 1, "cut_ns": 10, "recorder": {"funding": {}}, "sources": {}}
         for refusal in (None, Refusal("PAPER_NOT_IN_UNIVERSE", "BTCUSDT is not in the universe at T")):
             with self.subTest(refusal=refusal), tempfile.TemporaryDirectory() as name:
@@ -1202,15 +1275,15 @@ class StartedTests(unittest.TestCase):
                                        taker_fee="0", terms=root / "terms.json", proxy_url=None, left_out=[])
                 backend = mock.Mock(output=root, **{"state.return_value": saved, "accounts.return_value": {}})
                 loaded = SimpleNamespace(strategy_class=Reassigned, warmup=(), funding=0, metrics="5-MINUTE")
-                found, node = [], mock.Mock()
+                found, node, recorder = [], mock.Mock(), mock.Mock()
                 node.run.side_effect = lambda: found.append(((root / "summary.json").exists(), (root / "reports").exists()))
                 with mock.patch.object(paper_journal, "JOURNAL", None), mock.patch.object(paper_journal, "SESSION", None), \
                         mock.patch.object(paper, "NativeCache", return_value=backend), \
                         mock.patch.object(paper, "load_strategy", return_value=loaded), \
                         mock.patch.object(paper, "read_universe"), mock.patch.object(paper, "strategy_metadata", return_value={}), \
-                        mock.patch.object(paper, "stopped_trading", return_value={}), mock.patch.object(paper, "plan"), \
-                        mock.patch.object(paper, "build_node", return_value=(node, mock.Mock()), side_effect=refusal), \
-                        mock.patch.object(paper, "watch"), mock.patch.object(paper, "KlineEvents"), \
+                        mock.patch.object(paper, "stopped_trading", return_value=None), mock.patch.object(paper, "plan"), \
+                        mock.patch.object(paper, "build_node", return_value=(node, recorder), side_effect=refusal), \
+                        mock.patch.object(paper, "watch"), mock.patch.object(paper, "Session", HeldSession), mock.patch.object(paper, "KlineEvents"), \
                         mock.patch.object(paper, "summary", return_value={"stop_reason": "STOP"}), \
                         mock.patch.object(paper_journal, "pausing", return_value=True), \
                         mock.patch.object(paper_journal, "STOP_REASON", ["SIGTERM"]), \
@@ -1223,6 +1296,10 @@ class StartedTests(unittest.TestCase):
                     else:
                         paper._main(args)
                         self.assertEqual(found, [(False, True), "missed", "reports", "cut"])  # #6636: the cut knows what was missed
+                        self.assertIs(recorder.delisting.told, True)
+                # #6916: which contracts still trade was not read; never between `resumed` and a held run's refusal.
+                kinds = [json.loads(line)["kind"] for line in (root / "events.jsonl").read_text().splitlines()]
+                self.assertEqual(kinds[:3], ["resumed", "refusal", "contracts_unread"])
                 backend.retain_attempt.assert_called_once_with()
 
     def test_a_run_without_its_recovery_binding_is_refused(self):
@@ -1345,7 +1422,7 @@ class SnapshotTests(unittest.TestCase):
         cache = SimpleNamespace(account_for_venue=lambda venue: None, orders_open=list,
                                 positions_open=lambda instrument_id=None: [position])
         with mock.patch.object(paper_recorder.Recorder, "cache", new_callable=mock.PropertyMock, return_value=cache), \
-                mock.patch.object(Cadence, "published", None), mock.patch.object(paper_journal, "journal") as journal:
+                mock.patch.object(Cadence, "published", None), mock.patch.object(paper_journal, "market") as journal:
             recorder.on_mark_price(MarkPriceUpdate(IID, Price.from_str("100.0"), settlement - 30 * 10**9,
                                                    settlement - 30 * 10**9))
             recorder.on_funding_rate(estimate(settlement - 20 * 10**9, settlement))
@@ -1366,7 +1443,7 @@ class SnapshotTests(unittest.TestCase):
             "minute": None, "marks": {str(IID): [settlement - 120 * 10**9, "99.0"]}, "funding": {str(IID): settlement}}}),
             resumed)
         with mock.patch.object(paper_recorder.Recorder, "cache", new_callable=mock.PropertyMock, return_value=cache), \
-                mock.patch.object(Cadence, "published", None), mock.patch.object(paper_journal, "journal") as journal:
+                mock.patch.object(Cadence, "published", None), mock.patch.object(paper_journal, "market") as journal:
             resumed.on_mark_price(MarkPriceUpdate(IID, Price.from_str("105.0"), settlement + 781 * 10**9,
                                                   settlement + 781 * 10**9))
             resumed.on_funding_rate(estimate(settlement + 782 * 10**9, settlement + 8 * 3600 * 10**9))
@@ -1717,11 +1794,27 @@ class EntryTermsTests(unittest.TestCase):
         get.assert_not_called()
         self.assertIs(self.sent.call_args.args[0], order)
 
+    def test_only_a_delisted_contract_s_position_goes_without_the_protection_check(self):
+        session, position = paper_journal.SESSION, SimpleNamespace(instrument_id=IID, id="P-1")
+        recorder = SimpleNamespace(cache=SimpleNamespace(positions_open=lambda: [position]), clock=mock.Mock(), _cancel=mock.Mock(),
+                                   cadence={}, gaps=mock.Mock(**{"update.side_effect": lambda now, filled: [*filled], "since": {"P-1": 1}}))
+        session.ended = session.paused = frozenset({str(IID)})
+        with mock.patch.multiple(paper_recorder, signed=lambda _: Decimal(1)), \
+                mock.patch.multiple(protection, of_position=mock.Mock(), stop_quantity=lambda *_: Decimal(0), filling=mock.Mock()):
+            paper_recorder.Recorder._protection(recorder)
+            self.assertEqual([call.args[0] for call in self.journal.call_args_list], ["protection_gap"], "paused: still held")
+            paper_recorder.Recorder._delisted(recorder, {str(IID): 5})
+            self.assertEqual((session.ended, session.paused), ({str(IID)}, frozenset()))
+            paper_recorder.Recorder._protection(recorder)
+        self.assertEqual([call.args[0] for call in self.journal.call_args_list], ["protection_gap", "delisted"])
+
     def test_no_order_of_a_source_goes_out_on_a_contract_binance_delisted(self):
         """#6390: a replay's engine takes none after a settlement either; the Sandbox would fill it at the last price."""
-        with mock.patch.object(paper_journal.SESSION, "ended", frozenset({str(IID)})):
+        for paused, said in ((frozenset(), "Binance delisted"), (frozenset({str(IID)}), "Binance had paused")):
             for reduce_only in (False, True):
-                with self.subTest(reduce_only=reduce_only):
+                with self.subTest(reduce_only=reduce_only, paused=paused), \
+                        mock.patch.object(paper_journal.SESSION, "ended", frozenset({str(IID)})), \
+                        mock.patch.object(paper_journal.SESSION, "paused", paused):
                     self.journal.reset_mock()
                     _, get = self.submit(self.exchange("0.10"), reduce_only=reduce_only)
                     get.assert_not_called()
@@ -1729,6 +1822,7 @@ class EntryTermsTests(unittest.TestCase):
                     [call] = self.journal.call_args_list
                     self.assertEqual((call.args, call.kwargs["code"], call.kwargs["client_order_id"]),
                                      (("entry_not_sent",), "PAPER_INSTRUMENT", "O-1"))
+                    self.assertTrue(call.kwargs["reason"].startswith(said))
         self.assertEqual(paper_journal.STOP_REASON, [])
 
     def test_a_contract_answer_without_its_status_refuses_the_entry(self):

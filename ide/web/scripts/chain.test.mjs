@@ -467,7 +467,7 @@ test("the stage shown is the one picked while the version has it, else paper, el
   assert.equal(stage.backtestTrial(trials, 4).trial_id, 4, "a history segment with evidence draws when picked (20261120-04)");
   assert.equal(stage.backtestTrial(trials, 5).trial_id, 1, "one without evidence does not");
   assert.equal(stage.backtestTrial(trials, 6).trial_id, 1, "a precheck seals no run");
-  assert.deepEqual([["BTCUSDT"], ["BTCUSDT", "ETHUSDT"], ["A", "B", "C"]].map(stage.contracts), ["BTCUSDT", "BTCUSDT, ETHUSDT", "3 contracts"]);
+  assert.deepEqual([["BTCUSDT"], ["A", "B", "C", "D"]].map((symbols) => stage.stageName("paper", null, sealed(6, { symbols }))), ["Paper · BTCUSDT", "Paper · 4 contracts"]);
   assert.equal(stage.stageName("paper", null, sealed(6, { symbols: ["ETHUSDT"] })), "Paper · ETHUSDT", "a run is named by its contracts, after its version");
 });
 

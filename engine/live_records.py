@@ -20,6 +20,23 @@ def keep(output: Path, prefix: str, snapshot: dict) -> str:
     return name
 
 
+NEVER_ARRIVED = "entry_never_arrived"  # entry_denied's detail of an entry proven not to be at Binance (engine.live_absent)
+
+
+UNHEARD = ("OrderPendingCancel", "OrderCancelRejected")  # neither says that Binance has the order
+
+
+def never_arrived(rows: list[dict]) -> set[str]:
+    """The entries lost for good: one Binance answered after all is not."""
+    lost: set[str] = set()
+    for row in rows:
+        if row.get("event") == "entry_denied" and row.get("detail") == NEVER_ARRIVED:
+            lost.add(row["client_order_id"])
+        elif row.get("event") == "order" and row["native"].get("type") not in UNHEARD:
+            lost.discard(row["native"].get("client_order_id"))
+    return lost
+
+
 def journal(output: Path) -> list[dict]:
     """The run's events.jsonl (engine.live_session.Session.event), row by row. An unreadable file, or a line that is
     not a JSON object, raises: each caller decides what a damaged journal means for it."""
@@ -39,9 +56,9 @@ def unanswered(rows: list[dict]) -> bool:
         found = row["native"] if row.get("event") == "order" else {}
         if found.get("type") == "OrderSubmitted":
             sent.add(found["client_order_id"])
-        elif found.get("type") not in ("OrderPendingCancel", "OrderCancelRejected"):  # neither says that Binance has the order
+        elif found.get("type") not in UNHEARD:
             sent -= {found.get("client_order_id")}
-    return bool(sent)
+    return bool(sent - never_arrived(rows))
 
 
 def strategy_ids(manifest: dict) -> dict[str, StrategyId]:
@@ -60,7 +77,9 @@ def owned(query, manifest: dict, **filters) -> list:
     return [item for strategy in strategy_ids(manifest).values() for item in query(strategy_id=strategy, **filters)]
 
 
-def pending_orders(cache, strategy_id=None) -> list:
+def pending_orders(cache, strategy_id=None, absent=frozenset()) -> list:
     """The unclosed orders, initialized local ones included (engine.order_rules.unclosed): Cache.orders would build
-    each order the run ever sent, on 1 s timers for as long as the run lasts."""
-    return unclosed(cache, {} if strategy_id is None else {"strategy_id": strategy_id})
+    each order the run ever sent, on 1 s timers for as long as the run lasts. Those in `absent` (Session.absent.orders) are left
+    out until Binance answers them after all."""
+    return [order for order in unclosed(cache, {} if strategy_id is None else {"strategy_id": strategy_id})
+            if str(order.client_order_id) not in absent or order.venue_order_id is not None]

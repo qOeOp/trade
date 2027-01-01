@@ -1,6 +1,7 @@
 """Offline Live assembly and ownership boundaries; no authenticated venue calls."""
 
 from argparse import Namespace
+from concurrent.futures import Future
 from decimal import Decimal
 import contextlib
 import copy
@@ -20,10 +21,10 @@ from unittest import mock
 import nautilus_trader
 from nautilus_trader.common import SocketState
 from nautilus_trader.infrastructure import RedisCacheConfig
-from nautilus_trader.model import AccountId, InstrumentId, OrderSide, OrderStatus, OrderType, Price, Quantity
+from nautilus_trader.model import AccountId, InstrumentId, OrderSide, OrderStatus, OrderType, PositionSide, Price, Quantity
 
 from engine import binance_ban, live, order_rules
-from engine import live_commands as commands, live_connection, live_lifecycle, live_node, live_observation, live_session, live_source as live_source_runtime, rest_pace
+from engine import live_absent, live_commands as commands, live_connection, live_lifecycle, live_node, live_observation, live_session, live_source as live_source_runtime, rest_pace
 from engine.config import RUNTIME_CONTRACT, Refusal
 from engine.live_errors import LiveRefusal
 from engine.live_records import strategy_ids
@@ -1846,6 +1847,89 @@ class LiveTests(unittest.TestCase):
         native.cancel_all_orders.assert_called_once_with(source, "AAA", "BUY", None, False)
         self.assertEqual(source.cancel_order.call_count, 2)
         session.node.handle.return_value.stop.assert_not_called()
+
+    def test_a_stop_with_only_a_lost_entry_left_asks_once_more_cancels_nothing_and_ends_clean(self):
+        """#6771: the reads for it fail here, so the earlier proof holds after RECHECK_SECONDS."""
+        session = live.Session(self.manifest, self.output, "run", account_verified=True)
+        session.begin_stop("requested")
+        source, began = mock.Mock(), session.stop_at
+        session.sources, session.node = {"BTCUSDT": source}, mock.Mock()
+        entry = SimpleNamespace(is_reduce_only=False, is_closed=False, client_order_id="01a2cecd-2a2a-7257-9a50-fad7e281024c", side="BUY",
+                                instrument_id="BTCUSDT-PERP.BINANCE", status=OrderStatus.SUBMITTED, order_type=OrderType.LIMIT,
+                                strategy_id=self.instance, venue_order_id=None, ts_submitted=live.time.time_ns(), ts_init=live.time.time_ns())
+        session.absent.load({entry.client_order_id}, "run")
+        cache = native_cache_mock()
+        cache.positions_open.return_value, cache.order = [], lambda _: entry
+        cache.orders.return_value = cache.orders_inflight.return_value = [entry]
+        observer = SimpleNamespace(session=session, last_query=began, cache=cache, query_account=mock.Mock())
+        failed = Future()
+        failed.set_exception(LiveRefusal("LIVE_ACCOUNT_UNAVAILABLE", "x"))
+        with mock.patch.object(live_absent, "observe", return_value=failed) as asked, mock.patch.object(live_session, "Strategy"):
+            for second, ended in ((0, False), (1, False), (live_absent.RECHECK_SECONDS, False), (live_absent.RECHECK_SECONDS + 2, True)):
+                with mock.patch.object(live.time, "monotonic", return_value=began + second):
+                    live_lifecycle.Observer.observe(observer)
+                self.assertEqual((session.native_flat, session.node.handle.return_value.stop.called), (ended, ended), second)
+        self.assertTrue(asked.called)
+        source.cancel_order.assert_not_called()
+        self.assertEqual(live_absent.exit_status(session), 0)
+
+    def stopped_at(self, session, order, *, stop_at: int, silent=None, answers=True) -> int | None:
+        """The second in which a flat run's stop, begun at `stop_at`, ends the node, with `order` unanswered since 0."""
+        session.node, began = mock.Mock(), float(int(live.time.monotonic()))  # whole seconds: no rounding moves the end
+        cache = native_cache_mock()
+        cache.positions_open.return_value, cache.order = [], lambda _: order
+        cache.orders.return_value = cache.orders_inflight.return_value = [order]
+        observer = SimpleNamespace(session=session, last_query=began + 1000, cache=cache, query_account=mock.Mock())
+
+        def observe(_reader, _symbols, orders):
+            (future := Future()).set_result((live.time.monotonic(), {"orders": [], "algo_orders": [], "positions": []}, [answers] * len(orders)))
+            return future
+
+        with mock.patch.object(live_absent, "observe", side_effect=observe), mock.patch.object(live_session, "Strategy"), \
+                mock.patch.object(live_absent, "require_clock"), mock.patch.object(live_absent.live_comparison, "position_differences", return_value=[]), \
+                mock.patch.object(live_lifecycle.live_brake, "tick"), mock.patch.object(live_connection, "tick"), \
+                mock.patch.object(live.time, "time_ns") as wall, mock.patch.object(live.time, "monotonic") as monotonic:
+            for second in range(200):
+                wall.return_value, monotonic.return_value = second * 10**9, began + second
+                if second == stop_at:
+                    session.begin_stop("protection_missing" if silent else "duration_elapsed", **({"silent": silent} if silent else {}))
+                live_lifecycle.Observer.observe(observer)
+                if session.node.handle().stop.called:
+                    return second
+        return None
+
+    def unanswered(self, **values):
+        return SimpleNamespace(**{"is_reduce_only": False, "is_closed": False, "client_order_id": "01a2cecd-2a2a-7257-9a50-fad7e281024c", "side": "BUY",
+                                  "instrument_id": "BTCUSDT-PERP.BINANCE", "status": OrderStatus.SUBMITTED, "order_type": OrderType.LIMIT,
+                                  "strategy_id": self.instance, "venue_order_id": None, "ts_submitted": 0, "ts_init": 0} | values)
+
+    def test_a_lost_stop_proven_absent_after_the_grace_ends_the_run_clean(self):
+        """#6771: sent at 0, the position closed since; the grace is over at 55, the second round at 90 proves it."""
+        session = live.Session(self.manifest, self.output, "run", account_verified=True)
+        session.sources = {"BTCUSDT": mock.Mock()}
+        stop = self.unanswered(is_reduce_only=True, side="SELL", order_type=OrderType.STOP_MARKET)
+        ended = self.stopped_at(session, stop, stop_at=25, silent={stop.client_order_id})
+        self.assertEqual((ended, session.native_flat, session.failed, live_absent.exit_status(session)), (91, True, False, 0))
+        self.assertNotIn('"unresolved"', (self.output / "events.jsonl").read_text())
+
+    def test_protection_is_missing_by_silence_only_where_every_late_position_has_a_stop_without_an_answer(self):
+        stop = self.unanswered(is_reduce_only=True, side="SELL", order_type=OrderType.STOP_MARKET)
+        long = [SimpleNamespace(id=name, strategy_id=self.instance, instrument_id=stop.instrument_id, side=PositionSide.LONG,
+                                quantity=SimpleNamespace(as_decimal=lambda: Decimal(1))) for name in "AB"]
+        for stops, cause in (({"A": [stop], "B": [stop]}, {stop.client_order_id}), ({"A": [stop], "B": []}, set())):
+            session = live.Session(self.manifest, self.output, "run", account_verified=True)
+            session.gaps = mock.Mock(update=lambda _now, found: found)
+            with mock.patch.object(live_session.protection, "of_position", return_value=[]), \
+                    mock.patch.object(live_session.protection, "orders_of", side_effect=lambda _cache, name: stops[name]):
+                session.check_protection(mock.Mock(positions_open=mock.Mock(return_value=long)), 1.0)
+            self.assertEqual((session.stopping, session.absent.cause, session.failed), (True, cause, not cause))
+
+    def test_a_run_stopped_before_its_source_was_built_ends_at_the_grace_with_an_entry_not_proven_absent(self):
+        session = live.Session(self.manifest, self.output, "run", account_verified=True)
+        session.sources, session.keepers = {}, {"BTCUSDT": mock.Mock()}
+        ended = self.stopped_at(session, self.unanswered(), stop_at=0, answers=False)
+        self.assertEqual((ended, session.failed), (101, True))  # STOP_NS after it was sent
+        self.assertIn('"unresolved"', (self.output / "events.jsonl").read_text())
 
     def test_stop_gives_a_cancel_the_source_already_sent_one_interval(self):
         session = live.Session(self.manifest, self.output, "run", account_verified=True)

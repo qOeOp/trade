@@ -178,7 +178,7 @@ def plan(symbols: list[str], membership: dict, start_ns: int, warm_at: int, mont
     return planned
 
 
-def stopped_trading(symbols: list[str], proxy_url: str | None) -> dict[str, int | None]:
+def stopped_trading(symbols: list[str], proxy_url: str | None) -> dict[str, int | None] | None:
     """The instrument IDs of a resumed run's contracts that Binance says stopped trading
     (engine.contract_terms.not_trading), with the time it delisted each (None: it gives none). Each keeps its instance: its instrument, positions and orders are in the native
     checkpoint. None when Binance's contracts cannot be read."""
@@ -189,7 +189,7 @@ def stopped_trading(symbols: list[str], proxy_url: str | None) -> dict[str, int 
         return {instrument_id(symbol): None if at is None else at * settlement.MS_NS for symbol, at in when.items()}
     except Exception as exc:  # the network, or an answer without its contracts
         print(f"Binance's contract statuses were not read ({type(exc).__name__}: {exc}).", file=sys.stderr, flush=True)
-        return {}
+        return None
 
 
 def build_node(planned: list[PaperInputs], loaded: LoadedStrategy, proxy_url: str | None,
@@ -252,7 +252,8 @@ def build_node(planned: list[PaperInputs], loaded: LoadedStrategy, proxy_url: st
                           else strategy_runtime.configure_strategy(loaded, inputs, paper_class))
     node.add_actor(warmup_venue.WarmupActor())
     recorder = Recorder(RecorderConfig([item.instrument_id for item in planned], terms))
-    recorder.delisting, recorder.settlements = delisting.Poll(functools.partial(klines.contracts, proxy_url)), settlements
+    recorder.delisting, recorder.settlements = delisting.Poll(functools.partial(klines.contracts, proxy_url),
+                                                               journal=paper_journal.journal), settlements
     node.add_actor(recorder)
     if recorder.trader_id is None:  # the node registers this instance itself; one it does not would record nothing
         raise Refusal("NATIVE_EXECUTION_FAILED", "the node did not register the paper recorder")
@@ -385,7 +386,8 @@ def _run(args) -> bool:
         backend.close()
         raise
     started_ns = saved["started_ns"] if saved else time.time_ns()
-    ended = stopped_trading(args.symbols, args.proxy_url) if saved else {}
+    statuses = stopped_trading(args.symbols, args.proxy_url) if saved else {}
+    ended = statuses or {}
     if saved:
         drop_settlements(saved, ended, time.time_ns())
     warmup_read.preread_source(loaded, [instrument_id(symbol) for symbol in args.symbols], args.proxy_url,  # T follows it
@@ -416,6 +418,7 @@ def _run(args) -> bool:
                                                   release=release_before)
         session.account, session.preread, session.stopped = PaperAccount(args.output, backend), preread, paper_journal.STOP.is_set
         session.ended, session.settled = frozenset(ended), settlement.settled(args.output) if saved else frozenset()
+        session.paused = frozenset(iid for iid, at in ended.items() if at is None)
         checkpoint.dirty(args.output)
         warm_at = session.warm_at  # a recovery that back-fills an aggregation may move it (Session.crossed)
         if saved:
@@ -426,6 +429,8 @@ def _run(args) -> bool:
                 # held start from this line following `resumed` (paper.compare.held_since).
                 paper_journal.journal("refusal", code="PAPER_RECOVERY_UNAVAILABLE",
                                       reason=f"{session.fallen}; the run is held")
+            if statuses is None:  # the run goes on as if every contract still traded, until a read says otherwise
+                paper_journal.journal("contracts_unread", failure_type="start")  # never between the two lines above
         else:
             # The runner's own protocol verdict (recovery.declares_recovery), which the page and paper compare
             # read; not in strategy_metadata, which also feeds the replay summary.
@@ -446,6 +451,7 @@ def _run(args) -> bool:
                           (args.maker_fee, args.taker_fee), catalog, args.leverage,
                           {instrument_id(symbol): market_terms[symbol] for symbol in args.symbols}, session)
         recorder.handle = node.handle()
+        recorder.delisting.told = statuses is None  # type: ignore[union-attr]  # its first read that succeeds tells the end
 
         threading.Thread(target=watch, args=(args, started_ns), daemon=True).start()
         paper_journal.KLINES = kline_events = KlineEvents(args.symbols, args.proxy_url)

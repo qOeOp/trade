@@ -2,6 +2,7 @@
 import copy
 from datetime import UTC, datetime
 from decimal import Decimal
+import http.client
 import io
 import json
 from pathlib import Path
@@ -9,7 +10,7 @@ import tempfile
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 import urllib.error
 import urllib.parse
 
@@ -453,6 +454,22 @@ class ReadOnlyVenueTest(unittest.TestCase):
                      "https://evil.invalid/fapi/v2/account"]:
             self.assertEqual(refused(client.get, path, error=Refusal).code, "LIVE_READ_PATH")
 
+    def test_only_binances_own_answer_says_that_an_order_does_not_exist(self):
+        client, sent = BinanceReadOnly(Credentials("hidden-key", "hidden-secret")), []
+        for status, body, expected in ((400, b'{"code":-2013}', True), (400, b'{"code":-1121}', None), (400, b"<html>", None), (404, b'{"code":-2013}', None)):
+            def response(request, timeout, status=status, body=body):
+                sent.append(request.get_method())
+                if "/fapi/v1/order?" in request.full_url:
+                    raise urllib.error.HTTPError(request.full_url, status, "", {}, io.BytesIO(body))
+                return Answer({"serverTime": 123} if request.full_url.endswith("/time") else [])
+
+            with self.subTest(body), patch.object(client.opener, "open", side_effect=response):
+                if expected is None:
+                    self.assertEqual(refused(client.holds_none, "BTCUSDT", "x", False, 10**12, error=Refusal).code, "LIVE_ACCOUNT_UNAVAILABLE")
+                else:
+                    self.assertIs(client.holds_none("BTCUSDT", "x", False, 10**12), expected)
+        self.assertEqual(set(sent), {"GET"})
+
     def test_signed_get_error_never_contains_url_signature_or_credentials(self):
         client = BinanceReadOnly(Credentials("hidden-key", "hidden-secret"))
         seen = []
@@ -694,6 +711,14 @@ class ReadRetryTest(unittest.TestCase):
     def test_a_read_begun_inside_a_short_429_waits_it_out(self):
         binance_ban.record(BinanceReadOnly.ORIGIN, 429, "2")  # another thread's read met it
         self.assertEqual(self.read({"symbols": []}), ({"symbols": []}, 1, [2]))
+
+    def test_a_cut_public_answer_is_a_failed_connection_to_its_callers(self):
+        """IncompleteRead is no OSError: it went past the callers that catch one and out of a source's callback (#6910)."""
+        answer = MagicMock()
+        answer.__enter__.return_value.read.side_effect = http.client.IncompleteRead(b"[{", 500)
+        with patch("engine.klines._opener") as opener, patch.dict(binance_ban._ends, clear=True):
+            opener.return_value.open.return_value = answer
+            self.assertRaisesRegex(urllib.error.URLError, "IncompleteRead", klines.get_json, BinanceReadOnly.ORIGIN + "/fapi/v1/time", None)
 
     def test_no_read_is_sent_before_the_end_a_ban_gave(self):
         """#3995: Binance lengthens a ban for an IP that keeps sending; the public reads of the host wait too."""

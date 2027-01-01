@@ -446,8 +446,8 @@ def _minute_results(rows):
 # What the page and the notices read of the gate: when entries closed, why, and when they reopened. What it did to each
 # entry (entry_held and the like) is live.compare's, but for an entry denied alone for one of these: the user is told (#6816, #6845, #6873).
 TOLD_DENIALS = frozenset({"entry_account_incomplete", "entry_position_smaller", "entry_equity_fell",
-                          "entry_margin_insufficient", "entry_trigger_passed", "entry_would_trade"})
-GATE_EVENTS = CLOSINGS | {"entries_opened", "orphan_orders", "stops_exceed_position", "contract_settled"}
+                          "entry_margin_insufficient", "entry_trigger_passed", "entry_would_trade", "entry_never_arrived", "entry_over_with_lost"})
+GATE_EVENTS = CLOSINGS | {"entries_opened", "account_unread", "account_read", "orphan_orders", "stops_exceed_position", "contract_settled"}
 # Every reason a gate event names: the withdrawing ones, and a contract not TRADING (its staged entries are denied,
 # none withdrawn).
 GATE_REASONS = WITHDRAWING_REASONS | {"contract_status"}
@@ -489,7 +489,7 @@ HELD_COVERED = ("holds only positions that have their stop at Binance (stops of 
                 "manage their exits." + HELD_END)
 HELD_ORDERS = ("holds no position, but orders are still open at Binance, or what became of one is not known yet. "
                f"{TRADES_AGAIN}; cancel open ones at Binance if nothing needs them.")
-HELD_UNREADABLE = ("cannot verify that its positions have stops: Binance's answer could not be read. The run only "
+HELD_UNREADABLE = ("cannot verify that its positions have stops: Binance does not answer, or its answer could not be read. The run only "
                    "observes while it holds: check the position and its stop at Binance now.")
 
 

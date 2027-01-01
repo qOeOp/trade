@@ -2,6 +2,7 @@
 // runs. The page describes one stage at a time and one paper run of the version (a chain
 // of runs, chain.ts, standing as one); what the user picked wins while it still exists.
 import { runKey, type PaperRun } from "../lib/paperApi";
+import { contracts } from "./contracts";
 import { ACTIVE, chainStart, createdNs, latestOf } from "./chain";
 import type { Candidate, Trial } from "./types";
 import type { Backtest } from "./backtest";
@@ -56,9 +57,6 @@ export function stageOf(chosen: Drawn | null, has: { backtest: boolean; paper: b
   if (chosen && has[chosen]) return chosen;
   return has.paper ? "paper" : has.backtest ? "backtest" : null;
 }
-
-/** A run's contracts as the page names them: "BTCUSDT", "BTCUSDT, ETHUSDT", "12 contracts". */
-export const contracts = (symbols: readonly string[]) => (symbols.length > 2 ? `${symbols.length} contracts` : symbols.join(", "));
 
 /** The stage's name as the page writes it, after the version it belongs to: "Backtest · trial 200", "Paper · BTCUSDT". */
 export function stageName(stage: Drawn, trial: Trial | null, run: PaperRun | null): string {

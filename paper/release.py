@@ -24,8 +24,8 @@ def selected(path: Path | None, name: str | None) -> bool:
 
 
 def barrier(profile: db.LedgerProfile) -> None:
-    """The host owns stdin; EOF releases the DB lock. Every ping checks the owning DB connection (require_held)."""
-    with recovery.operation(profile):
+    """Hold the lifecycle lock, and the one a preparing start holds. The host owns stdin; EOF releases the DB lock. Every ping checks the owning DB connection (require_held)."""
+    with recovery.operation(profile, recovery.PREPARING), recovery.operation(profile):
         print("locked", flush=True)
         while select.select([sys.stdin], [], [], 900)[0]:
             command = sys.stdin.readline()

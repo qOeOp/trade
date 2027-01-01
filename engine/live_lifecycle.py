@@ -11,7 +11,7 @@ from nautilus_trader.core import UUID4
 from nautilus_trader.model import (AccountId, BarType, ClientId, OrderSide, OrderStatus, OrderType, PositionChanged,
                                    PositionClosed, PositionOpened, PositionSide, Quantity, StrategyId)
 from nautilus_trader.trading import Strategy, StrategyConfig
-from engine import binance_ban, live_brake, live_commands as commands, live_connection, live_held, live_observation, live_refetch, live_settlement
+from engine import binance_ban, live_absent, live_brake, live_commands as commands, live_connection, live_held, live_observation, live_refetch, live_settlement
 from engine.config import MINUTE_NS, symbol_of
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_records import contract, journal, keep, owned, pending_orders
@@ -150,7 +150,7 @@ class Observer(Strategy):
         if self.session.mode == "run":
             for symbol in self.session.manifest["symbols"]:
                 self.subscribe_mark_prices(contract(symbol))
-        if not self.session.check_storage() and not self.session.persistence_late:
+        if not self.session.check_storage():
             self.session.node.handle().stop()
         elif not self.session.account_verified and not self.session.connection_failed and not self.session.stopping:
             live_settlement.follow(self.session, self.cache)
@@ -194,6 +194,7 @@ class Observer(Strategy):
     def tick(self, _event):
         try:
             self.session.record_kline_events()
+            self.session.evidence.flush()
             self.observe()
         except Exception as exc:
             # It closes nothing: the ending event first, as in Session.lose_connection.
@@ -213,7 +214,7 @@ class Observer(Strategy):
         healthy = session.check_storage()
         session.observe_source_state()
         if not session.account_verified:
-            if not (healthy or session.persistence_late) or session.observe_stop_intent() and not session.stop_verifies():
+            if not healthy or session.observe_stop_intent() and not session.stop_verifies():
                 live_connection.discard_observation(session)
                 session.node.handle().stop()
                 return
@@ -243,13 +244,14 @@ class Observer(Strategy):
                     print(str(exc), file=sys.stderr)  # `live logs` shows the line; the event has its code alone
                 session.lose_connection("connected_account_unverified", exc)
                 return
-        if (healthy or session.persistence_late) and now - self.last_query >= ACCOUNT_QUERY_SECONDS:
+        if healthy and now - self.last_query >= ACCOUNT_QUERY_SECONDS:
             self.query_account(AccountId(session.manifest["account_id"]))
             self.last_query = now
         if session.mode in ("run", "finish", "held"):
             # A held start settles the SUBMITTED entries it inherited too: one Binance filled while no process heard
             # it would otherwise be cancelled for the whole hold and settled only by the next start (#5248).
             session.follow_submissions(self.cache, now)
+            live_absent.tick(session, self.cache, now)
         if not session.observe_stop_intent():
             commands.end_canceled(session, self)
         if not session.observe_stop_intent():  # its source callbacks may stop the run
@@ -263,7 +265,7 @@ class Observer(Strategy):
                 live_brake.tick(session, session.check_mark(self.cache, now), now)
                 rest = VENUES[session.manifest["config"]["environment"]]["rest"]
                 if binance_ban.left(rest) > RETRY_AFTER_LIMIT_SECONDS and not (
-                        self.cache.positions_open() or pending_orders(self.cache)):
+                        self.cache.positions_open() or pending_orders(self.cache, absent=session.absent.orders)):
                     # rc7 reconciles every 18 s through a ban and cannot be paused (#4039): a run holding nothing ends
                     # this start as an interruption does, and its next start waits for the ban's end (engine.live).
                     session.interrupt_requested.set()
@@ -282,10 +284,12 @@ class Observer(Strategy):
             # Nothing (more) to close: no source, Binance holds nothing (venue_flat_exit), or the closes are done.
             session.node.handle().stop()
             return
+        if not (session.interrupting or session.rewarming):
+            live_absent.take_back(session, now)
         positions = owned(self.cache.positions_open, session.manifest)
-        pending = owned(lambda strategy_id: pending_orders(self.cache, strategy_id), session.manifest)
+        pending = owned(lambda strategy_id: pending_orders(self.cache, strategy_id, session.absent.orders), session.manifest)
         entries = [order for order in pending if not order.is_reduce_only]
-        session.cancel_open(self.cache, entries, now)
+        session.cancel_open(self.cache, live_absent.cancelable(session, entries), now)
         if session.interrupting or session.rewarming:
             # Positions and their reduce-only exchange orders stay; only entries, which nothing would protect, go.
             timed_out = session.stop_at is not None and now - session.stop_at > STOP_GRACE_SECONDS
@@ -299,9 +303,10 @@ class Observer(Strategy):
                 session.node.handle().stop()
             return
         closing = [order for order in pending if order.is_reduce_only and order.order_type == OrderType.MARKET]
-        # The entries and closes in flight get a moment to end; one whose outcome stays unknown then holds back no other
+        # The entries and closes in flight get a moment to end, but for an entry proven absent before (#6771); one whose outcome stays unknown then holds back no other
         # position's close (#6707). A position is not closed again while a close of it is in flight.
-        session.stop_waited = session.stop_waited or not (entries or closing) or now - session.stop_at > STOP_SETTLE_SECONDS
+        waited = [order for order in entries if str(order.client_order_id) not in session.absent.lost or order.venue_order_id is not None]
+        session.stop_waited = session.stop_waited or not (waited or closing) or now - session.stop_at > STOP_SETTLE_SECONDS
         filled = {str(found.id): entered(self.cache, found) for found in positions}
         # The positions a close is in flight for: every one of its contract when it names none.
         named = [(self.cache.position_id(order.client_order_id), order) for order in closing]
@@ -331,16 +336,19 @@ class Observer(Strategy):
             # while no event reached the cache) are not there, and their cancels could only be rejected.
             gone = live_connection.phantom(session, self.cache, session.stop_read)
             if not gone:
-                session.cancel_open(self.cache, pending, now)
+                session.cancel_open(self.cache, live_absent.cancelable(session, pending), now)
             if entries:
                 pass  # one of unknown outcome may still fill: it is asked for until the stop's time runs out
             elif positions and (gone or not pending):
                 session.stop_venue_flat = True  # engine.live.start reads Binance again once the node stops (#3727)
                 session.node.handle().stop()
+                return
             elif not pending:
                 session.native_flat = not (session.persistence_failed or session.journal_failed)
                 session.node.handle().stop()
-        if session.stop_at is not None and now - session.stop_at > STOP_GRACE_SECONDS:
+                return  # also past the grace, which an order's proof or the last close's fill can be
+        if session.stop_at is not None and now - session.stop_at > STOP_GRACE_SECONDS and (
+                left or not live_absent.awaited(session, self.cache, pending)):
             session.failed, session.unsettled = True, [str(order.client_order_id) for order in entries]
             session.event("unresolved", reason="native_exit_timeout" if left or not entries else "entry_unsettled", strict=False,
                           **({"client_order_ids": session.unsettled} if entries else {}))

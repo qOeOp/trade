@@ -29,7 +29,7 @@ from nautilus_trader.model import Bar
 from nautilus_trader.persistence import ParquetDataCatalog
 from nautilus_trader.trading import Strategy
 
-from engine import binance_ban, boundary, flow, history, klines, rest_pace, strategy as strategy_runtime, warmup
+from engine import binance_ban, boundary, flow, history, klines, live_connection, rest_pace, strategy as strategy_runtime, warmup
 from engine.config import MINUTE_NS, symbol_of
 from engine.live_venue import VENUES
 from engine.order_rules import native_cache
@@ -136,7 +136,7 @@ def _hand(session) -> None:
         read, sources = state.reading.pop(kind)
         if read.exception() is not None:
             state.failed.append(kind)
-        elif _trades(session, kind) and (
+        elif live_connection.trades(session, symbol_of(kind)) and (
                 waiting := [source for source in sources if kind in boundary.expected(source, state.close)]):
             try:
                 _ask(session, kind, waiting, *read.result())
@@ -144,18 +144,12 @@ def _hand(session) -> None:
                 state.failed.append(kind)
 
 
-def _trades(session, kind: str) -> bool:
-    connection, symbol = session.connection, symbol_of(kind)
-    return symbol not in connection.halted and symbol not in session.settlement.ended and (
-        connection.trading is None or symbol in connection.trading)
-
-
 def _missing(session, close: int) -> dict[str, list]:
     """The klines due at `close` and the sources that wait for each (engine.boundary.expected), on contracts that trade."""
     found: dict[str, list] = {}
     for source in session.sources.values():
         for kind in boundary.expected(source, close):
-            if _trades(session, kind):
+            if live_connection.trades(session, symbol_of(kind)):
                 found.setdefault(kind, []).append(source)
     return found
 

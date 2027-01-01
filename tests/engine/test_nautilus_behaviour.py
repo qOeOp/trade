@@ -215,6 +215,34 @@ class ThinMinuteTests(unittest.TestCase):
             source.subscribe_data(DataType(name))
         self.assertEqual(([code for code, _ in breaches], asked), ([strategy.OUTSIDE] * 7 + ["TRADES_NOT_SERVED"], ["MySignal", "BinancePremium", "YieldCurve"]))
 
+    def test_metadata_beyond_the_contract_is_refused(self):
+        """#6911: a replay streamed none of it, Paper and Live did."""
+        asked: list = []
+        native = type("Native", (), {"subscribe_data": lambda self, data_type: asked.append(data_type.metadata)})
+        source = type("Source", (strategy.Subscriptions, native), {"strategy_id": "S-1"})()
+        breaches: list = []
+        source._runner_breach = lambda *found: breaches.append(found)
+        with mock.patch.dict(strategy.SERVED, {"PremiumIndex": {"A"}}):
+            for metadata in ({"instrument_id": "A"}, {"instrument_id": "A", "period": "1h"}):
+                source.subscribe_data(DataType("PremiumIndex", metadata=metadata))
+            source.subscribe_data(DataType("PremiumIndex", metadata={"instrument_id": "A"}, identifier="x"))
+        self.assertEqual(([code for code, _ in breaches], asked), ([strategy.OUTSIDE] * 2, [{"instrument_id": "A"}]))
+
+    def test_a_custom_type_nobody_publishes_is_refused_and_a_contract_of_the_run_is_held_without_its_instrument(self):
+        """#6911; a contract delisted before a later start of a Paper or Live run has no instrument there."""
+        asked: list = []
+        native = type("Native", (), dict.fromkeys(("subscribe_data", "subscribe_mark_prices"), lambda self, given: asked.append(given)))
+        source = type("Source", (strategy.Subscriptions, native), {"strategy_id": "S-1", "cache": mock.Mock(**{
+            "instrument.return_value": None, "instruments.return_value": [mock.Mock(raw_symbol="LUNAUSDT")]})})()
+        breaches: list = []
+        source._runner_breach = lambda *found: breaches.append(found)
+        for source._runner_publishes in (True, False):
+            source.subscribe_data(DataType("Mine"))
+        with mock.patch.dict(strategy.SERVED, {"Metrics": {"A"}}):
+            for name in ("A", "B", "LUNAUSDT-PERP.BINANCE"):
+                source.subscribe_mark_prices(name)
+        self.assertEqual(([code for code, _ in breaches], len(asked), asked[1]), ([strategy.OUTSIDE] * 2, 3, "A"))
+
     def test_a_flat_minute_fills_only_what_was_sent_at_its_close(self):
         """A remainder does not fill there because some command made the venue match again (#5209)."""
         def act(source, count):

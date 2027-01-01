@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from paper import preparation, recovery, remote_start, runs, serve
+from paper import comparisons, preparation, recovery, remote_start, runs, serve
 from runtime import container
 from shared.exec_ssh import RemoteRefusal
 from tests.helpers import refused
@@ -192,7 +192,7 @@ class DaemonTests(unittest.TestCase):
     def test_a_start_on_a_machine_is_shown_and_looked_up_while_it_is_under_way(self):
         def cli(*argv, **options):
             self.assertEqual((argv[argv.index("--remote") + 1], argv[argv.index("--op-id") + 1], options),
-                             ("/machines/box", OP, {"paper": False, "timeout": serve.REMOTE_START_SECONDS}))
+                             ("/machines/box", OP, {"paper": False, "timeout": comparisons.SILENT_SECONDS, "run": comparisons.watched}))
             self.assertNotIn("--runtime", argv)
             self.assertEqual(list(daemon.sending.values()), [{"machine": "box", "candidate": "a@1", "op_id": OP}])
             self.assertEqual(daemon.remote_start_result("box", OP), {"run": None, "starting": True})

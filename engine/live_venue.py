@@ -84,6 +84,14 @@ class _Passing(Exception):
     """A read failure another attempt may not meet."""
 
 
+def not_found(error) -> bool:
+    """Whether a refused order query is Binance's own "Order does not exist." (-2013)."""
+    try:
+        return json.load(error).get("code") == -2013
+    except (OSError, ValueError, AttributeError, http.client.HTTPException):
+        return False
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -99,7 +107,8 @@ class BinanceReadOnly:
     PRIVATE = frozenset({"/fapi/v2/account", "/fapi/v1/accountConfig", "/fapi/v1/symbolConfig",
                          "/fapi/v3/positionRisk", "/fapi/v1/openOrders", "/fapi/v1/openAlgoOrders",
                          "/fapi/v1/commissionRate", "/fapi/v1/allOrders",
-                         "/fapi/v1/userTrades"})
+                         "/fapi/v1/userTrades", "/fapi/v1/allAlgoOrders"})
+    ORDER = frozenset({"/fapi/v1/order", "/fapi/v1/algoOrder"})  # private too, read by holds_none alone; one Binance does not know reads as None
 
     used, reported, resets = 0, 0.0, 0.0  # the weight Binance last reported, when, and that minute's end
     alone = False  # whether no other run was seen on the IP; until it is known, one may be there
@@ -115,6 +124,9 @@ class BinanceReadOnly:
     def get(self, path: str, **params):
         if path not in self.PUBLIC | self.PRIVATE:
             raise Refusal("LIVE_READ_PATH", "the account observer only accepts declared GET endpoints")
+        return self._read(path, params)
+
+    def _read(self, path: str, params: dict):
         failure = "not sent: a ban's end is past the retry limit"
         for attempt in range(1, READ_ATTEMPTS + 1):
             if (banned := binance_ban.left(self.origin)) > RETRY_AFTER_LIMIT_SECONDS:
@@ -135,11 +147,12 @@ class BinanceReadOnly:
         headers = {}
         # Binance's weight of the read, within its minute; before the venue's time a signed read carries
         rest_pace.take(self.origin + path + "?" + urllib.parse.urlencode(params), account=True)
-        if path in self.PRIVATE:
+        private = path in self.PRIVATE | self.ORDER
+        if private:
             params = {**params, "timestamp": self.server_time(), "recvWindow": 5000}
             headers["X-MBX-APIKEY"] = self.credentials.api_key
         query = urllib.parse.urlencode(params)
-        if path in self.PRIVATE:
+        if private:
             signature = hmac.new(self.credentials.api_secret.encode(), query.encode(), hashlib.sha256).hexdigest()
             query += "&signature=" + signature
         request = urllib.request.Request(self.origin + path + ("?" + query if query else ""),
@@ -151,7 +164,10 @@ class BinanceReadOnly:
                 return json.load(response)
         except urllib.error.HTTPError as exc:
             status, retry_after = exc.code, exc.headers.get("Retry-After") if exc.headers is not None else None
+            unknown = status == 400 and path in self.ORDER and not_found(exc)
             exc.close()
+            if unknown:
+                return None
             binance_ban.record(self.origin, status, retry_after)
             if status == 429:
                 raise _Passing(f"returned HTTP 429 (Retry-After {retry_after})") from None
@@ -163,6 +179,22 @@ class BinanceReadOnly:
             raise _Passing(f"failed ({type(exc).__name__})") from None
         except ValueError as exc:
             raise Refusal("LIVE_ACCOUNT_UNAVAILABLE", f"Binance GET {path} failed ({type(exc).__name__})") from None
+
+    def holds_none(self, symbol: str, client_id: str, conditional: bool, sent_ms: int) -> bool:
+        """Whether Binance says that it knows no order of this client ID: asked by the ID, and not in the contract's orders since
+        a minute before it was sent. A full page of those may leave some out: refused, as any partial read."""
+        names = [("/fapi/v1/order", "origClientOrderId", "/fapi/v1/allOrders", "clientOrderId")]
+        if conditional:
+            names.append(("/fapi/v1/algoOrder", "clientAlgoId", "/fapi/v1/allAlgoOrders", "clientAlgoId"))
+        for one, asked, every, named in names:
+            if self._read(one, {"symbol": symbol, asked: client_id}) is not None:
+                return False
+            rows = self.get(every, symbol=symbol, startTime=sent_ms - 60_000, limit=1000)
+            if not isinstance(rows, list) or len(rows) >= 1000 or any(not row.get(named) for row in rows):
+                raise Refusal("LIVE_ACCOUNT_RESPONSE", "the venue did not supply the contract's whole order list")
+            if any(row[named] == client_id for row in rows):
+                return False
+        return True
 
     def server_time(self):
         """The venue's time. An answer that carries none (an error object sent with HTTP 200) is an incomplete
@@ -206,11 +238,11 @@ class BinanceReadOnly:
         return sum(rest_pace.weight(path, symbol) + (path in self.PRIVATE) for path, symbol in reads)
 
     def wait_room(self, symbols: list[str], *, fees: bool = False, clock: bool = False, wallet: bool = False,
-                  settlements: int = 0) -> None:
+                  settlements: int = 0, orders: int = 0) -> None:
         """Wait until Binance's minute has room for an observation's reads (engine.live_observation): a snapshot's, or
-        wallet()'s, and clock()'s three with `clock`. Its reads then wait no more."""
+        wallet()'s, clock()'s three with `clock`, and holds_none's for `orders` (each two signed reads, one of 5). Its reads then wait no more."""
         rest_pace.room(self.origin, self.weight(symbols, fees=fees, wallet=wallet, settlements=settlements)
-                       + 3 * clock)
+                       + 3 * clock + 8 * orders)
 
     def heard(self, used: int) -> None:
         """Keep the weight Binance reports, and judge by it whether this run is alone on its IP (#6758)."""

@@ -14,7 +14,7 @@ from engine.live_venue import VENUES
 from engine.cadence import Cadence
 from engine.config import EXECUTION_BAR_MINUTES, Refusal as ContractRefusal, read_regular_file, read_universe
 from engine.live_errors import LiveRefusal as Refusal
-from engine import live_bars, live_commands as commands, live_connection, live_refetch, live_settlement
+from engine import live_absent, live_bars, live_commands as commands, live_connection, live_refetch, live_settlement
 from engine.live_records import contract, owned, strategy_ids
 from engine.live_refused import NOT_TAKEN, lost_alone, nothing_to_close, refused_reduction
 from engine.live_session import PendingEntry, Session
@@ -85,7 +85,7 @@ class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delisti
 
     def submit_order(self, order, position_id=None, client_id=None, params=None):
         commands.require_connection(self._live)
-        if not order.is_reduce_only and not self._live.check_storage() and not self._live.persistence_late:
+        if not order.is_reduce_only and not self._live.check_storage():
             raise Refusal("LIVE_ENTRY_STOPPED", "new entries require healthy private persistence")
         symbol = self._live_symbol
         if self._live.observe_stop_intent() and not order.is_reduce_only:
@@ -94,7 +94,7 @@ class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delisti
             # Most often the source's answer to a cancel the interruption itself sent: only this entry is denied, natively,
             # and the run starts again (the owner, 2026-12-30). A breach of the rules is still raised.
             commands.require_order_identity(self._live, order, strategy_ids(self._live.manifest)[symbol])
-            self._runner_orders_allowed(order, position_id, client_id, params)
+            self._live_over_with_lost(order, position_id, client_id, params)
             live_connection.deny(self._live, order, "entry_while_interrupted", reason="the run is being interrupted")
             return None
         # Live custody first; engine.order_rules follows (OrderRules comes after this class) and checks the order's
@@ -119,8 +119,11 @@ class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delisti
                 raise Refusal("LIVE_CONNECTION_UNVERIFIED", f"entries are closed "
                               f"({live_connection.gate_reason(self._live, symbol)}) until the venue and the native "
                               "cache agree again")
-            self._runner_orders_allowed(order, position_id, client_id, params)  # raises on a breach (_live_breach)
+            over = self._live_over_with_lost(order, position_id, client_id, params)
             commands.require_entry(self._live, order)
+            if over:
+                live_connection.deny(self._live, order, "entry_over_with_lost", reason=live_absent.OVER)
+                return None
             if not self._runner_membership.member_at(self._warming_clock().timestamp_ns()):
                 # Outside its contract's membership at the native clock, where Paper does not send it: denied
                 # natively, the run goes on and the contract only reduces (engine.membership).
@@ -149,6 +152,15 @@ class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delisti
                 live_connection.refused(self._live, pending, getattr(exc, "code", type(exc).__name__), str(exc))
             live_connection.refuse_entries(self._live, getattr(exc, "code", type(exc).__name__), str(exc))
             raise
+
+    def _live_over_with_lost(self, order, position_id, client_id, params) -> bool:
+        """Check the entry against engine.order_rules, which raises on a breach (_live_breach); True when its only one, the last
+        they check, is the limit passed with an entry counted that is proven absent (engine.live_absent)."""
+        if (order_rules.violation(self, order, position_id, client_id, params) or "").startswith("the strategy's exposure") and \
+                live_absent.only_over_with_lost(self._live, native_cache(self), order, order_rules.usdt_equity(self)):
+            return True
+        self._runner_orders_allowed(order, position_id, client_id, params)
+        return False
 
     def _live_owned_position(self, position_id):
         cache = native_cache(self)
@@ -442,8 +454,9 @@ def live_source(loaded: LoadedStrategy, session: Session, *, source_module: str 
     callbacks["_runner_breach"] = _live_breach
     # The runner warms the source before its on_start (engine.history.Warming).
     callbacks = strategy_runtime.deferred_start(callbacks)
-    combined = type("LiveSource_" + loaded.content_hash,
-                    (strategy_runtime.Subscriptions, _LiveConfigured, OrderRules, loaded.strategy_class), callbacks)
+    combined = boundary.outermost(type(
+        "LiveSource_" + loaded.content_hash,
+        (strategy_runtime.Subscriptions, _LiveConfigured, OrderRules, loaded.strategy_class), callbacks))
     symbols = live_settlement.traded(session)
     warmup_read.preread_source(loaded, [str(contract(symbol)) for symbol in symbols],  # T follows it
                                session.manifest["config"].get("proxy_url"), VENUES[session.manifest["config"]["environment"]]["rest"])

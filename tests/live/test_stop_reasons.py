@@ -5,13 +5,15 @@ import re
 import unittest
 from pathlib import Path
 
+from engine.live_commands import PAST_LIMIT
 from engine.live_connection import DENIABLE
+from engine.live_records import NEVER_ARRIVED
 from engine.live_refused import LOST_ALONE
 from engine.live_stop import UNFAILED
 
 ROOT = Path(__file__).resolve().parents[2]
 STOPS, DENIALS = {"begin_stop": 0, "lose_connection": 0}, {"deny": 2, "deny_staged": 1, "deny_first": 1, "deny_taken": 1, "record_denial": 2}  # and where the reason stands
-PASSED_ON = {"self.begun_stop", "reason", "detail"}  # an argument handed on, or the journal's own reason
+PASSED_ON = {"self.begun_stop", "reason", "detail", "past", "NEVER_ARRIVED"}  # an argument handed on, the journal's own reason, or a named one
 
 
 def literals(calls: dict[str, int]) -> tuple[set[str], set[str]]:
@@ -43,7 +45,7 @@ class StopReasonTests(unittest.TestCase):
     def test_the_readme_lists_every_entry_denied_alone(self):
         named, other = literals(DENIALS)
         self.assertLessEqual(other, PASSED_ON)
-        self.assertEqual({row[0].strip("`") for row in rows("Entries denied alone")}, named | DENIABLE | {*LOST_ALONE.values()})
+        self.assertEqual({row[0].strip("`") for row in rows("Entries denied alone")}, named | DENIABLE | {*LOST_ALONE.values(), *PAST_LIMIT, NEVER_ARRIVED})
 
 
 if __name__ == "__main__":

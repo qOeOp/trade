@@ -36,7 +36,7 @@ from nautilus_trader.risk import RiskEngineConfig
 from nautilus_trader.trading import ExecutionAlgorithm, ExecutionAlgorithmConfig, Strategy, StrategyConfig
 
 from engine import binance_ban, history, live, live_brake, order_rules, protection, rest_pace
-from engine import live_commands as commands, live_connection, live_lifecycle, live_observation, live_node, live_refused, live_session, live_source as live_source_runtime
+from engine import live_absent, live_commands as commands, live_connection, live_lifecycle, live_observation, live_node, live_refused, live_session, live_source as live_source_runtime
 from engine.config import MAX_ORDER_SUBMIT_RATE, MINUTE_NS, Refusal
 from engine.live_errors import LiveRefusal
 from engine.live_venue import VENUES, Credentials, moment
@@ -1481,7 +1481,7 @@ class NativeEntryTests(unittest.TestCase):
         self.source.submit_order(behind)
         self.source.submit_order(last)
         self.finish_read(observation)
-        with patch.object(live_connection, "time", at):
+        with patch.object(live_observation, "time", at):
             commands.dispatch_entry(self.session)  # its read has ended
             live_connection.tick(self.session, SimpleNamespace(cache=self.engine.cache), time.monotonic())  # no read for this one
         self.assertEqual(([row["detail"] for row in self.read_events("entry_denied")], self.read_events("entry_held")),
@@ -1496,7 +1496,7 @@ class NativeEntryTests(unittest.TestCase):
         self.session.entry_gate = None
         lapsed = self.limit(price="93.00", **gtd)
         self.source.submit_order(lapsed)
-        with patch.object(live_connection, "time", at):
+        with patch.object(live_observation, "time", at):
             live_connection.tick(self.session, SimpleNamespace(cache=self.engine.cache), time.monotonic())
         self.assertTrue(self.session.stopping and self.session.failed)
 
@@ -1511,7 +1511,7 @@ class NativeEntryTests(unittest.TestCase):
                 self.reader.clock = lambda ms=server_ms, now=at: [{"sent_ns": now, "server_ms": ms, "received_ns": now}]
                 entry, observation = self.submit_pending(self.limit(price="95.00", time_in_force=TimeInForce.GTD, expire_time=expiry))
                 self.finish_read(observation)
-                with patch.object(live_connection, "time", SimpleNamespace(time_ns=lambda now=at: now, monotonic=time.monotonic)):
+                with patch.object(live_observation, "time", SimpleNamespace(time_ns=lambda now=at: now, monotonic=time.monotonic)):
                     commands.dispatch_entry(self.session)
                 self.advance("99.00", "100.00")
                 self.assertEqual(self.engine.cache.order(entry.client_order_id).status, OrderStatus.ACCEPTED if sent else OrderStatus.DENIED)
@@ -1679,6 +1679,46 @@ class NativeEntryTests(unittest.TestCase):
         self.assertEqual(self.engine.cache.order(entry.client_order_id).status, OrderStatus.DENIED)
         self.assertEqual([row["detail"] for row in self.read_events("entry_denied")], ["entry_equity_fell"])
         self.assertFalse(self.session.stopping or self.session.failed)
+
+    def test_an_entry_past_the_limit_only_with_one_proven_absent_counted_is_denied_alone(self):
+        """#6771; the owner, 2027-01-01. At its submit by the native equity, or at its read by the account's; over it without the
+        lost one, or with that one not proven absent, it ends the run as before."""
+        for name, wallet, sizes, proven, denied in (("at the submit", "10000", ("160.000", "160.000"), True, True),
+                                                    ("at the read", "100", ("1.600", "1.600"), True, True),
+                                                    ("not proven, submit", "10000", ("160.000", "160.000"), False, False),
+                                                    ("not proven, read", "100", ("1.600", "1.600"), False, False),
+                                                    ("without it too, submit", "10000", ("160.000", "301.000"), True, False),
+                                                    ("without it too, read", "100", ("1.600", "3.010"), True, False)):
+            with self.subTest(name):
+                self.doCleanups()
+                self.setUp()
+                for asset in self.reader.snapshot_value["account"]["assets"]:
+                    asset.update(walletBalance=wallet, availableBalance=wallet)
+                self.admit(lost := self.limit(quantity=sizes[0], price="100.00"))
+                self.enterContext(patch.object(live_absent, "silent", lambda order: True))  # the backtest venue answers at once
+                self.session.group.clear()
+                self.session.absent.orders = {str(lost.client_order_id)} if proven else set()
+                entry = self.limit(quantity=sizes[1], price="100.00")
+                with contextlib.nullcontext() if denied or wallet == "100" else self.assertRaises((LiveRefusal, Refusal)):
+                    self.source.submit_order(entry)
+                if wallet == "100":
+                    self.session.account_observation.result.result(timeout=2)
+                    commands.dispatch_entry(self.session)
+                self.assertEqual([row["detail"] for row in self.read_events("entry_denied")], ["entry_over_with_lost"] * denied)
+                self.assertEqual((self.session.stopping, self.session.failed), (not denied, not denied))
+
+    def test_a_rule_broken_besides_the_limit_still_ends_the_run(self):
+        for asset in self.reader.snapshot_value["account"]["assets"]:
+            asset.update(walletBalance="10000", availableBalance="10000")
+        self.admit(lost := self.limit(quantity="160.000", price="100.00"))
+        self.session.absent.orders = {str(lost.client_order_id)}
+        self.assertFalse(live_absent.only_over_with_lost(self.session, self.engine.cache, self.limit(quantity="160.000", price="100.00"),
+                                                         Decimal("10000")))  # answered since: it counts
+        self.enterContext(patch.object(live_absent, "silent", lambda order: True))
+        self.assertEqual(live_absent.kept(self.engine.cache, str(lost.client_order_id)), lost)  # the native cache takes no text
+        with self.assertRaises((LiveRefusal, Refusal)):
+            self.source.submit_order(self.limit(quantity="160.000", price="100.00"), params={"x": "y"})
+        self.assertTrue(self.session.stopping and self.session.failed)
 
     def test_an_entry_past_three_times_equity_for_another_reason_still_ends_the_run(self):
         self.owned_position()
@@ -1977,7 +2017,7 @@ class NativeEntryTests(unittest.TestCase):
             self.assertFalse(self.session.stopping, change)
         more = [SimpleNamespace(**vars(sent) | {"client_order_id": "O-target", "order_type": OrderType.LIMIT})]
         observe(1003.0)
-        self.assertTrue(self.session.stopping and self.session.failed)
+        self.assertEqual((self.session.stopping, self.session.failed, self.session.absent.cause), (True, False, {"O-stop"}))  # a failure until proven
         [row] = self.read_events("protection_missing")
         self.assertEqual(row["positions"], [str(position.id)])
         sent.status, sent.venue_order_id, sent.venue_order_ids = OrderStatus.ACCEPTED, "71", ["71"]
@@ -2415,7 +2455,7 @@ class NativeEntryTests(unittest.TestCase):
                 self.batch(*entries)
                 if lapse == "deadline":
                     self.session.pending_entries[1].deadline_ns = at - 1
-                with patch.object(live_connection, "time", SimpleNamespace(
+                with patch.object(live_observation, "time", SimpleNamespace(
                         time_ns=lambda now=at: now, monotonic=time.monotonic, monotonic_ns=time.monotonic_ns)):
                     self.dispatched(*entries)
                     self.session.account_observation.begun = time.monotonic()
