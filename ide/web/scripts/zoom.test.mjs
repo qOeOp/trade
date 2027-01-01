@@ -15,9 +15,11 @@ async function zoom(base) {
 }
 
 test("where every run has the same drawdown the wheel zooms the returns alone (#6966)", async () => {
-  const z = (await zoom({ x: [0, 0], y: [0, 1] })).wheel();
+  const base = { x: [0, 0], y: [0, 1] }, c = await zoom(base), z = c.wheel();
   assert.deepEqual([...z.x], [0, 0]);
   assert.ok(z.y[0] > 0 && z.y[1] < 1);
+  base.x = [0, 0.2];  // a run with a drawdown arrives while zoomed
+  assert.deepEqual([...c.wheel().x], [0, 0.2]);
 });
 
 test("a drag the browser cancels is over: the pointer moving on pans nothing (#6966)", async () => {

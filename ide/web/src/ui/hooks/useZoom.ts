@@ -35,7 +35,7 @@ export function useZoom(el: RefObject<HTMLElement | null>, base: View, plot: Plo
       const f = Math.exp(e.deltaY * RATE);
       // Scale `dom` by f about the point a fraction t along it, no closer than MAX_ZOOM times `whole`.
       const at = (dom: Domain, t: number, whole: Domain): Domain => {
-        if (whole[0] === whole[1]) return whole;  // every point at one value: nothing to zoom along
+        if (dom[0] === dom[1]) return whole;  // every point was at one value: nothing to zoom along
         const span = dom[1] - dom[0], p = dom[0] + t * span, k = Math.max(f, (whole[1] - whole[0]) / MAX_ZOOM / span);
         return within([p + (dom[0] - p) * k, p + (dom[1] - p) * k], whole);
       };
