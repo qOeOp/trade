@@ -835,6 +835,21 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
                 if not found:
                     self.assertEqual(declare.call_args.args[5]["scope"], "symbols" if symbols else "pool")
 
+    def test_a_start_whose_recovery_check_ends_in_the_next_month_takes_that_months_universe(self):
+        """#6947"""
+        minute, dec, jan = 60 * 10**9, *(clock.moment_ns(datetime(year, month, 1, tzinfo=UTC)) for year, month in ((2026, 12), (2027, 1)))
+        now = [dec - 30 * minute]
+
+        def computed(_market, _day, until, *_):  # membership_path: to the end of the month `until` is in
+            return {"universe_rule": "fixed", "membership": {"BTCUSDT": [[0, dec if until < dec else jan]]}}
+
+        def check(*_):
+            now[0] = dec + minute
+        with mock.patch.object(preparation.time, "time_ns", side_effect=lambda: now[0]), \
+                mock.patch.object(runs, "_launch") as launch:
+            self.start(universe=computed, symbols=["BTCUSDT"], checked=check)
+        self.assertEqual(launch.call_args.args[2]["membership"]["membership"], {"BTCUSDT": [[0, jan]]})
+
     def test_a_start_is_judged_at_the_input_start_its_warmup_and_its_recovery_check_leave(self):
         """#6605 item 6: the bound was taken before the recovery check and left out the warm-up's paced read, so a start
         some minutes before a month's end was declared and refused by its runner."""
