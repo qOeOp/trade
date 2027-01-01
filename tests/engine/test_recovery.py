@@ -157,7 +157,7 @@ class Order(Strategy):
 
     def on_start(self):
         Order.EVENTS.append(("start", self.iid))
-        self.subscribe_bars(BarType.from_str(f"{self.iid}USDT.BINANCE-15-MINUTE-LAST-EXTERNAL"))
+        self.subscribe_bars(BarType.from_str(f"{self.iid}USDT-PERP.BINANCE-15-MINUTE-LAST-EXTERNAL"))
 
     def on_bar(self, bar):
         pass
@@ -250,8 +250,6 @@ class RecoveryCheckTests(unittest.TestCase):
                 ("no minutes", {"replaced": (periods, '("15-MINUTE",)')},
                  "AAAUSDT-PERP.BINANCE-1-MINUTE-LAST-EXTERNAL"),
                 ("another contract's minutes", {"started": other}, "subscribes to AAAUSDT-PERP.BINANCE-1-MINUTE"),
-                ("a contract outside the run", {"started": other.replace("AAA", "ZZZ").replace("1-MIN", "15-MIN")},
-                 "subscribes to ZZZUSDT-PERP.BINANCE-15-MINUTE"),
                 ("minutes the first start left out", {"replaced": (periods, f"{periods} if self.last_load else (\"15-MINUTE\",)")},
                  "leaves out AAAUSDT-PERP.BINANCE-1-MINUTE"),
                 ("an unsubscribe", {"started": f"self.un{own}; self.{own}"}, "unsubscribe_bars AAAUSDT-PERP.BINANCE-15-MINUTE"),

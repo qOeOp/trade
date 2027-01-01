@@ -154,11 +154,11 @@ class Watch:
         def started(self) -> bool:
             """Whether every instance that started with this one has; first judges those of an earlier instant."""
             watch.judge(now(self))
-            return vars(self).get("_recovery_started", now(self)) < now(self)
+            return vars(self).get("_runner_recovery_started", now(self)) < now(self)
 
         def on_start(self):
             begin(self)
-            vars(self)["_recovery_started"] = now(self)
+            vars(self)["_runner_recovery_started"] = now(self)
             periods = {"1-MINUTE", *(period for period, _ in source._runner_warmup)}
             watch.starting.append((now(self), {str(warmup.bar_type(self._runner_inputs.instrument_id, period))
                                                for period in periods}, strategy_runtime.klines_of(self)["bars"]))
@@ -175,13 +175,13 @@ class Watch:
 
         def subscribe_data(self, data_type, *args, **kwargs):
             if data_type.type_name in watch.FED:
-                vars(self).setdefault("_recovery_fed", set()).add(str(data_type))
+                vars(self).setdefault("_runner_recovery_fed", set()).add(str(data_type))
                 if started(self):
                     watch.changes.add(f"subscribe_data {data_type}")
             return feed(self, data_type, *args, **kwargs)
 
         def unsubscribe_data(self, data_type, *args, **kwargs):
-            if data_type.type_name == flow.KIND or str(data_type) in vars(self).get("_recovery_fed", ()):
+            if data_type.type_name == flow.KIND or str(data_type) in vars(self).get("_runner_recovery_fed", ()):
                 watch.changes.add(f"unsubscribe_data {data_type}")
             return end(self, data_type, *args, **kwargs)
 

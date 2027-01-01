@@ -5,6 +5,7 @@ lifecycle events checked against the coverage receipt."""
 from __future__ import annotations
 
 from datetime import UTC, datetime
+import difflib
 import hashlib
 import importlib.util
 import inspect
@@ -39,6 +40,9 @@ _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 # Strategy
 
 ENVIRONMENT_NAMES = ("QUOTE_EXECUTION", "INITIAL_MARGIN_RATE", "MAINTENANCE_MARGIN_RATE")
+DECLARATIONS: dict[str, type] = {"WARMUP": dict, "METRICS": str}
+
+
 @dataclass(frozen=True)
 class LoadedStrategy:
     source_path: Path
@@ -53,6 +57,28 @@ class LoadedStrategy:
 def declared_text(strategy: LoadedStrategy) -> dict:
     """The source's WARMUP as it declared it."""
     return dict(strategy.warmup) | ({FUNDING: strategy.funding} if strategy.funding else {})
+
+
+def refuse_unanswered(source: bytes, module: ModuleType, strategy_class: type) -> None:
+    """Refuse a name the source gives the runner that nothing answers to, which would leave it trading on less than its author
+    wrote (#6911): an `on_...` method no run calls, a declaration at module level, on `self` or under another name than the ones
+    read. A name the source itself reads is its own."""
+    read = source_check.read_names(source)
+    classes = [cls for cls in strategy_class.__mro__ if cls.__module__ == module.__name__]
+    for name in sorted({name for cls in classes for name, value in vars(cls).items() if name.startswith("on_") and callable(value)} - read):
+        if not hasattr(Strategy, name):
+            near = difflib.get_close_matches(name, [known for known in dir(Strategy) if known.startswith("on_")], 1)
+            raise Refusal("CALLBACK_UNKNOWN", f"no run calls {name} and the source never does"
+                          + (f"; the native callback is {near[0]}" if near else ""))
+    for holder in (*classes, module):
+        for name, value in vars(holder).items():
+            near = difflib.get_close_matches(name.upper().replace("_", ""), DECLARATIONS, 1, 0.85)
+            if near and name not in read and isinstance(value, DECLARATIONS[near[0]]) and (holder is module or name != near[0]):
+                raise Refusal("DECLARATION_UNKNOWN", f"{name} is read by no run and not by the source: declare {near[0]} in the "
+                                                     "strategy class, or give it a name that is not so near")
+    for name in sorted(source_check.set_on_self(source) & set(DECLARATIONS) - read):
+        raise Refusal("DECLARATION_UNKNOWN", f"{name} is read from the strategy class before an instance sets it: declare it there")
+    strategy_class._runner_publishes = "publish_data" in read  # type: ignore[attr-defined]  # Subscriptions.subscribe_data
 
 
 def load_strategy(
@@ -100,6 +126,7 @@ def load_strategy(
     for name in ("replay_diagnostics", "replay_integrity_findings"):
         if not callable(getattr(strategy_class, name, None)):
             raise Refusal("HOOK_MISSING", f"{RUNTIME_CONTRACT} strategy requires {name}")
+    refuse_unanswered(source, module, strategy_class)
     warmup = declared_warmup(strategy_class)
     rhythm = getattr(strategy_class, "METRICS", "5-MINUTE")
     if not isinstance(rhythm, str) or rhythm not in METRICS_RHYTHMS:

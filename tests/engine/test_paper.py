@@ -226,7 +226,8 @@ class HoldTests(unittest.TestCase):
 
             def on_instrument_status(self, status):
                 seen.append(("status", status.action.name))
-        cls = type("PaperStatus", (paper_source._PaperConfigured, Source), {**paper_source.paper_callbacks(Source), "clock": None})
+        cls = type("PaperStatus", (paper_source._PaperConfigured, Source), {
+            **paper_source.paper_callbacks(Source), "clock": None, "cache": mock.Mock()})
         source = object.__new__(cls)
         source._paper_held, source._paper_released_ns = [], 0
         source._paper_cadence = {str(IID): mock.Mock(**{"mark.return_value": False})}
