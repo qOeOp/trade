@@ -615,6 +615,14 @@ class Attribution(unittest.TestCase):
             with self.subTest(run=len(run), cause=cause):
                 fee, later = compared(paid + run, given + replay)["groups"]
                 self.assertEqual((fee["stage"], later["cause"], later["look_ahead_suspect"]), ("fee", cause, suspect))
+        # What was traded agrees there again: a difference before it, and the bars before it, explain nothing after it.
+        early = (bracket("E", close_of(1), close_of(1), "P0", px="100.5"), bracket("e", close_of(1), close_of(1), "p0"))
+        paid = [{**event, "commission": "0.09 USDT"} if event.get("commission") else event
+                for event in bracket("A", close_of(8), close_of(9), "P1")]
+        given = bracket("a", close_of(8), close_of(9), "p1")
+        groups = compared(early[0] + paid, early[1] + given + bracket("b", close_of(25), close_of(26), "p2"))["groups"]
+        self.assertEqual([(group["stage"], group["cause"]) for group in groups],
+                         [("decision", "unexplained"), ("fee", "consequence"), ("decision", "unexplained")])
 
     def test_an_entrys_quantity_after_another_contracts_explained_difference_is_named_and_still_refused(self):
         """#6587: contracts share one account, so a stop only one side hit moves the next equity-sized entry elsewhere."""

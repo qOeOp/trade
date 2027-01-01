@@ -340,21 +340,28 @@ class Compare(unittest.TestCase):
 
     def test_a_contract_delisted_in_the_run_is_compared_to_its_delisting(self):
         """#6983: the market never holds a later minute, so no later day of the run was compared."""
-        pack = Pack(self.root)
-        path, when = self.root / "runs" / pack.run_id / "out" / "events.jsonl", close_of(6) + 10**6
-        whole = path.read_text()
-        for scheduled, holds, live in ((when, when, 7), (None, when, None), (when, None, pack.minutes)):
-            rows = [{"event": "delisting_scheduled", "symbol": "BTCUSDT", "ts_event": START, "observed_ns": START + 1,
-                     "scheduled_ms": ms} for ms in (when // 10**6, scheduled and scheduled // 10**6)]
-            lines = whole.split("\n")
-            path.write_text("\n".join([*lines[:-1], *map(json.dumps, rows), lines[-1]]))
-            with self.subTest(scheduled=scheduled, holds=holds):
-                shutil.rmtree(self.root / "out", ignore_errors=True)
-                self.holds = holds
-                if live is None:  # withdrawn: the market still owes the minutes
+        when = close_of(6) + 10**6
+        # the last minute the market holds, whether the run's own later minutes have volume, the bars compared (None: refused)
+        for scheduled, holds, quiet, live in ((when, when, True, 7), (when, None, True, 7),
+                                              (when, when, False, None),  # postponed, which is not journalled: it trades on
+                                              (None, when, True, None)):  # withdrawn
+            with self.subTest(scheduled=scheduled, holds=holds, quiet=quiet), tempfile.TemporaryDirectory() as root:
+                self.root, self.holds = Path(root), holds
+                pack = Pack(self.root)
+                out = self.root / "runs" / pack.run_id / "out"
+                rows = [{"event": "delisting_scheduled", "symbol": "BTCUSDT", "ts_event": START, "observed_ns": START + 1,
+                         "scheduled_ms": ms} for ms in (when // 10**6, scheduled and scheduled // 10**6)]
+                lines = (out / "events.jsonl").read_text().split("\n")
+                (out / "events.jsonl").write_text("\n".join([*lines[:-1], *map(json.dumps, rows), lines[-1]]))
+                market = [json.loads(line) for line in (out / "evidence" / "market.jsonl").read_text().splitlines()]
+                (out / "evidence" / "market.jsonl").write_text("".join(json.dumps(
+                    {**row, "volume": "0.000"} if quiet and row["kind"] == "bar" and row["ts_event"] > when else row) + "\n"
+                    for row in market))
+                if live is None:
                     self.assertEqual(refused(self.compared, pack).code, "COMPARE_UNCOVERED")
-                else:
-                    self.assertEqual(self.compared(pack)[1]["inputs"]["BTCUSDT"]["bars"]["live"], live)
+                    continue
+                bars = self.compared(pack)[1]["inputs"]["BTCUSDT"]["bars"]
+                self.assertEqual((bars["live"], bars["archive"]), (live, live))
 
     def test_an_unreadable_settlement_read_fails_the_comparison(self):
         """LIVE_COMPARE_EMPTY would have the daily comparison pass the start over (live.daily)."""

@@ -1,4 +1,4 @@
-- Fixed — Comparison: after orders that differ in a fee alone, a contract's later decisions are judged for themselves again, but for an entry's quantity; they were passed over as its consequence (#6944).
+- Fixed — Comparison: orders that differ in a fee alone count as an agreement in what was traded: a contract's later decisions are judged for themselves again, but for an entry's quantity. They were passed over as a consequence (#6944).
 - Fixed — Comparison: a funding settlement at the very end of the window, which the replay does not book, is no longer booked to the run (#6945).
 - Fixed — Live: a contract Binance delisted while the run traded it no longer stops the daily comparison (`COMPARE_UNCOVERED`) from then on: it is compared up to its delisting (#6983).
 - Changed — Comparison: a further replay of a source that reads metrics, index klines or taker buys starts with them, instead of failing first once for each (#6967).

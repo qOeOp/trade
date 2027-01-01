@@ -38,12 +38,12 @@ import math
 from pathlib import Path
 import secrets
 
-from engine.config import instrument_id, utc_text
+from engine.config import instrument_id, symbol_of, utc_text
 from engine.contract_terms import ended
 from crosscheck import run_journal
 from live import state
 from crosscheck import comparison as shared, rerun
-from shared.refusals import Refusal, refuse
+from shared.refusals import refuse
 
 
 EVIDENCE = "evidence"
@@ -368,13 +368,18 @@ def noticed(events: list[dict]) -> dict[str, int]:
                    if row.get("event") == "instrument_status" and row.get("action") == "PRE_CLOSE"}
 
 
-def delistings(events: list[dict], end: int) -> dict[str, list]:
-    """{symbol: [its delisting time (ns), None]} of each contract whose scheduled delisting, as journalled
-    (engine.membership.Membership.listed, which journals no postponement), came before `end`."""
-    when: dict[str, int | None] = {row["symbol"]: row.get("scheduled_ms") for row in events
+def delistings(pack: Mapping, end: int) -> dict[str, list]:
+    """{symbol: [its delisting time (ns), None]} of each contract whose scheduled delisting, as journalled, came before
+    `end`. A postponement is not journalled (engine.membership.Membership.listed): a contract the run received a minute
+    with volume of that opened after it was not delisted then."""
+    when: dict[str, int | None] = {row["symbol"]: row.get("scheduled_ms") for row in pack["events"]
                                    if row.get("event") == "delisting_scheduled"}
-    return {symbol: [at * shared.MILLISECOND_NS, None] for symbol, at in when.items()
+    gone = {symbol: at * shared.MILLISECOND_NS for symbol, at in when.items()
             if at is not None and at * shared.MILLISECOND_NS < end}
+    traded = {symbol for row in pack["market"] if gone and row.get("kind") == "bar"
+              and (symbol := symbol_of(row["instrument_id"])) in gone and Decimal(row["volume"])
+              and row["ts_event"] - shared.MINUTE_NS + shared.MILLISECOND_NS >= gone[symbol]}
+    return {symbol: [at, None] for symbol, at in gone.items() if symbol not in traded}
 
 
 def parts(pack: Mapping, balance: str, snapshot: Mapping, settled: list[dict]) -> dict:
@@ -469,14 +474,8 @@ def compare(root: Path, run_id: str, market: dict, at: str | None, output: Path,
     warmed = {row["instrument_id"] for row in pack["market"] if row.get("kind") == "warmup"}
     symbols = [symbol for symbol in manifest["symbols"] if instrument_id(symbol) in warmed
                or not ended(((snapshot.get("symbols") or {}).get(symbol) or {}).get("instrument") or {}, start)]
-    gone = delistings(pack["events"], end)
-    try:
-        market_day, archived = rerun.archive(market, at, symbols, start, end)
-        gone = {}  # the market holds every minute: none to leave out
-    except Refusal as exc:
-        if exc.code != "COMPARE_UNCOVERED" or not gone:
-            raise
-        market_day, archived = rerun.archive(market, at, symbols, start, end, gone)  # Binance has no minute after it (#6983)
+    gone = delistings(pack, end)  # the market holds no traded minute of them later (#6983)
+    market_day, archived = rerun.archive(market, at, symbols, start, end, gone)
     lines = journal(pack, start)
     run = shared.run_record(itertools.chain(pack["market"], never_came(pack["events"])), ended=gone, **parts(
         pack, balance, snapshot, run_journal.settlements(lines, run_journal.published_settlements(lines, end - shared.MILLISECOND_NS))))  # before `end`, as the replay (#6945)

@@ -170,7 +170,8 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
     unbooked = list(unbooked)
     agreed: dict[str, int] = {}  # the decision of the contract's latest agreeing group
     parted: dict[str, int] = {}  # the contract's first difference since its previous agreeing group
-    fees: set[str] = set()  # of those, the contracts that differ in a fee alone: only an entry's quantity can follow from it
+    paid: dict[str, int] = {}  # its first group since a whole agreement that differs in a fee alone: what was traded agrees, and
+    # only an entry's quantity can follow from it, sized from the equity it moved (#6944)
     empty: dict = dict.fromkeys((*BAR_KINDS, "sent"), ())
     sorted_closes: dict[tuple[str, bool], tuple[dict, ...]] = {}  # each contract's closes sorted once, for _within
     for group in compared:
@@ -179,15 +180,21 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
         if group["class"] == "same":
             agreed[symbol] = max(first, agreed.get(symbol, start))
             parted.pop(symbol, None)
+            paid.pop(symbol, None)
             continue
-        if symbol in parted and (symbol not in fees or group["stage"] == "fee" or size_alone(group)):
-            group |= {"cause": "consequence", "follows": utc_text(parted[symbol]), "look_ahead_suspect": False}
+        follows = parted.get(symbol, paid.get(symbol) if group["stage"] == "fee" or size_alone(group) else None)
+        since = agreed.get(symbol, start)
+        if group["stage"] == "fee":
+            agreed[symbol] = max(first, since)
+            parted.pop(symbol, None)
+            paid.setdefault(symbol, first)
+        if follows is not None:
+            group |= {"cause": "consequence", "follows": utc_text(follows), "look_ahead_suspect": False}
             continue
-        parted[symbol] = first
-        (fees.add if group["stage"] == "fee" else fees.discard)(symbol)
+        if group["stage"] != "fee":
+            parted[symbol] = first
         # The inputs since the previous agreeing group was decided: that it agreed later, while still open (a
         # concurrent position), shows nothing about the inputs this group's decision read.
-        since = agreed.get(symbol, start)
         inputs = found.get(symbol) or empty
         rows = {name: (received_rows or {}).get(name, {}).get(symbol) or empty for name in fed.VALUES}
         after = held is not None and last >= held
@@ -313,7 +320,7 @@ def size_alone(group: Mapping) -> bool:
     equity can differ for what another contract's difference left in it."""
     entry = group["orders"][group["first"]] if group.get("first") is not None else {}
     return entry.get("class") == "quantity" and group["stage"] == "decision" and entry["role"] == "entry" and all(
-        entry["run"].get(term) == entry["replay"].get(term) for term in ("price", "trigger", *TRAIL_TERMS))
+        entry["run"].get(term) == entry["replay"].get(term) for term in ("price", "trigger", *(() if entry.get("trail_unknown") else TRAIL_TERMS)))
 
 
 def followed(compared: list[dict], again: Callable[[], list[dict] | None]) -> None:
