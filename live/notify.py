@@ -28,7 +28,7 @@ from deploy.telegram import RETRIED, TOKEN, Failure, settings as saved_settings,
 from ledger import native_reports
 from live import configuration, daily, runs, state, views
 from live.notify_gate import gate_messages, open_text
-from live.notify_summary import active, demo, summary, timestamp, title, wallet_of
+from live.notify_summary import active, demo, evidence, summary, timestamp, title, wallet_of
 
 
 ACTIONS = frozenset({"notify_save", "notify_test", "notify_remove"})
@@ -555,8 +555,10 @@ def _restart_messages(run: dict, name: str) -> list[tuple[str, str]]:
 
 
 def _last_day(run: dict) -> str | None:
-    """The run's latest day with a fill or its terminal event; it is read until the summary after that day."""
-    terminal = timestamp((run.get("terminal") or {}).get("observed_ns"))
+    """The run's latest day with a fill or its terminal event; it is read until the summary after that day. A journal that
+    cannot be read names neither: the day of its lifecycle's last row, its archive (notify_summary.active)."""
+    end = run.get("terminal") or (evidence(run, "lifecycle") if run.get("daily_fills") is None else {})
+    terminal = timestamp(end.get("observed_ns"))
     days = [*(run.get("daily_fills") or {}), *([native_reports.utc_day(terminal)] if terminal is not None else [])]
     return max(days) if days else None
 

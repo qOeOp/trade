@@ -462,6 +462,7 @@ class Sending(Base):
             with self.subTest(found["host"], evidence=found["evidence"]):
                 self.assertEqual(notify.summary([found, flat], "2026-11-09").splitlines()[-2:],
                                  [f"Open positions (no recorded close): {held}", count])
+                self.assertEqual(bool(notify.summary([found], "2026-11-09")), count == fills, "alone (#6951)")
 
     def test_a_demo_run_is_named_demo_and_summarised_apart_from_the_real_account(self):
         demo = {"config": {"environment": "demo"}}
@@ -816,6 +817,19 @@ class Sending(Base):
             self.assertEqual(self.record()["closed"], ["run-a"])
         self.tick(DAY + 4 * 24 * HOUR + 10)
         self.assertEqual(self.record()["closed"], ["run-a", "run-b"])
+
+    def test_an_archived_run_whose_journal_cannot_be_read_stays_read_until_its_day_is_told(self):
+        """#6951: it was closed at the first tick, so the next day's summary never read it."""
+        self.tick(DAY)
+        self.facts = [run("run-a", host={"state": "clean_stopped", "mode": "run", "exit_code": 0}, custody={"archived": True},
+                          terminal=None, daily_fills=None, positions=None, minute_results=None,
+                          evidence=[{"source": "lifecycle", "state": "ok", "observed_ns": str(DAY + 2 * HOUR)},
+                                    {"source": "native", "state": "invalid", "observed_ns": None}])]
+        self.tick(DAY + 3 * HOUR)
+        self.assertEqual(self.record()["closed"], [])
+        self.assertRegex("\n".join(self.tick(DAY + 24 * HOUR + 10).texts()), "Fills: 0, without those of run-a")
+        self.tick(DAY + 4 * 24 * HOUR + 10)
+        self.assertEqual(self.record()["closed"], ["run-a"])
 
     def test_no_failure_of_notification_reaches_the_maintenance_loop(self):
         self.tick(DAY)
