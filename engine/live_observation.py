@@ -162,8 +162,21 @@ def together(one, other) -> bool:
     return one.bar is not None and other.bar is not None and one.bar.ts_event == other.bar.ts_event
 
 
+def in_time(order, behind_ms: int = 0) -> bool:
+    """A GTD order can still be sent: it reaches Binance with more than its minimum left, by Binance's clock,
+    which this one is at most `behind_ms` behind."""
+    return order.time_in_force != TimeInForce.GTD or order.expire_time_ns - time.time_ns() - behind_ms * 1_000_000 > GTD_SENT_NS
+
+
+def expired(pending, ahead_ms: int = 0) -> bool:
+    """A held entry's limit has passed, or a GTD one, held or not, waited until it can be sent no more (#6750): it is
+    denied alone. `ahead_ms`: whether that will be so as much later."""
+    return pending.deadline_ns is not None and time.time_ns() + ahead_ms * 1_000_000 > pending.deadline_ns \
+        or not in_time(pending.order, ahead_ms)
+
+
 def can_wait(session, seconds: float = 0.0, entries: int = 1) -> bool:
-    """Whether the first `entries`, sent two ticks after another `seconds`, still pass live_connection.expired: one that does not
+    """Whether the first `entries`, sent two ticks after another `seconds`, have not `expired` by then: one that has
     is denied alone (#6750). ENTRY_SECONDS lie between two reads; the first entry has one to itself, and those decided together
     share the next ones, as many to each as may leave now."""
     waiting, place, size, room = session.pending_entries[:entries], 0, 0, max(may_leave(session), 1)
@@ -171,9 +184,7 @@ def can_wait(session, seconds: float = 0.0, entries: int = 1) -> bool:
         if number and (place == 0 or size == room or not together(waiting[number - 1], pending)):
             place, size = place + 1, 0
         size += 1
-        order, sent = pending.order, time.time_ns() + int((seconds + 2 + ENTRY_SECONDS * place) * 10**9)
-        if order.time_in_force == TimeInForce.GTD and order.expire_time_ns - sent <= GTD_SENT_NS or \
-                pending.deadline_ns is not None and sent > pending.deadline_ns:
+        if expired(pending, int((seconds + 2 + ENTRY_SECONDS * place) * 1000)):
             return False
     return True
 

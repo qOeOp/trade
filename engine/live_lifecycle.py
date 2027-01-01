@@ -137,7 +137,7 @@ class Observer(Strategy):
         if self.session.mode == "run":
             for symbol in self.session.manifest["symbols"]:
                 self.subscribe_mark_prices(contract(symbol))
-        if not self.session.check_storage() and not self.session.persistence_late:
+        if not self.session.check_storage():
             self.session.node.handle().stop()
         elif not self.session.account_verified and not self.session.connection_failed and not self.session.stopping:
             live_settlement.follow(self.session, self.cache)
@@ -201,7 +201,7 @@ class Observer(Strategy):
         healthy = session.check_storage()
         session.observe_source_state()
         if not session.account_verified:
-            if not (healthy or session.persistence_late) or session.observe_stop_intent() and not session.stop_verifies():
+            if not healthy or session.observe_stop_intent() and not session.stop_verifies():
                 live_connection.discard_observation(session)
                 session.node.handle().stop()
                 return
@@ -231,7 +231,7 @@ class Observer(Strategy):
                     print(str(exc), file=sys.stderr)  # `live logs` shows the line; the event has its code alone
                 session.lose_connection("connected_account_unverified", exc)
                 return
-        if (healthy or session.persistence_late) and now - self.last_query >= ACCOUNT_QUERY_SECONDS:
+        if healthy and now - self.last_query >= ACCOUNT_QUERY_SECONDS:
             self.query_account(AccountId(session.manifest["account_id"]))
             self.last_query = now
         if session.mode in ("run", "finish", "held"):

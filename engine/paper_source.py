@@ -128,12 +128,15 @@ class _PaperConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delist
         return paper_klines.awaited(self, instrument_id, since)
 
     def _paper_ended(self, what: str, order=None) -> bool:
-        """Whether Binance delisted the contract (engine.settlement), and `what` is journalled as not sent: a replay's
-        engine takes no order after it either, and here the Sandbox would fill it at the last price."""
-        ended = self._paper_instrument_id in paper_journal.SESSION.ended
+        """Whether Binance delisted the contract (engine.settlement) or had paused it when the run resumed, and `what` is
+        journalled as not sent: a replay's engine takes no order after a delisting either, and here the Sandbox would fill
+        it at the last price."""
+        session = paper_journal.SESSION
+        ended = self._paper_instrument_id in session.ended
         if ended:
             paper_journal.journal("entry_not_sent", code="PAPER_INSTRUMENT", instrument_id=self._paper_instrument_id,
-                                  reason=f"Binance delisted the contract; the {what} is not sent",
+                                  reason=("Binance had paused the contract when the run resumed" if self._paper_instrument_id
+                                          in session.paused else "Binance delisted the contract") + f"; the {what} is not sent",
                                   client_order_id=None if order is None else str(order.client_order_id))
         return ended
 

@@ -199,7 +199,9 @@ rc7's loader gives no instrument for a contract whose status on Binance is not `
 a pool's or last replay's, as a replay gives none to a contract that terminated before its window, and the run journals
 it (`instrument_status`); it refuses a named one (`PAPER_INSTRUMENT`), as Live does. A resumed run keeps every contract
 it started with, its instrument, position and orders being in its checkpoint, but rc7 then drops the klines, marks and
-funding estimates of one that stopped trading: the runner waits for none (`engine.paper_session.Session.ended`). One
+funding estimates of one that stopped trading: the runner waits for none and sends no order of it
+(`engine.paper_session.Session.ended`). A position of one Binance only paused (`Session.paused`) is still checked for its
+stops. One
 without an instrument for any other reason is `TERMS_CHANGED`. A replay never meets a change: it trades the whole window on one terms snapshot per contract
 (`market.instrument`). Paper's Sandbox cannot take the replay's margin rates (rc7's Python cache cannot
 replace an instrument), so it keeps the loader's 0.1 and sets its leverage to `--leverage` x 0.1, which locks the

@@ -223,7 +223,7 @@ class Recorder(DataActor):
         than the allowance is journalled once per gap."""
         uncovered, filled = {}, {}
         for position in self.cache.positions_open():
-            if str(position.instrument_id) in paper_journal.SESSION.ended:
+            if str(position.instrument_id) in paper_journal.SESSION.ended - paper_journal.SESSION.paused:
                 continue  # delisted: no order protects it any more
             held, orders = signed(position), protection.of_position(self.cache, position)
             stops = protection.stop_quantity(held, orders)
@@ -245,7 +245,7 @@ class Recorder(DataActor):
         """Binance delisted these contracts at these times: their open orders end, their sources send no more
         (engine.paper_source) and no kline or funding settlement of them is waited for."""
         session = paper_journal.SESSION
-        session.ended |= found.keys()
+        session.ended, session.paused = session.ended | found.keys(), session.paused - found.keys()
         for iid, stopped_ns in found.items():
             self._cancel(iid)
             paper_journal.journal("delisted", instrument_id=iid, termination_ns=stopped_ns)
