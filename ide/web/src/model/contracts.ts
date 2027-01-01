@@ -18,12 +18,13 @@ const typed = (query: string) => [...new Set(query.toUpperCase().split(/[\s,]+/)
 /** The panel's list: what was offered, then what was added to it. */
 export const members = (offered: readonly string[], chosen: readonly string[]) => [...new Set([...offered, ...chosen])];
 
-/** What the search box does to `all`: the contracts it finds, and those it can add, once it finds none or names several. */
+/** What the search box does to `all`: the contracts it finds, and those it can choose: what it names whole, or several, or
+ *  what no contract holds. Part of a name only finds: "sol" is not SOLVUSDT. */
 export function searched(query: string, all: readonly string[], chosen: readonly string[]): { shown: readonly string[]; add: readonly string[]; bad: readonly string[] } {
   const words = query.toUpperCase().split(/[\s,]+/).filter(Boolean);
   if (!words.length) return { shown: all, add: [], bad: [] };
   const shown = all.filter((s) => words.some((w) => s.includes(w))), missing = typed(query).filter((s) => !chosen.includes(s));
-  const open = words.length > 1 || !shown.length ? missing : [];
+  const open = words.length > 1 || !shown.length ? missing : missing.filter((s) => s === words[0] || all.includes(s));
   return { shown, add: open.filter((s) => CONTRACT.test(s)), bad: open.filter((s) => !CONTRACT.test(s)) };
 }
 

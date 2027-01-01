@@ -21,7 +21,9 @@ test("leaving out, putting back and adding keep the offered order, so a list put
 test("the box finds a contract, and adds what it names once it finds none or names several", () => {
   const search = (query, chosen = POOL) => { const { shown, add, bad } = model.searched(query, POOL, chosen); return [shown.length, [...add], [...bad]]; };
   assert.deepEqual(search(""), [5, [], []]);
-  assert.deepEqual(search("sol"), [1, [], []], "SOLVUSDT is found");
+  assert.deepEqual(search("sol"), [1, [], []], "SOLVUSDT is found, and not taken for it");
+  assert.deepEqual(search("xrp", POOL.slice(0, 4)), [1, ["XRPUSDT"], []], "one left out is put back by its name");
+  assert.deepEqual(search("pepeusdt"), [1, ["PEPEUSDT"], []], "named whole, it can be added beside 1000PEPEUSDT");
   assert.deepEqual(search("solusdt"), [0, ["SOLUSDT"], []]);
   assert.deepEqual(search("ada"), [0, ["ADAUSDT"], []], "a bare coin is its USDT contract");
   assert.deepEqual(search("BTCUSDC"), [0, ["BTCUSDC"], []]);
@@ -68,6 +70,12 @@ test("the panel's boxes, Enter, Clear and lists send the changed list", async ()
   assert.equal(sent.length, 0, "typing sends nothing");
   const held = [0, 600].map((scrollTop) => { let stopped = false; draw().find((el) => el.props?.role === "group").props.onTouchStart({ currentTarget: { scrollTop }, stopPropagation: () => { stopped = true; } }); return stopped; });
   assert.deepEqual(held, [false, true], "a list scrolled down keeps the drag from closing the sheet");
-  find().onKeyDown({ key: "Enter" });
-  assert.deepEqual([sent.splice(0), find().value], [[[...POOL.slice(1), "ADAUSDT"]], ""]);
+  let bubbled = 1;
+  const enter = (more = {}) => find().onKeyDown({ key: "Enter", nativeEvent: { isComposing: false }, stopPropagation: () => { bubbled = 0; }, ...more });
+  enter({ nativeEvent: { isComposing: true } });
+  assert.deepEqual([sent.length, bubbled], [0, 1], "the Enter that ends a composition adds nothing");
+  enter({ metaKey: true });
+  assert.deepEqual([sent.splice(0), find().value, bubbled], [[[...POOL.slice(1), "ADAUSDT"]], "", 0], "⌘Enter adds what is typed and starts nothing");
+  bubbled = 1; enter({ metaKey: true });
+  assert.equal(bubbled, 1, "with nothing typed it is the dialog's");
 });

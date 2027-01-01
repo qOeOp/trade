@@ -30,17 +30,15 @@ function Panel({ symbols, edit, focus }: { symbols: readonly string[]; edit?: Ed
   const all = edit ? members(edit.offered, symbols) : symbols, chosen = new Set(symbols), name = shortName(all);
   const found = searched(query, all, symbols), add = edit ? found.add : [];
   const set = (list: readonly string[], on: boolean) => edit?.onChange(changed(edit.offered, symbols, list, on));
-  const enter = () => {
-    if (!edit) return;
-    if (add.length) { set(add, true); setQuery(""); }
-    else if (found.shown.length === 1 && !chosen.has(found.shown[0]!)) { set(found.shown, true); setQuery(""); }
-  };
+  const enter = () => { if (add.length) { set(add, true); setQuery(""); } };
+  // While something is typed Enter is the box's, with ⌘ too: a dialog around it does not start without what was typed.
+  const key = (e: KeyboardEvent) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && edit && query.trim()) { e.stopPropagation(); enter(); } };
   const note = edit && found.bad.length ? `Not a Binance symbol: ${found.bad.slice(0, 3).join(", ")}` : null;
   return <div className="flex flex-col gap-2 p-2 text-dense" onKeyDown={move}>
     {edit?.whole ? <p className="grid h-60 place-items-center text-center text-fg-faint">{edit.whole}</p> : <>
       <div className="flex items-center gap-2">
         <input autoFocus={focus} aria-label={edit ? "Find or add contracts" : "Find a contract"} aria-describedby={about} value={query} spellCheck={false} autoCapitalize="characters"
-          placeholder={edit ? "Find or add, such as SOLUSDT" : `Search ${all.length} contracts`} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) enter(); }}
+          placeholder={edit ? "Find or add, such as SOLUSDT" : `Search ${all.length} contracts`} onChange={(e) => setQuery(e.target.value)} onKeyDown={key}
           className="h-(--form-h) min-w-0 flex-1 rounded-control border border-line-strong bg-island px-2 text-fg outline-none placeholder:text-fg-faint focus:border-focus" />
         {add.length > 0 && <TextButton size="form" onClick={enter} className="shrink-0">Add {contracts(add)}</TextButton>}
       </div>
@@ -59,7 +57,7 @@ function Panel({ symbols, edit, focus }: { symbols: readonly string[]; edit?: Ed
     </>}
     <div className="flex flex-wrap items-center gap-x-2 border-t border-line pt-2">
       <span id={about} aria-live="polite" className={`mr-auto text-small ${note ? "text-fail-fg" : "text-fg-faint"}`}>{note ?? (query && !edit?.whole ? `${found.shown.length} found` : edit?.whole ? "" : edit ? `${symbols.length} of ${all.length} chosen` : `${all.length} contracts`)}</span>
-      {edit?.lists.map((list) => <TextButton key={list.label} size="form" disabled={list.active} onClick={list.onPick}>{list.label}</TextButton>)}
+      {edit?.lists.map((list) => <TextButton key={list.label} size="form" active={list.active} onClick={list.onPick}>{list.label}</TextButton>)}
       {edit && (symbols.length > 0 || edit.whole) && <TextButton size="form" onClick={() => edit.onChange([])}>{edit.whole ? "Name them" : "Clear"}</TextButton>}
     </div>
   </div>;
