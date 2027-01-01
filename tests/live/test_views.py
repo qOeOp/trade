@@ -342,13 +342,14 @@ class LiveViewTests(LiveViewFixture):
         self.native("connection_lost", socket="BINANCE wss://fstream.binance.com/ws", seconds=60)
         self.native("orphan_orders", orders=["O-7"], seconds=600)
         self.native("stops_exceed_position", symbol="BTCUSDT", position="P-1")
+        self.native("stop_denied", symbol="BTCUSDT", position_id="P-1")
         self.native("contract_settled", symbol="ETHUSDT", observation="settlement-account-1.json")
         self.native("entries_closed", reason="contract_status", status="SETTLING", symbol="SECRET symbol")
         self.native("entries_closed", reason="contract_status", status="SECRET status")
         result = views.run_view(self.root, self.run_id)
         self.assertEqual([(row["event"], row["reasons"]) for row in result["gate"]],
                          [("entries_closed", ["disconnected"]), ("entries_opened", ["unverified"]), ("connection_lost", []),
-                          ("orphan_orders", []), ("stops_exceed_position", []), ("contract_settled", []),
+                          ("orphan_orders", []), ("stops_exceed_position", []), ("stop_denied", []), ("contract_settled", []),
                           ("entries_closed", ["contract_status"]), ("entries_closed", ["contract_status"])])
         self.assertEqual([row["status"] for row in result["gate"][-2:]], ["SETTLING", None])
         self.assertEqual([row["symbol"] for row in result["gate"][-3:]], ["ETHUSDT", None, None])

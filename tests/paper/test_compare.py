@@ -553,7 +553,7 @@ class InputTests(unittest.TestCase):
                 mock.patch.object(rerun, "archive", return_value=("c" * 32, {"BTCUSDT": archived(3)})), \
                 mock.patch("market.files.open_market"), mock.patch("market.instrument.terms", return_value={}), \
                 mock.patch.object(rerun, "archive_warmup", return_value={}), \
-                mock.patch.object(compare.run_journal, "published_settlements", return_value={}), \
+                mock.patch.object(compare.run_journal, "published_settlements", return_value={}) as published, \
                 mock.patch.object(replays, "replay_unrecorded", side_effect=unrecorded if stage else replayed), \
                 mock.patch("paper.runs.ledger_key", return_value="k"), \
                 mock.patch("paper.recovery.operation", return_value=nullcontext()) as locked, \
@@ -577,6 +577,7 @@ class InputTests(unittest.TestCase):
                 compare.db.connect.side_effect = AssertionError("a remote run reads no Paper database")
             self.found = found = compare.compare(profile, {}, None, 7, Path(name) / "out", preliminary=preliminary,
                                                  until=until, remote=fetched)
+            self.assertEqual(published.call_args.args[1], START + 3 * MINUTE - 10**6, "the replay books none at its end (#6945)")
             self.overlaid = overlay.call_args
             self.sealed_read = [call.args[2:] for call in sealed_files.call_args_list]
             # One comparison of a run at a time, which first removes the stages a killed one left (#5081).

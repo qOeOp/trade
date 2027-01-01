@@ -11,6 +11,7 @@
 - [Binance USD-M Live 接入](binance-live.zh.md)
 - [跨线融合、多腿策略与持仓管理（2026-11-11）](cross-line-fusion-20261111.zh.md)
 - [Paper 准入与发布余量按主机推导（2026-12-08）：已实施](derived-host-limits-20261208.zh.md)
+- [回放、Paper、Live：出了问题影响多大，写在一张表里（2027-01-02）：已同意，未实施](executor-fault-scope-20270102.zh.md)
 - [回放、Paper、Live 三条执行路径的重新规划（2026-11-10）](execution-paths-replan-20261110.zh.md)
 - [仿真交易所与加速时钟：回放、Paper、Live 的长时间测试（2026-12-27）](simulated-venue-20261227.zh.md)
 - [Live 每日对账：重放常驻续跑，限住每日的增长（#5082，2026-12-22）：已实施](held-replay-daily-compare-20261222.zh.md)
@@ -47,6 +48,7 @@
 - [R1 运行契约（2026-11-10）](r1-runtime-contract-20261110.zh.md)
 - [重复或修订的收盘 K 线不再交给源码（2026-11-21）](repeated-bar-20261121.zh.md)
 - [Paper 与 Live 共用的对照工具（R3.2）](run-reconcile-20261112.zh.md)
+- [执行器之外的边界：哪些值得统一（2027-01-02）：用户已同意，未实施](boundaries-outside-executors-20270102.zh.md)
 
 ## IDE
 

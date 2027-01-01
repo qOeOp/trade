@@ -15,7 +15,7 @@ import time
 from .durable import durable_json, sync_directory
 from .release_host import (BACKEND, READERS, REVISION, RUNTIME_REF, SERVICE_REF, UNPRIVILEGED, WEB, contained,
                            revision, until_ready)
-from .refusals import ReleaseRefusal
+from .refusals import HostCondition, ReleaseRefusal
 from .live_configuration import (CONTROL, EXECUTION, HOST_FIELDS, PASSPHRASE_DIR, PASSPHRASE_MOUNT, SOCKET_CLIENT, READER, ROOT,
                                  absolute, read_object, snapshot)
 
@@ -199,13 +199,14 @@ class LiveHost:
         if value["format"] == CONTROL:  # an execution-only control is given neither ledger readers nor market
             market = absolute(value["market_root"])
             if market.is_symlink() or not market.is_dir():
-                raise RuntimeError("Live's market directory must be a directory")
+                raise HostCondition("Live's market directory must be a directory", "Live's market directory missing")
             # Read-only: preparation reads the contract terms Live compares with exchangeInfo (TERMS_CHANGED).
             args += ["--mount", f"type=volume,src={READERS},dst=/run/trade/ledger-readers,readonly",
                      "--mount", f"type=bind,src={market},dst={market},readonly"]
         else:
             if PASSPHRASE_DIR.is_symlink() or not PASSPHRASE_DIR.is_dir():
-                raise RuntimeError(f"an execution-only Live control needs {PASSPHRASE_DIR}: run install-exec.sh")
+                raise HostCondition(f"an execution-only Live control needs {PASSPHRASE_DIR}: run install-exec.sh",
+                                    "Live's passphrase directory missing: run install-exec.sh")
             args += ["--mount", f"type=bind,src={PASSPHRASE_DIR},dst={PASSPHRASE_MOUNT},readonly"]
         if not helper:
             # Separate from the metadata mount: only this revision's empty socket directory is writable.
@@ -304,10 +305,11 @@ class LiveHost:
                 service = service or self.checked(name)["image"]
                 if not isinstance(service, str) or not SERVICE_REF.fullmatch(service):
                     raise RuntimeError("Live idle inspection needs the admitted immutable service image")
+                inputs = self.common(name, helper=True)  # a directory the host lacks is no busy Live (#6984)
                 try:
                     value = json.loads(self.web.docker(
                         "run", "--rm", "--init", "--read-only", "--tmpfs", "/tmp:rw,nosuid,size=67108864",
-                        "--memory", "256m", *self.common(name, helper=True), "--entrypoint", "python", service,
+                        "--memory", "256m", *inputs, "--entrypoint", "python", service,
                         "-m", "cli.main", "live", "release-inspect", "--configuration", str(self.configuration(name)),
                         timeout=180))
                 except (RuntimeError, subprocess.SubprocessError, ValueError):

@@ -201,8 +201,9 @@ def prepare(market: dict, at: str | None, candidate: str, symbols: list[str] | N
     room.memory(reservation({"symbols": chosen, "warmup": declared}))
     recovery_diverges(market, market_day, runnable["source"], runnable["entry_class"], identity, chosen, leverage,
                       declared)
-    now = time.time_ns()  # the check took minutes
-    require_members(selection(market, market_day, chosen, now, now + within)[1], chosen, now, within)
+    now = time.time_ns()  # the check took minutes, in which a month may have begun (#6947)
+    membership = selection(market, market_day, chosen, now, now + within)[1]
+    require_members(membership, chosen, now, within)
     return identity, {"warmup": declared, "candidate": candidate, "source": runnable["source"], "source_sha256": runnable["source_sha256"],
                       "entry_class": runnable["entry_class"], "symbols": chosen, "not_trading": stopped,
                       "market_day": market_day, "membership": membership, "terms": terms, "leverage": leverage,

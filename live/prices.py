@@ -8,6 +8,7 @@ glance, never the input of a check, an order or a record."""
 from __future__ import annotations
 
 from collections import OrderedDict
+import math
 import threading
 import time
 import urllib.request
@@ -81,10 +82,16 @@ def minutes(environment: str, symbol: str, start: int, end: int, now_ms=lambda: 
         rows = read.get(KLINES, symbol=symbol, interval="1m", startTime=at, endTime=end - 1, limit=limit)
         if not isinstance(rows, list):
             raise LiveRefusal("LIVE_ACCOUNT_RESPONSE", "Binance did not list klines")
-        found += [[int(row[0]), *(float(value) for value in row[1:6])] for row in rows]
+        try:
+            page = [[int(opened), *map(float, (o, h, low, close, volume))] for opened, o, h, low, close, volume, *_ in rows]
+            if not all(row[0] >= at and all(map(math.isfinite, row)) for row in page):
+                raise ValueError
+        except (TypeError, ValueError, OverflowError):
+            raise LiveRefusal("LIVE_ACCOUNT_RESPONSE", "Binance listed a kline that cannot be read or was not asked for") from None
+        found += page
         if len(rows) < limit:
             break
-        at = int(rows[-1][0]) + MINUTE_MS
+        at = int(page[-1][0]) + MINUTE_MS
     if done:
         with _kept_lock:
             _kept[key] = found

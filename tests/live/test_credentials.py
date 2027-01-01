@@ -290,6 +290,21 @@ class CredentialStoreTests(unittest.TestCase):
                              "LIVE_CREDENTIAL_BUSY")
         self.assertEqual(self.files(), before)
 
+    def test_a_run_is_reconciled_beside_records_nobody_can_read_and_nothing_new_starts_beside_them(self):
+        """#6949, #6970: every other use reads all the retained runs, once."""
+        self.save()
+        directory = self.prepared(ref=self.ref)
+        with patch.object(runs, "ownership_manifest", wraps=runs.ownership_manifest) as read, state.serialized(self.root):
+            credentials.run_path_locked(self.root, directory.name, "run")
+        self.assertEqual(read.call_count, 1)
+        (self.root / "runs" / "left.tmp").write_text("x")
+        with state.serialized(self.root):
+            self.assertEqual(credentials.run_path_locked(self.root, directory.name, "reconcile"),
+                             self.root / "credentials" / "live" / (self.ref + ".json"))
+            for mode in ("run", "preflight"):
+                self.assertEqual(refused(credentials.run_path_locked, self.root, directory.name, mode,
+                                         error=LiveRefusal).code, "LIVE_CREDENTIAL_BUSY")
+
     def test_an_unknown_run_has_no_managed_credential_version(self):
         self.save()
         self.prepared(ref=self.ref)

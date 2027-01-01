@@ -537,7 +537,7 @@ def launch_locked(root: Path, run_id: str, credentials: Path, mode: str, *, requ
         host_runtime.remove_resources(root, run_id, host_runtime.owned_containers(root, run_id))
     active = active_run(root)
     if active and active != run_id:
-        other, _ = read_manifest(root, active)
+        other, _ = identified(root, active)
         _release_if_resolved(root, active, other)
         if active_run(root):
             raise state.fail("LIVE_ACCOUNT_OWNED", f"run {active} still owns this account slot")

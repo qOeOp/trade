@@ -177,20 +177,24 @@ def deny(session, order, detail: str, held_ns: int | None = None, reason: str | 
     if session.entry_gate is None or session.denying:
         raise Refusal("LIVE_CONNECTION_UNVERIFIED", f"entries are closed ({gate_reason(session, symbol)}) and the "
                                                     "entry cannot be denied natively")
-    cid = str(order.client_order_id)
     source = session.any_source()
     if source is not None and native_cache(source).order(order.client_order_id) is not None:
         raise Refusal("LIVE_ORDER_UNSUPPORTED", "an order the native cache already holds is not a new entry")
+    deny_natively(session, order, reason or gate_reason(session, symbol))
+    record_denial(session, order, detail, held_ns)
+
+
+def deny_natively(session, order, reason: str) -> None:
+    cid = str(order.client_order_id)
     session.denied.add(cid)  # before the call: its callbacks run at once
     session.denying = True
     try:
-        session.entry_gate.deny_order(order, reason or gate_reason(session, symbol))
+        session.entry_gate.deny_order(order, reason)
     except BaseException:
         session.denied.discard(cid)
         raise
     finally:
         session.denying = False
-    record_denial(session, order, detail, held_ns)
 
 
 def record_denial(session, order, detail: str, held_ns: int | None = None, **found) -> None:
@@ -201,13 +205,13 @@ def record_denial(session, order, detail: str, held_ns: int | None = None, **fou
 
 def excused_orders(session) -> set[str]:
     """The refused orders of any start of this run that are no native failure: they stay DENIED or REJECTED in the native
-    cache a resumed start reloads (engine.live_cache). The entries the gate denied, and the closes with nothing left to
+    cache a resumed start reloads (engine.live_cache). The entries and stops denied here (deny, early_stop), and the closes with nothing left to
     close (engine.live_refused) but those not judged yet; one judged a failure ended the run, which says so itself."""
     try:
         rows = journal(session.output)
     except (OSError, ValueError):
         rows = []  # a damaged journal names none: each such order counts as a native failure
-    return set(session.denied) | {row["client_order_id"] for row in rows if row.get("event") in ("entry_denied", "close_refused")
+    return set(session.denied) | {row["client_order_id"] for row in rows if row.get("event") in ("entry_denied", "stop_denied", "close_refused")
                                   and isinstance(row.get("client_order_id"), str)} - set(session.refused_closes)
 
 

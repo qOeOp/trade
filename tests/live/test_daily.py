@@ -399,7 +399,8 @@ class Needed(unittest.TestCase):
 
     def test_a_host_without_room_for_it_fails_the_day_by_name_and_starts_no_container(self):
         directory = self.launched()
-        with mock.patch.object(daily, "room_mib", return_value=512, create=True):
+        with mock.patch.object(daily, "room_mib", return_value=512, create=True), \
+                mock.patch.object(compare, "read_pack", side_effect=AssertionError("held the run's whole journal (#6950)")):
             self.assertEqual(self.hours(), 0)
         record = daily.read_record(directory)
         self.assertEqual((record["state"], record["code"], record["failures"]), ("failed", "LIVE_COMPARE_MEMORY", 1))

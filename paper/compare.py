@@ -284,7 +284,7 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
         if not preliminary:  # the archive's coverage first: a run it does not hold yet waits on no Binance read (#5890)
             market_day, archived = rerun.archive(market, at, symbols, start, end, delistings.of(read))
         opened = files.open_market(market, "reader")
-        settled = run_journal.settlements(read, run_journal.published_settlements(read, seal.get("stopped_ns")))
+        settled = run_journal.settlements(read, run_journal.published_settlements(read, end - shared.MILLISECOND_NS))  # before `end`, as the replay (#6945)
         run = shared.run_record(lines, **parts(
             lines, read, settled,
             # Each contract's terms at the run's market day, and the account's one rate on each.

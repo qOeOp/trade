@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from engine.live_errors import LiveRefusal
 from live import prices as marks, serve
-from tests.helpers import Answer
+from tests.helpers import Answer, refused
 
 
 def listing(*runs):
@@ -83,6 +83,16 @@ class MarksTests(unittest.TestCase):
         self.assertEqual(len(found), 2000)
         self.assertEqual(found[1], [60_000, 1.0, 2.0, 0.5, 1.5, 10.0])
         self.assertEqual(asked, [("https://demo-fapi.binance.com", 0, 1500), ("https://demo-fapi.binance.com", 90_000_000, 500)])
+
+    def test_a_kline_that_cannot_be_read_is_refused_and_never_kept(self):
+        """#6953"""
+        whole = [60_000, "1", "1", "1", "1", "1"]
+        for page in ([[60_000, "x", "1", "1", "1", "1"]], [[60_000, "NaN", "1", "1", "1", "1"]], [[float("inf"), *whole[1:]]], [whole[:3]], [None], [{}], [[0, *whole[1:]]]):
+            with self.subTest(page=page), patch.object(marks._PublicRead, "get", return_value=page) as read:
+                for _ in range(2):
+                    self.assertEqual(refused(marks.minutes, "live", "BTCUSDT", 60_000, 120_000,
+                                             error=LiveRefusal).code, "LIVE_ACCOUNT_RESPONSE")
+                self.assertEqual(read.call_count, 2)
 
     def test_an_answer_that_reports_the_ips_weight_is_read_too(self):
         """Binance's all do; the page's reader has its own constructor (#6758)."""
