@@ -26,10 +26,10 @@ def lost_beside_a_position(run) -> threading.Event:
 
 
 def gets_its_stop(case, run, arrives) -> None:
-    before = len(run.venue.open_algos())
+    before, stops = len(run.venue.open_algos()), run.named("stopping")  # an earlier start's
     arrives.set()
     run.wait(lambda: len(run.venue.open_algos()) == before + 1, 60, "the late fill's stop")
-    case.assertEqual((run.named("stopping"), run.venue.errors), ([], []))
+    case.assertEqual((run.named("stopping"), run.venue.errors), (stops, []))
 
 
 class NeverArrivedTests(unittest.TestCase):
