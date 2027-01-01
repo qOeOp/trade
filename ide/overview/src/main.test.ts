@@ -61,7 +61,8 @@ test("one source's refusal, unreadable push or silence costs only its own newer 
   // Without a coin id yet, the whole market is read all the same.
   const ids = "/api/v3/derivatives/exchanges/binance_futures";
   answers.set(ids, {});
-  await pass(MINUTE);
+  await pass(5 * MINUTE);
+  assert.equal(asked.filter((path) => path === "/api/v3/global").length, 1);
   assert.ok((await read<Snapshot>("snapshot")).global.marketCap! > 1e12);
   answers.set(ids, LISTED[ids]);
   await pass(5 * MINUTE);

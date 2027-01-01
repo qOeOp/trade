@@ -134,14 +134,17 @@ async function gecko(kind: "ids" | "caps" | "members" | "global", read: () => Pr
   return store.status[kind].error === null;
 }
 void (async () => {
-  let idsAt = -Infinity, membersAt = -Infinity, queue: { category: string; page: number }[] = [], found = new Map<string, Set<string>>();
+  let idsAt = -Infinity, globalAt = -Infinity, membersAt = -Infinity, queue: { category: string; page: number }[] = [], found = new Map<string, Set<string>>();
   for (;;) {
     const started = Date.now();
     if (started - idsAt >= IDS_MS || !store.ids.size) {
       await gecko("ids", async () => { store.ids = got(coinIds(await coingecko.json("/derivatives/exchanges/binance_futures?include_tickers=unexpired"))); });
       if (store.ids.size) idsAt = started;
     }
-    await gecko("global", async () => { Object.assign(store.global, got(cap(await coingecko.json("/global")))); });
+    if (started - globalAt >= CAPS_MS - GECKO_GAP_MS) {  // also while the rounds below are short, for want of an id or a contract
+      globalAt = started;
+      await gecko("global", async () => { Object.assign(store.global, got(cap(await coingecko.json("/global")))); });
+    }
     const wanted = store.contracts.flatMap((c) => store.ids.get(c.symbol) ?? []);
     if (!wanted.length) { await sleep(5000); continue; }  // the contract list has not arrived yet
     for (const page of pages(wanted)) {  // each page shows as it arrives
