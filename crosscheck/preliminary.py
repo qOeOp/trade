@@ -122,10 +122,28 @@ def _sorted(table: str, batches: list[pa.RecordBatch]) -> list[pa.RecordBatch]:
 
 
 def _whole(market: files.Market, table: str, month: date, new: list[pa.RecordBatch]) -> files.Written:
-    """The month's file of `table` again: its stored rows and the new ones."""
-    entry = files.data_file(table, month)
-    stored = list(files.read_table(market, None, table, None, entry.start_ms, entry.end_ms))
-    return files.write_file(market, table, month, None, _sorted(table, [*stored, *new]))
+    """The month's file of `table` again: its stored rows and the new ones, in key order. The stored rows pass a row group
+    at a time in the order they were written, each taking in the new rows up to its last key: a month of every contract's
+    bars is never held or sorted whole."""
+    definition, entry = schema.TABLES[table], files.data_file(table, month)
+    left = pa.Table.from_batches(_sorted(table, new), definition.schema)
+
+    def merged() -> Iterator[pa.RecordBatch]:
+        nonlocal left
+        for batch in files.scan(market, None, table, None, entry.start_ms, entry.end_ms):
+            if not batch.num_rows:
+                continue
+            before = None  # the new rows not after this batch's last, by the key's columns from the last to the first
+            for name in reversed(definition.key if left.num_rows else ()):
+                mine, last = left.column(name), batch.column(name)[-1]
+                before = pc.less_equal(mine, last) if before is None else pc.or_(pc.less(mine, last), pc.and_(pc.equal(mine, last), before))
+            if before is not None and (count := pc.sum(before).as_py()):
+                yield from _sorted(table, [batch, *left.slice(0, count).to_batches()])
+                left = left.slice(count)
+            else:
+                yield batch
+        yield from left.to_batches()
+    return files.write_file(market, table, month, None, merged())
 
 
 def _pool(market: files.Market, symbols: list[str], new: Mapping[tuple[str, date], dict[str, list[pa.RecordBatch]]]) -> list[files.Written]:
