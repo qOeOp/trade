@@ -87,6 +87,7 @@ class NeverArrivedRestartTests(unittest.TestCase):
             arrives = lost_beside_a_position(run)
             run.venue.trade_at(SYMBOL, "75200.0")  # the position's stop fills: a flat account
             run.wait(lambda: not run.venue.position(SYMBOL, "LONG"), 30, "the position closed")
+            run.venue.trade_at(SYMBOL, TERMS["price"])  # back above the trigger of the late fill's stop
             run.interrupt()
             self.assertEqual(run.wait_exit(), 3, run.log()[-3000:])
             run.start()
