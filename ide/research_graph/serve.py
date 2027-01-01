@@ -117,6 +117,8 @@ ELSEWHERE = {"code": "RESEARCH_ON_WORKSTATION", "message": "this host serves Pap
 DEV = "/"  # with --dev-assets: what is not the page or under /api/ goes to the Vite dev server
 SYMBOL = re.compile(r"[^\W_]+\Z")  # engine.config.SYMBOL: a contract as the market holds it, a non-ASCII coin included
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")  # a UTC day
+# A request to Live, this computer's or a remote machine's, in whatever form its target was sent.
+LIVE_PATH = re.compile(r"/api/(?:exec/(?:remote/[^/]*/)?)?live(?:[/?#]|\Z)")
 STALE = timedelta(hours=26)  # market.health.STALE: a status older than this is a stuck command
 
 
@@ -315,7 +317,8 @@ def handler(hub: Hub, hosts: frozenset[str], options: Options) -> type[BaseHTTPR
             if renew:
                 self.send_header(PAPER_TOKEN, token)
             self.end_headers()
-            self.wfile.write(body)
+            if self.command != "HEAD":
+                self.wfile.write(body)
 
         def json(self, status: int, value: dict, renew: bool = False) -> None:
             self.send(status, json.dumps(value, ensure_ascii=False).encode(), JSON, renew)
@@ -323,11 +326,14 @@ def handler(hub: Hub, hosts: frozenset[str], options: Options) -> type[BaseHTTPR
         def admitted(self) -> bool:
             # An OAuth callback or external link may navigate to the page shell. Graphs,
             # subresources and actions still cannot be fetched cross-site.
-            navigation = (self.command == "GET" and urlsplit(self.path).path == "/"
+            navigation = (self.command == "GET" and self.path.partition("?")[0] == "/"
                           and self.headers.get("Sec-Fetch-Mode") == "navigate"
                           and self.headers.get("Sec-Fetch-Dest") == "document")
             if not trusted(self, hosts, () if navigation else ("cross-site",)):
                 self.refuse(403, _failure("FORBIDDEN", "requests come from the page itself"))
+                return False
+            if not self.path.startswith("/"):  # the routes read the path from its first character
+                self.refuse(400, _failure("BAD_REQUEST", "a request names its path alone"))
                 return False
             return True
 
@@ -407,7 +413,11 @@ def handler(hub: Hub, hosts: frozenset[str], options: Options) -> type[BaseHTTPR
             else:
                 self.action()
 
-        do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = handle_any
+        def __getattr__(self, name: str):
+            """http.server looks a method up as `do_<method>` and answers one it does not find itself, unchecked."""
+            if name.startswith("do_"):
+                return self.handle_any
+            raise AttributeError(name)
 
         def action(self) -> None:
             if self.path.startswith(OVERVIEW) and OVERVIEW in targets:
@@ -547,9 +557,14 @@ def handler(hub: Hub, hosts: frozenset[str], options: Options) -> type[BaseHTTPR
 
         def log_request(self, code="-", size="-") -> None:
             # The page polls: only a failure is news, not the setup port closed after the first start. Live paths may
-            # contain malformed input; never put them in access logs.
-            if int(code) >= 400 and not live_proxy.matches(self.path) and (code, self.command, self.path) != (502, "GET", SETUP):
+            # contain malformed input; never put them in access logs, nor a request line that could not be read.
+            if not self.command:
+                self.log_message("unreadable request line %s", int(code))
+            elif int(code) >= 400 and not LIVE_PATH.search(self.path) and (code, self.command, self.path) != (502, "GET", SETUP):
                 super().log_request(code, size)
+
+        def log_error(self, format: str, *args) -> None:
+            pass  # http.server's own refusals, which quote the request line: log_request tells of each
 
         def log_message(self, format: str, *args) -> None:
             sys.stderr.write(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {format % args}\n")
