@@ -1,17 +1,17 @@
 """Keeping a position's one stop at the position's size while its entry fills in parts. Copy what the class holds into the
 entry class (a source is one file), with these imports and `position_orders` of passed_stop.py; write `submit_stop`.
 
-Set `self.stop_cancels, self.stop_replaced = set(), {}` in __init__ (on_save needs neither) and call `keep_stop(position_id)` where the
-position or its stop may have changed:
+In __init__, after `super().__init__()` (never an argument), set `self.stop_cancels, self.stop_replaced = set(), {}`; on_save needs
+neither. Call `keep_stop(position_id)` where the position or its stop may have changed:
     on_position_opened, on_position_changed    the event's position
     on_order_accepted                          `self.cache.position_id(event.client_order_id)`
     on_order_canceled                          the same, only for an ID in `self.stop_cancels`, which it discards first
     on_bar, each one-minute bar                every open position but those `close_passed_stops` returns
 In on_order_cancel_rejected only discard. That, and a close that ended unfilled or in part, waits for the next one-minute bar:
 answering it at once would send orders without end at one instant.
-Where the trigger is already passed `submit_stop` closes instead: cancel what is left of the entry, then one reduce-only IOC limit for the position; so do
-on_order_rejected and on_order_denied of a stop, when `closing(position_id)` is false. A target that must hold the position's
-size is kept the same way, by its own tag."""
+Where the trigger is already passed `submit_stop` closes instead: cancel what is left of the entry, then one reduce-only IOC
+limit for the position; so do on_order_rejected and on_order_denied of a stop, when `closing(position_id)` is false. A target
+that must hold the position's size is kept the same way, by its own tag."""
 
 from nautilus_trader.model import OrderType, TimeInForce
 
