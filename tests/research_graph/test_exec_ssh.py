@@ -17,7 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import parse_qsl, urlsplit
 
-from deploy import release_host
+from deploy import live_configuration, release_host
 from deploy.live_host import LiveHost
 
 from tests.helpers import http_service, serving
@@ -40,6 +40,13 @@ def service(test, path, status=200, payload=b'{"ok":true,"data":{}}'):
 def listen(test, path, live, paper=None):
     """The execution interface at `path`, forwarding Live to the socket `live` as if its release were committed."""
     serving(test.addCleanup, exec_listener.bind(path, lambda: live, paper))
+
+
+def control(directory, kind) -> Path:
+    """The socket of a Live control of the snapshot format `kind`, where a release writes both (deploy/live_host.py)."""
+    (directory / "socket").mkdir(parents=True)
+    (directory / "configuration.json").write_text(json.dumps({"format": kind}))
+    return directory / "socket" / "control.sock"
 
 
 def answering(test, path, answers):
@@ -130,31 +137,62 @@ class GatewayTests(Sockets):
 class ListenerTests(Sockets):
     def setUp(self):
         super().setUp()
-        self.live = service(self, self.directory / "live.sock")
+        live = control(self.directory / "full", live_configuration.CONTROL)
+        self.live = service(self, live)
         self.paper = []
         upstream = http_service(self.addCleanup, lambda method, route, body, headers: self.paper.append(
             (method, route, body, headers.get("Host"))) or (200, {"ok": True, "runs": []}))
         self.path = self.directory / "api.sock"
-        listen(self, self.path, self.directory / "live.sock", url_of(upstream))
+        listen(self, self.path, live, url_of(upstream))
 
     def call(self, method, path, body=None):
         return call(self, self.path, method, path, body)
 
     def test_live_is_read_only_beside_a_control_that_asks_no_passphrase(self):
         """B1: a Live action over SSH would have no human step: the Web's sign-in is not on this socket."""
-        for path in ("/api/live/runs/example/start", "/api/live/credentials", "/api/live/notify"):
-            with self.subTest(path=path):
+        configuration = self.directory / "full" / "configuration.json"
+        for path, written in (("/api/live/runs/example/start", None), ("/api/live/credentials", None), ("/api/live/notify", None),
+                              ("/api/live/runs/example/stop", "{"), ("/api/live/runs/example/stop", "[]"),
+                              ("/api/live/runs/example/stop", "{}"), ("/api/live/runs/example/stop", "")):
+            with self.subTest(path=path, written=written):
+                if written == "":
+                    configuration.unlink()
+                elif written is not None:
+                    configuration.write_text(written)
                 status, body = self.call("POST", path, b'{"request_id":"abcdefgh"}')
                 self.assertEqual((status, body["error"]["code"]), (403, "EXEC_LIVE_READ_ONLY"))
-        self.assertEqual({seen[:2] for seen in self.live}, {("GET", "/api/live")}, "only its listing, asked each time")
+        self.assertEqual(self.live, [])
+
+    def test_a_stop_reaches_an_execution_only_control_that_cannot_list_its_runs(self):
+        """#6985: a listing waits for the account lock; the stop is sent without one."""
+        stopped = threading.Event()
+        self.addCleanup(stopped.set)
+        for name, late in (("refused", False), ("late", True)):  # answers 503 at once; only once the stop has come
+            live, path, seen = control(self.directory / name, live_configuration.EXECUTION), self.directory / f"{name}.sock", []
+
+            def answer(method, route, body, _headers, seen=seen, late=late):
+                seen.append((method, route, json.loads(body) if body else None))
+                if method == "POST":
+                    stopped.set()
+                    return 200, {"ok": True, "data": {}}
+                if late:
+                    stopped.wait(5)
+                return 503, {"ok": False, "error": {"code": "LIVE_RECORD_UNAVAILABLE", "message": "x"}}
+            http_service(self.addCleanup, answer, live)
+            listen(self, path, live)
+            stopped.clear()
+            with self.subTest(name):
+                self.assertEqual(call(self, path, "POST", "/api/live/runs/r/stop", b'{"request_id":"abcdefgh"}')[0], 200)
+                self.assertEqual(seen, [("POST", "/api/live/runs/r/stop", {"request_id": "abcdefgh"})])
+        self.assertEqual(exec_listener.EXECUTION, live_configuration.EXECUTION)
 
     def test_live_actions_are_forwarded_beside_an_execution_only_control(self):
         """A preparation may carry its material, the others stay small; at most two are read at once."""
-        seen = answering(self, self.directory / "exec-live.sock", {
-            "/api/live": (200, {"ok": True, "data": {"execution_only": True}}),
+        live = control(self.directory / "exec", live_configuration.EXECUTION)
+        seen = answering(self, live, {
             "/api/live/runs": (200, {"ok": True, "data": {}}), "/api/live/runs/r/start": (200, {"ok": True, "data": {}})})
         path = self.directory / "writes.sock"
-        listen(self, path, self.directory / "exec-live.sock")
+        listen(self, path, live)
 
         def post(route, body):
             return call(self, path, "POST", route, body)
@@ -421,7 +459,7 @@ class EndToEndTests(Sockets):
         result = ask(self, self.server, "POST", "/api/exec/remote/box/live/runs/r/stop", body,
                      **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: page_token(self, self.server)})
         self.assertEqual((result.status, json.loads(result.read())["error"]["code"]), (403, "EXEC_LIVE_READ_ONLY"))
-        self.assertEqual([seen[:2] for seen in self.live], [("GET", "/api/live")], "only its listing")
+        self.assertEqual(self.live, [])
 
     def test_no_registration_answers_unconfigured(self):
         result = ask(self, page_server(self), "GET", "/api/exec/remote/box/paper/runs")
@@ -441,7 +479,8 @@ class RemoteLiveTests(Sockets):
 
     def setUp(self):
         super().setUp()
-        self.host = answering(self, self.directory / "live.sock", {
+        live = control(self.directory / "exec", live_configuration.EXECUTION)
+        self.host = answering(self, live, {
             "/api/live": (200, {"ok": True, "data": {"execution_only": True}}),
             "/api/live/runs/r": (200, {"ok": True, "data": RUN}),
             "/api/live/runs": (200, {"ok": True, "data": {}}), "/api/live/runs/r/start": (200, {"ok": True, "data": {}})})
@@ -449,7 +488,7 @@ class RemoteLiveTests(Sockets):
             "/api/live/candidates/s/2/material/3/BTCUSDT": (200, {"ok": True, "data": MATERIAL}),
             "/api/live/candidates/s/2/paper/BTCUSDT": (200, {"ok": True, "data": RECONCILED}),
             "/api/live/candidates/s/2": (200, {"ok": True, "data": {"candidate": "s@2"}})})
-        listen(self, self.directory / "api.sock", self.directory / "live.sock")
+        listen(self, self.directory / "api.sock", live)
         forced_command(self, self.directory / "api.sock")
         self.server = self.page(self.directory / "admission.sock")
 

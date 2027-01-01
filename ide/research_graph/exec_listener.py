@@ -6,10 +6,11 @@ committed release's Live control (`committed_live`, read for each request) and t
 and no answer is changed. It runs as its own long-lived service of the service image (`ide.py exec`,
 deploy/remote/compose.yaml `exec`), apart from the Web (docs/plans/remote-execution-removal-20261220.zh.md E1).
 
-A Live action is forwarded only while the Live control says, in its listing read just before, that it only executes
-(TRADE_LIVE_EXECUTION_ONLY): that control asks a first start for the host's passphrase and checks the material the
-workstation sends. Any other Live control's only human step is the Web's sign-in, which this socket does not have,
-so its actions answer EXEC_LIVE_READ_ONLY. A Live preparation's body carries that material and a Paper start's what the
+A Live action is forwarded only to a Live control whose configuration says that it only executes
+(TRADE_LIVE_EXECUTION_ONLY); a release writes it before the control starts and never changes it while the control
+exists (deploy/live_host.py prepare). That control asks a first start for the host's passphrase and checks the
+material the workstation sends. Any other Live control's only human step is the Web's sign-in, which this socket does
+not have, so its actions answer EXEC_LIVE_READ_ONLY. A Live preparation's body carries that material and a Paper start's what the
 workstation prepared for it: each may be up to MATERIAL_BODY, and at most LARGE of them are read at once.
 """
 
@@ -39,6 +40,7 @@ DISCARDED = 32 * 1024 * 1024  # the most of a too large body read before its 413
 PREPARED = ("/api/live/runs", "/api/paper/runs")
 LARGE = threading.BoundedSemaphore(2)  # read at once: each holds up to MATERIAL_BODY here and upstream
 PAPER = "/api/paper/"
+EXECUTION = "live-execution-v1"  # deploy/live_configuration.py EXECUTION, which ide does not import
 EXEC = {"length": ("EXEC_REQUEST", "One explicit, valid content length is required."),
         "size": ("EXEC_REQUEST", "The request is too large."),
         "incomplete": ("EXEC_REQUEST", "The request body is incomplete.")}
@@ -46,13 +48,12 @@ STREAM = re.compile(r"/api/paper/runs/[0-9]+/stream\Z")  # paper/serve.py STREAM
 
 
 def _execution_only(live_socket: Path) -> bool:
-    """Whether the Live control's listing says it only executes (live.control.listing)."""
+    """Whether the Live control at `live_socket` only executes, by the configuration it runs with. The control is not
+    asked: its listing waits for the account lock, and a stop is the control's to take, however busy it is (#6985)."""
     try:
-        status, value = live_proxy.relay(UnixConnection(live_socket, 60), "GET", "/api/live", None)
-    except live_proxy.Unconfirmed:
-        return False  # its write is refused: nothing is sent to a control whose mode is not known
-    data = value.get("data")
-    return status == 200 and isinstance(data, dict) and data.get("execution_only") is True
+        return json.loads((live_socket.parent.parent / "configuration.json").read_text())["format"] == EXECUTION
+    except (OSError, ValueError, KeyError, TypeError):
+        return False  # nothing is sent to a control whose mode is not known
 
 
 def _drain(handler: BaseHTTPRequestHandler, length: int) -> None:
@@ -104,9 +105,9 @@ def handler(live: Callable[[], Path | None], paper: str | None):
                 if live_socket is None:
                     raise RemoteRefusal(503, "LIVE_NOT_CONFIGURED", "This host has no committed Live control.")
                 if self.command != "GET" and not _execution_only(live_socket):
-                    raise RemoteRefusal(403, "EXEC_LIVE_READ_ONLY", "This host's Live control did not confirm that it "
-                                                                    "asks for the start passphrase, so it takes no "
-                                                                    "action over SSH.")
+                    raise RemoteRefusal(403, "EXEC_LIVE_READ_ONLY", "This host's Live control is not known to ask "
+                                                                    "for the start passphrase, so it takes no action "
+                                                                    "over SSH.")
                 return UnixConnection(live_socket, 900), "LIVE_RESPONSE_UNKNOWN"
             if self.path.startswith(PAPER):
                 if target is None:
