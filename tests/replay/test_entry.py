@@ -442,9 +442,10 @@ class ExploreAndPrecheckTests(unittest.TestCase):
 
     def test_a_replay_that_fails_before_its_first_container_is_sealed_too(self):
         """#6313: no stage was recorded yet, so the trial stayed unsealed with no restart at all."""
-        with seams.use(inputs=unittest.mock.Mock(side_effect=RuntimeError("no engine"))), \
-                self.assertRaisesRegex(RuntimeError, "no engine"):
+        failing = unittest.mock.Mock(side_effect=refuse("RUNTIME_UNAVAILABLE", "no engine"))
+        with seams.use(inputs=failing), self.assertRaisesRegex(Refusal, "no engine") as caught:
             self.explore("no-container")
+        self.assertEqual(caught.exception.write_status, "written", "the trial is (#6942)")
         (trial_id,), = self.world.service.sql(self.world.profile, "SELECT MAX(trial_id) FROM trial")[0:1]
         self.assertEqual(execution.read_capture(self.world.conn, trial_id)["outcome"]["kind"], "host_failure")
 

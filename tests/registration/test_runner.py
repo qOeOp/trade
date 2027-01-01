@@ -206,11 +206,11 @@ class RunnerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root, mock.patch.object(runtime_inputs, "wanted", lambda: True), \
                 mock.patch.object(runtime_inputs, "_docker", return_value=mock.Mock(returncode=1)), \
                 mock.patch.object(runtime_inputs, "_fill", side_effect=RuntimeError("docker cp failed: no space left")):
-            for wrote, call in (("not_written", (seams._inspect_runtime, pinned, [], {"identity": {"market_day": "c" * 32}, "root": root,
-                                                               "membership_file": "/x/m.json"})),
-                                ("written", (entry._inputs, pinned, [(root, runner.MARKET_ROOT, True)], "stage"))):
+            for call in ((seams._inspect_runtime, pinned, [], {"identity": {"market_day": "c" * 32}, "root": root,
+                                                               "membership_file": "/x/m.json"}),
+                         (entry._inputs, pinned, [(root, runner.MARKET_ROOT, True)], "stage")):
                 caught = refused(*call)
-                self.assertEqual((caught.code, caught.write_status), ("RUNTIME_UNAVAILABLE", wrote))
+                self.assertEqual((caught.code, caught.write_status), ("RUNTIME_UNAVAILABLE", "not_written"))
                 self.assertIn("no space left", caught.message)
             with mock.patch.object(runtime_inputs, "_lock_of", side_effect=OSError(28, "No space left on device")):
                 self.assertEqual(refused(runtime_inputs.mounted, pinned, root, "stage").code, "RUNTIME_UNAVAILABLE")
