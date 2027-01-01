@@ -47,7 +47,7 @@
 - [R1 运行契约（2026-11-10）](r1-runtime-contract-20261110.zh.md)
 - [重复或修订的收盘 K 线不再交给源码（2026-11-21）](repeated-bar-20261121.zh.md)
 - [Paper 与 Live 共用的对照工具（R3.2）](run-reconcile-20261112.zh.md)
-- [执行器之外的边界：哪些值得统一（2027-01-02）：设计，未实施](boundaries-outside-executors-20270102.zh.md)
+- [执行器之外的边界：哪些值得统一（2027-01-02）：用户已同意，未实施](boundaries-outside-executors-20270102.zh.md)
 
 ## IDE
 
