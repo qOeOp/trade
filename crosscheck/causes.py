@@ -259,7 +259,9 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
             if row.get("refused_alone") and row["run"]["order"] in gated:
                 del row["refused_alone"]  # its entry gate (_gated) ended it
         owed_to = sum((abs(item["funding"]) for item in unbooked if item.get("funding") is not None and item["settlement_ns"] <= first), Decimal(0))
-        came = _from_money(group, money + owed_to, (steps or {}).get(symbol), (ticks or {}).get(symbol, Decimal(0)))
+        # An exit of one side alone in the last minute is the window's end, as in `window_end`: the rest is asked.
+        rest = [row for i, row in enumerate(group["orders"]) if not i or row["class"] not in ("run_only", "replay_only") or arose({**group, "orders": [row]}) < end - MINUTE_NS]
+        came = _from_money(group | {"orders": rest}, money + owed_to, (steps or {}).get(symbol), (ticks or {}).get(symbol, Decimal(0)))
         money += _money(group)
         if came and group["stage"] == "decision" and group["orders"][group["first"]]["class"] == "price":
             group |= {"stage": "fill", "first": 0}

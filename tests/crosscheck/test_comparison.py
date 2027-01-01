@@ -718,6 +718,11 @@ class Attribution(unittest.TestCase):
         closed = [*trade("p", 5, "100.4", "95.4", hit=False), order("p-X", "EXIT", "SELL", close_of(9), price="99.0")]
         result = compared(closed, trade("r", 5, "100.0", "95.0", hit=False), terms={"BTCUSDT": {"price_increment": "0.01"}})
         self.assertEqual((result["groups"][0]["stage"], result["summary"]["by_hand"]), ("decision", 0))
+        # One the run closed as it ended, in the window's last minute, is not.
+        for minute, stage in ((39, "fill"), (37, "decision")):
+            closed = [*trade("p", 5, "100.4", "95.4", hit=False), order("p-X", "EXIT", "SELL", close_of(minute), price="99.0")]
+            result = compared(closed, trade("r", 5, "100.0", "95.0", hit=False), terms={"BTCUSDT": {"price_increment": "0.01"}})
+            self.assertEqual((result["groups"][0]["stage"], result["summary"]["by_hand"]), (stage, 0))
 
     def test_what_follows_a_fill_at_another_price_by_its_part_its_trail_or_its_funding(self):
         """#6944: after it, an entry filled in part takes its exits with it, a trail its offset, unbooked funding a size; nothing else."""
