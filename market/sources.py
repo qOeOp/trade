@@ -403,8 +403,9 @@ def funding_rows(path: Path) -> list[tuple[int, str]]:
 
 # Public REST (market.rest_klines, market.rest_funding, market.rest_exchange_info)
 
-_THROTTLE = threading.Lock()
+_THROTTLE = {limit: threading.Lock() for limit in ("weight", "fundingRate", "futures/data")}  # one's wait does not hold another's
 answered: Callable[[], None] = lambda: None  # called after each answer: `paper compare`'s progress (paper.compare)
+stopped: Callable[[], bool] = lambda: False  # asked as each request is due: a reader beside another sends none once either is refused
 _NEXT_REST: dict[str, float] = {}  # by Binance limit: time.monotonic() from which its next request may start
 # Seconds a request holds back the next one on the same Binance limit, whichever path asks, in one process (an import
 # divides the pace among its workers). Each limit is the IP's, shared with the open Paper and Live runs, each of which may
@@ -421,10 +422,12 @@ def _rest(path: str, params: dict, patient: bool = True):
     limit, interval = (("fundingRate", FUNDING_INTERVAL) if path == "/fapi/v1/fundingRate" else
                        ("futures/data", METRICS_INTERVAL) if path.startswith("/futures/data/") else
                        ("weight", REST_INTERVAL * kline_weight(params["limit"])))
-    with _THROTTLE:
+    with _THROTTLE[limit]:
         wait = _NEXT_REST.get(limit, 0.0) - time.monotonic()
         if wait > 0:
             time.sleep(wait)
+        if stopped():
+            raise refuse("SOURCE_UNREACHABLE", f"{path} was not asked: a request beside it was refused", missing=(path,))
         _NEXT_REST[limit] = time.monotonic() + interval
     try:
         body = _get(f"{REST}{path}?{urllib.parse.urlencode(params)}", patient=patient)

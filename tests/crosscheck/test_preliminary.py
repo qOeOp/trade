@@ -7,11 +7,13 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 import hashlib
+import heapq
 import itertools
 import json
 import os
 from pathlib import Path
 import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -351,6 +353,59 @@ class Overlay(unittest.TestCase):
         self.assertTrue(all(fetched[s]["funding"] == 1 for s in bulk))
 
 
+class Clock:
+    """One comparison's clock: its readers sleep beside each other, and time passes only once none of them is awake, to
+    the first one's waking. `Thread` is the comparison's own (preliminary.threading)."""
+
+    def __init__(self, at: float) -> None:
+        self.now, self.turn, self.awake, self.asleep, self.order = at, threading.Condition(), 1, [], itertools.count()
+        clock = self
+
+        class Thread(threading.Thread):
+            def start(self):
+                clock.rest(-1)
+                super().start()
+
+            def run(self):
+                try:
+                    super().run()
+                finally:
+                    clock.rest(1)
+
+            def join(self, timeout=None):
+                clock.rest(1)
+                super().join()
+                clock.rest(-1)
+        self.Thread = Thread
+
+    def rest(self, by: int) -> None:
+        with self.turn:
+            self.awake -= by
+            if not self.awake and self.asleep:
+                self.now = max(self.now, self.asleep[0][0])
+                while self.asleep and self.asleep[0][0] <= self.now:
+                    heapq.heappop(self.asleep)[2] = True
+                    self.awake += 1
+                self.turn.notify_all()
+
+    def sleep(self, seconds: float) -> None:
+        mine = [self.now + seconds, next(self.order), False]
+        with self.turn:
+            heapq.heappush(self.asleep, mine)
+        self.rest(1)
+        with self.turn:
+            self.turn.wait_for(lambda: mine[2])
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def time(self) -> float:
+        return self.now + 86_400
+
+    def time_ns(self) -> int:
+        return int(self.now * 1e9)
+
+
 class Limits(unittest.TestCase):
     def test_a_comparison_leaves_open_runs_their_room_in_each_of_binances_limits(self):
         """#6408: klines and MARK klines draw on one weight, the four metrics endpoints on one count; an hourly run's reads
@@ -360,28 +415,26 @@ class Limits(unittest.TestCase):
                 self._leaves_room(DAY_MS / 1000 + minute * 60, answer)
 
     def _leaves_room(self, begun, answer):
-        now, asked, symbols, hours = [begun], [], [f"A{n}USDT" for n in range(700)], 8
+        clock, asked, symbols, hours = Clock(begun), [], [f"A{n}USDT" for n in range(700)], 8
 
         def get(url, path=None, patient=True):
             parts = urllib.parse.urlsplit(url)
             query = dict(urllib.parse.parse_qsl(parts.query))
             limit, kline = int(query["limit"]), "klines" in parts.path.lower()
-            asked.append((now[0], parts.path, 0 if not kline else 1 if limit < 100 else 2 if limit < 500 else 5 if limit <= 1000 else 10))
-            now[0] += answer
+            asked.append((clock.now, parts.path, 0 if not kline else 1 if limit < 100 else 2 if limit < 500 else 5 if limit <= 1000 else 10))
+            clock.sleep(answer)
             return b"[]" if not kline else json.dumps([[at, *"11110", at + MINUTE - 1, *"0000"] for at in range(
                 int(query["startTime"]), int(query["endTime"]), MINUTE)][:limit]).encode()
 
-        def sleep(seconds):
-            now[0] += seconds
-        clock = SimpleNamespace(monotonic=lambda: now[0], time=lambda: now[0] + 86_400, sleep=sleep, time_ns=lambda: int(now[0] * 1e9))
         market = {"name": "market", "holds": "market", **directory.directory(self.addCleanup)}
         with tempfile.TemporaryDirectory() as temporary, mock.patch.object(sources, "_get", get), \
                 mock.patch.object(sources, "time", clock), mock.patch.object(preliminary, "time", clock, create=True), \
-                mock.patch.object(sources, "_NEXT_REST", {}, create=True), \
+                mock.patch.object(sources, "_NEXT_REST", {}, create=True), mock.patch.object(preliminary, "threading", clock), \
                 mock.patch.object(preliminary, "_whole", return_value=SimpleNamespace(temporary=Path(temporary) / "market" / "x")), \
                 mock.patch.object(files, "place"):
             _, read = preliminary.overlay(market, symbols, DAY_MS * 10**6, (DAY_MS + hours * 60 * MINUTE) * 10**6,
                                           ["metrics", "premium_index", "index_price"], Path(temporary) / "market")
+        asked.sort()  # two readers ask beside each other
 
         def most(window, drawn):
             held, used, top = [], 0, 0
@@ -400,9 +453,39 @@ class Limits(unittest.TestCase):
                           and first <= at * 1e9 % rhythm.period_ns < rhythm.offset_ns + rhythm.visible_ns])
         self.assertEqual(sum(path.startswith("/futures/data") for _, path, _ in asked), 4 * len(symbols))
         self.assertTrue(all({"metrics", "premium_index", "LAST", "MARK"} <= read["fetched"][symbol].keys() for symbol in symbols))
-        self.assertLess(now[0] - begun, 55 * 60)
+        self.assertLess(clock.now - begun, 55 * 60)
         silence = max(later[0] - at[0] for at, later in itertools.pairwise(asked))
         self.assertLess(silence, comparisons.SILENT_SECONDS / 2)  # paper.comparisons.watched does not stop it
+
+    def test_a_refusal_of_either_reader_ends_the_other_before_its_next_request(self):
+        """The metrics' requests go beside the others': Binance's refusal of one kind is the comparison's end, and a
+        request of the other kind after it could turn a 429 into a ban."""
+        for refused_path in ("/futures/data/", "/fapi/v1/markPriceKlines"):
+            with self.subTest(refused_path):
+                clock, asked, ended = Clock(DAY_MS / 1000 + 15 * 60), [], []
+
+                def get(url, path=None, patient=True, refused_path=refused_path, clock=clock, asked=asked, ended=ended):
+                    parts = urllib.parse.urlsplit(url)
+                    query = dict(urllib.parse.parse_qsl(parts.query))
+                    asked.append((clock.now, parts.path))
+                    clock.sleep(0.05)
+                    if refused_path in parts.path and sum(refused_path in path for _, path in asked) == 7:
+                        ended.append(clock.now)
+                        raise Refusal("SOURCE_UNREACHABLE", "HTTP 429", (url,))
+                    return b"[]" if "klines" not in parts.path.lower() else json.dumps([[at, *"11110", at + MINUTE - 1, *"0000"] for at in range(
+                        int(query["startTime"]), int(query["endTime"]), MINUTE)][:int(query["limit"])]).encode()
+                market = {"name": "market", "holds": "market", **directory.directory(self.addCleanup)}
+                with tempfile.TemporaryDirectory() as temporary, mock.patch.object(sources, "_get", get), \
+                        mock.patch.object(sources, "time", clock), mock.patch.object(preliminary, "time", clock, create=True), \
+                        mock.patch.object(sources, "_NEXT_REST", {}), mock.patch.object(preliminary, "threading", clock), \
+                        mock.patch.object(preliminary, "_whole", return_value=SimpleNamespace(temporary=Path(temporary) / "market" / "x")), \
+                        mock.patch.object(files, "place"):
+                    error = refused(preliminary.overlay, market, [f"A{n}USDT" for n in range(40)], DAY_MS * 10**6,
+                                    (DAY_MS + 8 * 60 * MINUTE) * 10**6, ["metrics"], Path(temporary) / "market", error=Refusal)
+                self.assertEqual(str(error), "SOURCE_UNREACHABLE: HTTP 429")  # Binance's, not the other reader's
+                self.assertTrue(any(refused_path not in path for _, path in asked))  # the other reader was at work
+                self.assertFalse([path for at, path in asked if at > ended[0]])
+                self.assertIs(sources.stopped(), False)  # the next comparison of the process asks again
 
     def test_an_impatient_request_stops_at_a_rate_limit_without_waiting(self):
         response = SimpleNamespace(status=429, headers={"Retry-After": "60"}, read=lambda *_: b"", will_close=False)
