@@ -87,6 +87,14 @@ def mounted(identity: Mapping, root: Path, stage: str, run: Callable = subproces
     full Docker disk) is refused RUNTIME_UNAVAILABLE."""
     if not wanted():
         return Path(root)
+    try:
+        return _mount(identity, root, stage, run)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        raise refuse("RUNTIME_UNAVAILABLE", f"the export could not be copied into a Docker volume: {exc}",
+                     missing=("docker",)) from exc
+
+
+def _mount(identity: Mapping, root: Path, stage: str, run: Callable) -> Path | container.Volume:
     key = str(root)
     with _lock:
         filling = _filling.setdefault(key, threading.Lock())
@@ -117,11 +125,8 @@ def mounted(identity: Mapping, root: Path, stage: str, run: Callable = subproces
                     with suppress(OSError, subprocess.SubprocessError):  # what it leaves, the next fill removes
                         _sweep(volume, run)
                 fcntl.flock(lock, fcntl.LOCK_UN)
-        except BaseException as exc:
+        except BaseException:
             os.close(lock)
-            if isinstance(exc, (OSError, RuntimeError, subprocess.SubprocessError)):
-                raise refuse("RUNTIME_UNAVAILABLE", f"the export could not be copied into a Docker volume: {exc}",
-                             missing=("docker",)) from exc
             raise
 
 

@@ -377,9 +377,13 @@ def _unwatched() -> None:
 
 
 def _inputs(identity: Mapping, mounts: list, stage: str) -> list:
-    """A stage's mounts with the market export read from its inputs volume on Docker Desktop (runtime.inputs)."""
-    return [(seams.current.inputs(identity, host, stage) if target == registration_runner.MARKET_ROOT else host,
-             target, readonly) for host, target, readonly in mounts]
+    """A stage's mounts with the market export read from its inputs volume on Docker Desktop (runtime.inputs), whose
+    refusal comes after the trial was written."""
+    try:
+        return [(seams.current.inputs(identity, host, stage) if target == registration_runner.MARKET_ROOT else host,
+                 target, readonly) for host, target, readonly in mounts]
+    except Refusal as exc:
+        raise refuse(exc.code, exc.message, missing=exc.missing, write_status="written") from exc
 
 
 def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: list[tuple[Path, str, bool]],
