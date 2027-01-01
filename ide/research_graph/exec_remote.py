@@ -255,6 +255,9 @@ def stream(handler: Any, remote: Remote, paper_id: str, query: dict[str, str]) -
                 raise
             status, events = exc.status, []
         except (ValueError, KeyError, TypeError, OverflowError, RecursionError, zlib.error):
+            if not begun:
+                raise RemoteRefusal(502, "EXEC_RESPONSE_UNKNOWN",
+                                    f"{remote.name} did not send this run as this version reads it.") from None
             status, events = 502, []
         try:
             if not begun:

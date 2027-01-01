@@ -724,6 +724,8 @@ class PartStreamTests(Sockets):
             found = next(answers)
             if isinstance(found, Exception):
                 raise found
+            if isinstance(found, dict):  # a part as the machine sent it
+                return 200, found
             events, more = found
             data = base64.b64encode(gzip.compress(json.dumps([[k, at, json.dumps(v)] for k, at, v in events]).encode()))
             return 200, {"events": data.decode(), "more": more}
@@ -755,6 +757,11 @@ class PartStreamTests(Sockets):
                 with self.subTest(bad=str(bad)[:40]):
                     status, text, asked = self.read([good, bad])
                     self.assertEqual((status, text.count("event: "), len(asked)), (200, 1, 2))
+                    status, text, asked = self.read([bad])
+                    self.assertEqual((status, json.loads(text)["error"]["code"], len(asked)), (502, "EXEC_RESPONSE_UNKNOWN", 1))
+            for bad in ({}, {"events": "not base64"}, {"events": None}):
+                with self.subTest(bad=bad):
+                    self.assertEqual(self.read([bad])[0], 502)
 
     def test_a_machine_with_always_more_and_nothing_new_is_not_asked_without_pause(self):
         lost = exec_ssh.RemoteRefusal(503, "EXEC_REMOTE_UNAVAILABLE", "box cannot be reached; nothing was sent.")

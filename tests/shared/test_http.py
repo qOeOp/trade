@@ -37,6 +37,10 @@ class TrustedTests(unittest.TestCase):
             with self.subTest(lines=lines):
                 self.assertFalse(trusted(request(*lines), {"a"}, ("cross-site",)))
 
+    def test_a_request_line_without_a_version_has_no_headers_and_is_not_trusted(self):
+        """http.server reads no headers then and leaves a plain dict (#7008)."""
+        self.assertFalse(trusted(SimpleNamespace(headers={}), {"a"}, ("cross-site",)))
+
 
 if __name__ == "__main__":
     unittest.main()

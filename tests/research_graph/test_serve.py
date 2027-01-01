@@ -695,6 +695,54 @@ class HttpTests(unittest.TestCase):
                 self.assertEqual(self.get("/", **{**headers, key: value}).status, 403)
         self.assertEqual(ask(self, self.server, "POST", "/", b"{}", **headers).status, 403)
 
+    def raw(self, request: bytes) -> tuple[bytes, str]:
+        """What the server answers to these bytes, and what it logs."""
+        with mock.patch.object(sys, "stderr", io.StringIO()) as log, socket.create_connection(self.server.server_address, timeout=5) as page:
+            page.sendall(request)
+            page.shutdown(socket.SHUT_WR)
+            answer = b"".join(iter(lambda: page.recv(65536), b""))
+            until(lambda: log.getvalue() or b" 200 " in answer)
+            return answer, log.getvalue()
+
+    def test_every_method_meets_the_pages_checks(self):
+        for method in ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE", "PROPFIND"):
+            for path in ("/", "/api/paper/runs", "/api/live"):
+                for headers in ({"Host": "elsewhere:1"}, {"Sec-Fetch-Site": "cross-site"}):
+                    with self.subTest(method=method, path=path, headers=headers):
+                        answer = ask(self, self.server, method, path, **headers)
+                        self.assertEqual((answer.status, answer.headers["Content-Type"], answer.headers["Cache-Control"]),
+                                         (403, serve.JSON, "no-store"))
+            if method not in ("GET", "POST"):
+                with self.subTest(method=method, admitted=True):
+                    self.assertEqual(ask(self, self.server, method, "/").status, 404)
+        answer, _ = self.raw(b"HEAD / HTTP/1.1\r\nHost: here:1\r\n\r\n")
+        self.assertTrue(answer.endswith(b"\r\n\r\n"), "a HEAD's answer has no body")
+
+    def test_a_target_that_is_not_a_path_is_refused_after_the_pages_checks(self):
+        for host, status in ((b"here:1", b"400"), (b"elsewhere:1", b"403")):
+            for target in (b"http://here:1/api/about", b"http://[x/", b"*"):
+                with self.subTest(target=target, host=host):
+                    answer, _ = self.raw(b"GET " + target + b" HTTP/1.1\r\nHost: " + host + b"\r\n\r\n")
+                    self.assertEqual(answer.split(b" ")[1], status)
+
+    def test_an_unreadable_request_line_is_answered_and_not_quoted_in_the_log(self):
+        for line, code in ((b"GET /api/live/SECRET HTTP/2.0", "505"), (b"GET /api/live/SECRET x HTTP/1.1", "400"),
+                           (b"GET /SECRET" + b"x" * 70000 + b" HTTP/1.1", "414")):
+            with self.subTest(code=code):
+                answer, log = self.raw(line + b"\r\n\r\n")
+                self.assertIn(code.encode(), answer)
+                self.assertRegex(log, rf"\A\S+ unreadable request line {code}\n\Z")
+
+    def test_a_live_path_is_never_logged(self):
+        for path, logged in (("/api/live/runs/SECRET", False), ("/api/exec/remote/box/live/runs/SECRET", False),
+                             ("/api/exec/live/candidates/SECRET", False), ("http://here:1/api/live/SECRET", False),
+                             ("http:/api/live/SECRET", False),
+                             ("/api/exec/remote/box/paper/runs/SECRET", True), ("/api/lively/SECRET", True),
+                             ("/api/paper/SECRET?next=/api/live", True)):
+            with self.subTest(path), mock.patch.object(sys, "stderr", io.StringIO()) as log:
+                self.assertGreaterEqual(self.get(path).status, 400)
+                self.assertEqual("SECRET" in log.getvalue(), logged)
+
     def test_readings_are_the_line_list_with_its_recommendations_read_once_a_commit_and_draw_nothing(self):
         with mock.patch.object(self.hub.product, "readings", wraps=self.hub.product.readings) as read:
             for _ in range(2):
