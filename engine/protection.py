@@ -22,7 +22,7 @@ from decimal import Decimal
 from collections.abc import Collection, Iterable, Mapping
 
 ALLOWANCE_NS = 60_000_000_000  # one execution bar (engine.config.EXECUTION_BAR_MINUTES)
-LIVE_DETECTION_NS = 30_000_000_000  # open-order check: 5 s threshold + 10 s interval, with margin
+LIVE_DETECTION_NS = 30_000_000_000  # open-order check: 5 s threshold + 18 s interval (engine.live_node), with margin; not for one whose read failed
 TRIGGERED = ("TRIGGERED", "PARTIALLY_FILLED")  # a stop fills only once triggered
 STOP_TYPES = frozenset({"STOP_MARKET", "STOP_LIMIT", "TRAILING_STOP_MARKET", "TRAILING_STOP_LIMIT"})
 
