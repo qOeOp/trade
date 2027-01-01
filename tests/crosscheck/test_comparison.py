@@ -642,6 +642,11 @@ class Attribution(unittest.TestCase):
                 if same:
                     row = next(row for row in compared(run, replay, venue_fills=True)["groups"][0]["orders"] if row["role"] == "stop")
                     self.assertEqual(len(row["run"]["exchanged"]), sum(item["type"] == "OrderInitialized" for item in run) - 2)
+        # A stop both sides move later ends nothing of it.
+        moved = [*entry(*two), *stop("a", 2, "1", 20), *stop("b", 21, "4", 300_000), *stop("c", 300_001, "4", trigger="96.0")]
+        theirs = [*replay, {"type": "OrderCanceled", "client_order_id": "r-S", "instrument_id": BTC, "ts_event": t + 300_000 * ms},
+                  *stop("s", 300_001, "4", trigger="96.0")]
+        self.assertEqual(compared(moved, theirs, venue_fills=True)["groups"][0]["class"], "same")
         # A replay that exchanged its stops as well is compared stop by stop.
         both = [*entry(*two), *stop("a", 2, "1", 20), *stop("b", 21, "4")]
         self.assertEqual(compared(both, both, venue_fills=True)["groups"][0]["class"], "same")

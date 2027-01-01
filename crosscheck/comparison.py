@@ -142,17 +142,18 @@ def orders(events: Iterable[Mapping]) -> list[dict]:
     return sorted(found.values(), key=lambda item: (item["init_ns"] or 0, item["order"]))
 
 
-def exchanged(group: dict) -> dict:
+def exchanged(group: dict, replay: dict | None) -> dict:
     """`group` of a Live run with the stops it exchanged while its entry filled in parts as the one they end in: the source
     stops a part as it fills, then cancels that stop and sends a larger one, where a replay whose entry fills at once sends
-    one. Only when they are one stop but for the size, each but the last was cancelled or denied alone (engine.live_connection)
+    one. Only when `replay`, its counterpart, has one in that time, they are one stop but for the size, each but the last was cancelled or denied alone (engine.live_connection)
     and none of these filled, none was sent for more than the position the run then knew of, and up to EXCHANGE_NS after the last
     part the position was never under less than its whole size for longer than that at a stretch, both by Binance's times of its
     fills and of each stop's acceptance and end and by when the run knew of them (the two clocks can be apart); else the group as it
     is, in which they differ."""
     parts = group["entry"]["parts"] if group["entry"] else []
     stops = [item for item in group["exits"] if item["role"] == "stop" and parts and parts[0][1] <= (item["init_ns"] or 0) <= parts[-1][1] + EXCHANGE_NS]
-    if len(parts) < 2 or len(stops) < 2:
+    if (len(parts) < 2 or len(stops) < 2 or replay is None
+            or sum(item["role"] == "stop" and (item["init_ns"] or 0) <= parts[-1][1] + EXCHANGE_NS for item in replay["exits"]) != 1):
         return group
     *earlier, last = stops
     sent = [item for item in stops if item["status"] not in ("denied", "rejected")]
@@ -627,8 +628,7 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
 
         def against(made: list[dict], reports: Path | None) -> list[dict]:
             theirs = replay_funding(reports)
-            pairs = [(exchanged(a) if run.get("venue_fills") and a and b and sum(item["role"] == "stop" for item in b["exits"]) == 1 else a, b)
-                     for a, b in pair(run_groups, groups(made))]
+            pairs = [(exchanged(a, b) if a and run.get("venue_fills") else a, b) for a, b in pair(run_groups, groups(made))]
             return causes.attribute([compare_group(a, b, mine, theirs) for a, b in pairs],
                              found, warmed, contract, start, end, run.get("gate"), received_rows, run.get("held"),
                              run.get("interrupted"), run.get("unbooked") or (),
