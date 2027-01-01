@@ -192,6 +192,15 @@ class MarketInputTests(unittest.TestCase):
         self.assertEqual(self.code(at="e" * 32), "UNIVERSE_EMPTY")
         self.assertEqual(self.code(at="o" * 32), "UNIVERSE_EMPTY")
         self.assertEqual(self.code(at="x" * 32), "MARKET_DAY_UNRESOLVED")
+        gone = seams.Market({"name": "m", "root": "/no/such/market"})  # no day's fault (#6941)
+        for read in (gone.resolve_day, gone.days):
+            self.assertEqual(refused(read, MARKET_DAY).code, "MARKET_UNREACHABLE")
+        from types import SimpleNamespace
+        from cli import research_commands
+        from shared.refusals import refuse
+        with seams.use(resolve_runtime=lambda _: (_ for _ in ()).throw(refuse("RUNTIME_UNAVAILABLE", "no docker"))):
+            self.assertEqual(refused(research_commands.source_review, SimpleNamespace(runtime="main")).code,
+                             "RUNTIME_UNAVAILABLE")
         self.assertEqual(self.code(market=FakeMarket({MARKET_DAY: months_rows()}, timeframe="5m")),
                          "EXPORT_TIMEFRAME")
 

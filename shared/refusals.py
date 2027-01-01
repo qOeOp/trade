@@ -413,7 +413,6 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "SOURCE_UNREADABLE": ("Pass the path of the single-file UTF-8 source itself.",),
     "WRITE_VIA_SQL": ("Write only through the declared commands; read with one SELECT.",),
     "PRECHECK_NOT_FOUND": ("Run `replay precheck` for the candidate on the image, then review that trial.",),
-    "RUNTIME_UNRESOLVED": ("Pass the image the precheck ran on, by tag or digest.",),
     "BACKUP_TARGET_UNSET": ("Declare a backup directory for the profile when it is made (`ledger init --backup-root`).",),
     "LEDGER_NOT_INITIALIZED": ("Initialize it with `ledger init` (or `ledger temp` for a test ledger).",),
     "SERVICE_START_FAILED": ("Inspect the service log (in the service directory, or `docker compose -p atelier logs ledger`), "

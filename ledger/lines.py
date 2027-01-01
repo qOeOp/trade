@@ -287,11 +287,7 @@ def select_line(conn: db.LedgerConnection, market_at: str | None, start: str, *,
         if exc.code == "UNKNOWN_CANDIDATE":
             raise refuse("START_NOT_FOUND", f"no candidate {start} to start the line from", missing=(start,)) from exc
         raise
-    try:
-        facts = market(market_at or "head")
-    except Refusal as exc:
-        raise refuse("MARKET_DAY_UNRESOLVED", f"market reference {market_at!r} did not resolve ({exc.code})",
-                     missing=(str(market_at),)) from exc
+    facts = market(market_at or "head")
     if not facts.get("market_day") or not facts.get("universe_rule"):
         raise refuse("MARKET_DAY_UNRESOLVED", f"market reference {market_at!r} has no market day with a universe rule",
                      missing=(str(market_at),))
