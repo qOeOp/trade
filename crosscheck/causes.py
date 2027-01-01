@@ -186,7 +186,7 @@ def _from_money(group: Mapping, money: Decimal, step: Decimal | None, tick: Deci
                 if sizes * price > ENTRY_EQUITY_MULTIPLE * money + step * price:
                     found = "unclear"
             part = filled > 0 and any(Decimal(side["fill"]["qty"]) < Decimal(side["qty"] or 0) for side in (run, replay))
-            apart = sizes + filled
+            apart = max(sizes, filled)
         if bool(run["fill"]) != bool(replay["fill"]) or run["fill"] and abs(run["fill"]["ts_ns"] - replay["fill"]["ts_ns"]) > ON_TIME_NS:
             return "apart" if moved else None
     return "apart" if part else found
@@ -259,11 +259,15 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
             if row.get("refused_alone") and row["run"]["order"] in gated:
                 del row["refused_alone"]  # its entry gate (_gated) ended it
         owed_to = sum((abs(item["funding"]) for item in unbooked if item.get("funding") is not None and item["settlement_ns"] <= first), Decimal(0))
-        # An exit of one side alone in the last minute is the window's end, as in `window_end`: the rest is asked.
+        # An exit of one side alone in the last minute can be the window's end, as in `window_end`: the rest is asked, and the group read by hand.
         rest = [row for i, row in enumerate(group["orders"]) if not i or row["class"] not in ("run_only", "replay_only") or arose({**group, "orders": [row]}) < end - MINUTE_NS]
+        if all(row["stage"] not in ("decision", "fill") for row in rest):
+            rest = group["orders"]  # that exit alone, or with a fee (arose): `window_end` names it
         came = _from_money(group | {"orders": rest}, money + owed_to, (steps or {}).get(symbol), (ticks or {}).get(symbol, Decimal(0)))
         money += _money(group)
-        if came and group["stage"] == "decision" and group["orders"][group["first"]]["class"] == "price":
+        if came and len(rest) < len(group["orders"]):
+            came = "apart"
+        if came and group["stage"] == "decision" and not (row := group["orders"][group["first"]]).get("refused_alone") and (row["class"] == "price" or row not in rest):
             group |= {"stage": "fill", "first": 0}
         if came in ("unclear", "apart"):
             group["by_hand"] = True

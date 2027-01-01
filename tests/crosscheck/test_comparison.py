@@ -719,10 +719,17 @@ class Attribution(unittest.TestCase):
         result = compared(closed, trade("r", 5, "100.0", "95.0", hit=False), terms={"BTCUSDT": {"price_increment": "0.01"}})
         self.assertEqual((result["groups"][0]["stage"], result["summary"]["by_hand"]), ("decision", 0))
         # One the run closed as it ended, in the window's last minute, is not.
-        for minute, stage in ((39, "fill"), (37, "decision")):
-            closed = [*trade("p", 5, "100.4", "95.4", hit=False), order("p-X", "EXIT", "SELL", close_of(minute), price="99.0")]
+        for minute, trigger, stage, by_hand in ((39, "95.4", "fill", 1), (39, "95.0", "fill", 1), (37, "95.4", "decision", 0), (37, "95.0", "decision", 0)):
+            closed = [*trade("p", 5, "100.4", trigger, hit=False), order("p-X", "EXIT", "SELL", close_of(minute), price="99.0")]
             result = compared(closed, trade("r", 5, "100.0", "95.0", hit=False), terms={"BTCUSDT": {"price_increment": "0.01"}})
-            self.assertEqual((result["groups"][0]["stage"], result["summary"]["by_hand"]), (stage, 0))
+            self.assertEqual((result["groups"][0]["stage"], result["summary"]["by_hand"]), (stage, by_hand))
+        closed = [*trade("p", 5, "100.0", "95.0", hit=False), order("p-X", "EXIT", "SELL", close_of(39), price="99.0")]
+        for fee in ("0.10 USDT", "0.11 USDT"):
+            paid = [event | ({"commission": fee} if event["type"] == "OrderFilled" else {}) for event in closed]
+            self.assertEqual(compared(paid, trade("r", 5, "100.0", "95.0", hit=False))["groups"][0]["cause"], "window_end")
+        # A moved stop that one side alone had refused is told.
+        refused = [*trade("p", 5, "100.4", "95.4", hit=False), {"type": "OrderRejected", "client_order_id": "p-S", "instrument_id": BTC, "ts_event": close_of(5)}]
+        self.assertEqual(compared(refused, trade("r", 5, "100.0", "95.0", hit=False), terms={"BTCUSDT": {"price_increment": "0.01"}})["groups"][0]["stage"], "decision")
 
     def test_what_follows_a_fill_at_another_price_by_its_part_its_trail_or_its_funding(self):
         """#6944: after it, an entry filled in part takes its exits with it, a trail its offset, unbooked funding a size; nothing else."""
@@ -738,6 +745,7 @@ class Attribution(unittest.TestCase):
         for name, run, replay, unbooked, cause, by_hand in (
                 ("filled in part, its stop for that", trade("p", "0.9"), trade("r"), (), "consequence", 1),
                 ("filled in part and a step larger", trade("p", "0.6", size="1.001"), trade("r"), (), "consequence", 1),
+                ("a twentieth larger, its stop by twice that", trade("p", "1.05", size="1.05"), trade("r", qty="0.95"), (), "unexplained", 0),
                 ("filled in part and twice as large", trade("p", "0.6", size="2"), trade("r"), (), "unexplained", 0),
                 ("filled in part, its stop for less", trade("p", "0.9", qty="0.5"), trade("r"), (), "unexplained", 0),
                 ("filled in part, another stop", trade("p", "0.9", stop="80.0"), trade("r"), (), "unexplained", 0),
