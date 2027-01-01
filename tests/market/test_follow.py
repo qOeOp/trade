@@ -698,6 +698,11 @@ class RoundOrderTests(unittest.TestCase):
                          ("MARKET_UNREACHABLE", {}))
         self.assertIsNone(memory.holes_tried, "the holes wait for a round that reads the market, not for next month")
 
+        def failed(*args):
+            raise refusal("DATA_TESTS_FAILED")
+        status, _ = self.run_round(memory, monthly_=failed)
+        self.assertEqual(memory.stopped["*"]["code"], "DATA_TESTS_FAILED")
+
     def test_a_failure_between_imports_that_would_recur_stops_its_kind_and_reads_unhealthy(self):
         """#6982: a corrupt file met outside a contract's own import left its kind waiting, healthy, for ever."""
         for kind, failure, code in (("klines", refusal("CHECK_FAILED"), "CHECK_FAILED"), ("trades", OSError(5, "I/O error"), "OSError")):
@@ -718,11 +723,6 @@ class RoundOrderTests(unittest.TestCase):
                 memory, kinds = follow.Memory(), {kind: {"*": {"rows": 0}}}
                 follow._backfill(kind, memory, kinds, print, Mock(side_effect=refusal("CHECK_FAILED")))
                 self.assertEqual(list(memory.stopped), [(kind, "*")])
-
-        def failed(*args):
-            raise refusal("DATA_TESTS_FAILED")
-        status, _ = self.run_round(memory, monthly_=failed)
-        self.assertEqual(memory.stopped["*"]["code"], "DATA_TESTS_FAILED")
 
     def test_holes_are_tried_in_the_first_round_of_each_month(self):
         memory = follow.Memory()

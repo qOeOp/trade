@@ -182,7 +182,7 @@ monthly archive, then the daily ones, then public REST. A row Binance took no sa
 dropped, and nothing is filled in.
 
 A day no source gives any row of holds the contract's later days back for `SETTLE_DAYS` while its bars show trades, so that a
-market day never reads a hole that fills in later; then it is a hole. A member's month nobody has anything of, while others
+market day never reads a hole that fills in later; then it is a hole, asked for again until anyone holds a later day. A member's month nobody has anything of, while others
 hold rows of it, is stored as such (`none` in the month file's footer), unlike one not imported. [The plan](../docs/plans/premium-index-20261224.zh.md)
 has the measurements and the decision.
 
@@ -286,7 +286,7 @@ process of its own, so its memory goes back to the host.
 |---|---|
 | an archive not out yet, a lock another import holds, a concurrent writer, an unreadable directory, an empty market, the network, a checksum out of step | tried again next round |
 | an aggTrades gap inside a month that the raw trades archive does not fill, the month downloaded again | that month is skipped, the next imported |
-| an aggTrades gap on the day before the month; other content refusals and uncoded errors | the contract's kind stops until the process restarts |
+| an aggTrades gap on the day before the month; other content refusals and uncoded errors | the contract's kind stops until the process restarts; between a kind's imports (a damaged file, a full disk), the whole kind |
 | any refusal of bars | bars stop until the process restarts |
 | a refusal about the whole directory | everything stops |
 

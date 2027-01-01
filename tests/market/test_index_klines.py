@@ -223,6 +223,19 @@ class KeepTests(unittest.TestCase):
         self.days("BTCUSDT", days_of(JAN, date(2025, 1, 31)))
         self.assertEqual((self.keep({JAN: ["BTCUSDT"]}, date(2025, 2, 20))["left"], self.memory.absent), (1, set()))
 
+    def test_a_contract_alone_in_the_range_that_its_bars_show_delisted_is_not_asked_for_for_ever(self):
+        end, today = date(2025, 1, 10), date(2025, 1, 20)
+        at, one = days_of(JAN, today), [1] * 19
+        self.days("BTCUSDT", days_of(JAN, end))
+        for volume, left, given_up in ((1, 1, []), (0, 0, days_of(end, today))):
+            with self.subTest(volume=volume):
+                self.profile, self.memory = directory(self.addCleanup), follow.Memory()
+                seed(self.profile, month="2025-01", through="2025-01-20", terms=[], members=[(JAN, "BTCUSDT")], bars={
+                    ("BTCUSDT", "LAST"): {"ts_open": [day_ms(day) for day in at], "open": one, "high": one, "low": one,
+                                          "close": one, "volume": [1 if day < end else volume for day in at]}})
+                self.assertEqual(self.keep({JAN: ["BTCUSDT"]}, today)["left"], left)
+                self.assertEqual(sorted(day for _, _, day in self.memory.absent), given_up)
+
     def test_a_day_the_bars_have_not_reached_is_never_given_up(self):
         quiet = days_of(JAN, date(2025, 1, 11))  # traded through the 8th, no bar yet of the 11th
         one = [1] * len(quiet)
