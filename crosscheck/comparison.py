@@ -104,7 +104,7 @@ def orders(events: Iterable[Mapping]) -> list[dict]:
                                        "side": event.get("order_side"), "type": event.get("order_type"),
                                        "role": "other", "reduce_only": False, "init_ns": event.get("ts_event"),
                                        "qty": None, "price": None, "trigger": None, "trail": None, "status": "open",
-                                       "position": None, "parent": None, "filled": None, "parts": [], "ended": None})
+                                       "position": None, "parent": None, "filled": None, "parts": [], "accepted": None, "ended": None})
         if kind == "OrderInitialized":
             tags = event.get("tags") or []
             # An OrderInitialized's ts_event is its ts_init; Paper's journal (engine.paper) records only ts_event.
@@ -131,6 +131,8 @@ def orders(events: Iterable[Mapping]) -> list[dict]:
             item["filled"] = filled
             item["position"] = item["position"] or event.get("position_id")
             item["status"] = "filled"
+        elif kind == "OrderAccepted":
+            item["accepted"] = item["accepted"] or (event.get("ts_event"), event.get("ts_init", event.get("ts_event")))
         elif kind in FINAL:
             item["status"], item["ended"] = FINAL[kind], (event.get("ts_event"), event.get("ts_init", event.get("ts_event")))
     for item in found.values():
@@ -142,29 +144,30 @@ def orders(events: Iterable[Mapping]) -> list[dict]:
 
 def exchanged(group: dict) -> dict:
     """`group` of a Live run with the stops it exchanged while its entry filled in parts as the one they end in: the source
-    stops a part as it fills, then cancels that stop and sends a larger one, where a replay, whose entry fills at once, sends
+    stops a part as it fills, then cancels that stop and sends a larger one, where a replay whose entry fills at once sends
     one. Only when they are one stop but for the size, each but the last was cancelled or denied alone (engine.live_connection)
     and none of these filled, none was sent for more than the position the run then knew of, and up to EXCHANGE_NS after the last
     part the position was never under less than its whole size for longer than that at a stretch, both by Binance's times of its
-    fills and of each stop's end and by when the run knew of them (a stop is sent by the run's clock, which can be off from
-    Binance's); else the group as it is, in which they differ."""
+    fills and of each stop's acceptance and end and by when the run knew of them (the two clocks can be apart); else the group as it
+    is, in which they differ."""
     parts = group["entry"]["parts"] if group["entry"] else []
     stops = [item for item in group["exits"] if item["role"] == "stop" and parts and parts[0][1] <= (item["init_ns"] or 0) <= parts[-1][1] + EXCHANGE_NS]
     if len(parts) < 2 or len(stops) < 2:
         return group
     *earlier, last = stops
     sent = [item for item in stops if item["status"] not in ("denied", "rejected")]
+    held = [item for item in sent if item["accepted"]]
     closed = [part for item in group["exits"] for part in item["parts"]]
 
-    def missing(at: int, clock: int) -> Decimal:
-        """The position less its stops at `at`, by Binance's clock (0) or when the run knew (1)."""
+    def missing(at: int, clock: int, on_the_way: bool = False) -> Decimal:
+        """The position less its stops at `at`, by Binance's clock (0) or when the run knew (1); with those not yet accepted."""
         return (sum((part[2] for part in parts if part[clock] <= at), Decimal(0)) - sum((part[2] for part in closed if part[clock] <= at), Decimal(0))
-                - sum((item["qty"] for item in sent if item["init_ns"] <= at and (item["ended"] is None or at < item["ended"][clock])), Decimal(0)))
+                - sum((item["qty"] for item in (sent if on_the_way else held) if (item["init_ns"] if on_the_way else item["accepted"][clock]) <= at and (item["ended"] is None or at < item["ended"][clock])), Decimal(0)))
 
     def exposed(clock: int) -> bool:
         """Whether the stops were too small for too long, or still are at the end."""
         end, short = max(part[clock] for part in parts) + EXCHANGE_NS, None
-        for at in sorted({*(part[clock] for part in [*parts, *closed]), *(item["init_ns"] for item in sent), *(item["ended"][clock] for item in sent if item["ended"]), end}):
+        for at in sorted({*(part[clock] for part in [*parts, *closed]), *(item["accepted"][clock] for item in held), *(item["ended"][clock] for item in sent if item["ended"]), end}):
             if at <= end:
                 if short is not None and at - short > EXCHANGE_NS:
                     return True
@@ -172,7 +175,7 @@ def exchanged(group: dict) -> dict:
         return short is not None
     if (len({(item["type"], item["side"], item["trigger"], item["price"], item["trail"]) for item in stops}) > 1
             or any(item["filled"] or item["status"] not in ("canceled", "denied") for item in earlier) or last not in sent or exposed(0) or exposed(1)
-            or any(missing(item["init_ns"], 1) < 0 for item in sent)):
+            or any(missing(item["init_ns"], 1, True) < 0 for item in sent)):
         return group
     one = {**last, "init_ns": stops[0]["init_ns"], "exchanged": [item["order"] for item in earlier]}
     return {**group, "exits": [one if item is last else item for item in group["exits"] if all(item is not stop for stop in earlier)]}
@@ -621,12 +624,12 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
     else:
         replay_orders = orders(replay_events)
         mine, run_groups = run_funding(run.get("settlements") or []), groups(run_orders)
-        if run.get("venue_fills"):  # Live's
-            run_groups = [exchanged(group) for group in run_groups]
 
         def against(made: list[dict], reports: Path | None) -> list[dict]:
             theirs = replay_funding(reports)
-            return causes.attribute([compare_group(a, b, mine, theirs) for a, b in pair(run_groups, groups(made))],
+            pairs = [(exchanged(a) if run.get("venue_fills") and a and b and sum(item["role"] == "stop" for item in b["exits"]) == 1 else a, b)
+                     for a, b in pair(run_groups, groups(made))]
+            return causes.attribute([compare_group(a, b, mine, theirs) for a, b in pairs],
                              found, warmed, contract, start, end, run.get("gate"), received_rows, run.get("held"),
                              run.get("interrupted"), run.get("unbooked") or (),
                              {symbol: Decimal(str(item["size_increment"])) for symbol, item in (run.get("terms") or {}).items()

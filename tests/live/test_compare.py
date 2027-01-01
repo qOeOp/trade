@@ -648,6 +648,7 @@ class Compare(unittest.TestCase):
         built = compare.parts(pack, "100000", account, [])
         self.assertEqual([minute for minute, _ in built["equity"]], [START, START + MINUTE, START + 2 * MINUTE])
         self.assertNotIn("taken", built, "the minute's end")
+        self.assertTrue(built["venue_fills"], "its exchanged stops are read as one")
         # A host clock behind the venue moves no fill out of its minute: an entry both sides filled 20 ms before
         # minute 1's end leaves minute 1's unrelated 0.5 USDT difference unexplained, not fill_timing.
         fills = {side: {"order": f"{side}-E", "fill": {"ts_ns": START + 2 * MINUTE - 2 * 10**7, "qty": "21413.2",

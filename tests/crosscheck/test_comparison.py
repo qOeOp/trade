@@ -603,8 +603,9 @@ class Attribution(unittest.TestCase):
     def test_a_live_stop_exchanged_while_its_entry_fills_in_parts_is_the_replays_one_stop(self):
         t, ms = close_of(1), 10**6
 
-        def stop(name, at, qty, ended=None, kind="OrderCanceled", trigger="95.0"):
+        def stop(name, at, qty, ended=None, kind="OrderCanceled", trigger="95.0", accepted=0):
             return [order(name, "STOP_LOSS", "SELL", t + at * ms, qty, kind="STOP_MARKET", price=None, trigger=trigger),
+                    *([] if kind == "OrderDenied" else [{"type": "OrderAccepted", "client_order_id": name, "instrument_id": BTC, "ts_event": t + (at + accepted) * ms}]),
                     *([] if ended is None else [{"type": kind, "client_order_id": name, "instrument_id": BTC, "ts_event": t + ended * ms}])]
 
         def entry(*parts):
@@ -617,6 +618,7 @@ class Attribution(unittest.TestCase):
                 ("several exchanges", [*entry(*four), *stop("a", 2, "1", 20), *stop("b", 21, "3", 40), *stop("c", 41, "4")], True),
                 ("a part long after the others", [*entry((1, "1"), (3, "1"), (30_000, "2")), *stop("a", 2, "1", 20), *stop("b", 21, "2", 30_020), *stop("c", 30_021, "4")], True),
                 ("too small to the end", [*entry(*two), *stop("a", 2, "1", 20), *stop("b", 21, "3")], False),
+                ("the full one accepted a minute later", [*entry(*two), *stop("a", 2, "1", 20), *stop("b", 21, "4", accepted=60_000)], False),
                 ("missing", [*entry(*two), *stop("a", 2, "1", 20), *stop("x", 4, "4", 4, "OrderDenied")], False),
                 ("never exchanged", [*entry(*two), *stop("a", 2, "1")], False),
                 ("the full one cancelled at once", [*entry(*two), *stop("a", 2, "1", 20), *stop("b", 21, "4", 50)], False),
@@ -640,6 +642,9 @@ class Attribution(unittest.TestCase):
                 if same:
                     row = next(row for row in compared(run, replay, venue_fills=True)["groups"][0]["orders"] if row["role"] == "stop")
                     self.assertEqual(len(row["run"]["exchanged"]), sum(item["type"] == "OrderInitialized" for item in run) - 2)
+        # A replay that exchanged its stops as well is compared stop by stop.
+        both = [*entry(*two), *stop("a", 2, "1", 20), *stop("b", 21, "4")]
+        self.assertEqual(compared(both, both, venue_fills=True)["groups"][0]["class"], "same")
 
     def test_funding_papers_account_did_not_book_explains_a_later_entrys_size_in_its_direction(self):
         """#3717: the Sandbox books no settlement, a replay books each, so an equity-sized entry after a cost is larger
