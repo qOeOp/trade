@@ -145,9 +145,9 @@ class Tasks:
         of the tool's command, and `progress` the lines task_status answers while it runs."""
         try:
             jsonschema.validate(arguments, tool.schema)
-            outputs = frozenset(tools._in_workspace(arguments[action.dest], self.workspace, action)
-                                for action in tool.actions if "--output" in action.option_strings
-                                and action.dest in arguments)
+            outputs = {tools._in_workspace(arguments[action.dest], self.workspace, action): action.option_strings[-1]
+                       for action in tool.actions if tools.OUTPUTS.intersection(action.option_strings)
+                       and action.dest in arguments}
         except Refusal as refusal:
             return refusal.as_dict(), True
         except (jsonschema.ValidationError, ValueError) as unfit:  # a ValueError: a NUL byte or a lone surrogate in a path
@@ -158,8 +158,9 @@ class Tasks:
             taken = sorted(path for path in outputs if os.path.lexists(path) or any(
                 path in task.outputs for task in self._tasks.values() if task.state != "finished"))
             if taken:
-                return refuse("PATH_EXISTS", f"--output {', '.join(taken)} already exists or another task makes it",
-                              missing=("--output",), expected="a path that does not exist yet").as_dict(), True
+                options = sorted({outputs[path] for path in taken})
+                return refuse("PATH_EXISTS", f"{'/'.join(options)} {', '.join(taken)} already exists or another task makes it",
+                              missing=tuple(options), expected="a path that does not exist yet").as_dict(), True
             if self._stopping:
                 return refuse("TASK_LIMIT", "the service is stopping").as_dict(), True
             # The market reads are bounded among their own: queued replays refuse no read, and reads push out no replay.
@@ -169,7 +170,7 @@ class Tasks:
             finished = [key for key, task in alike.items() if task.state == "finished"]
             for key in finished[:max(0, len(alike) - KEPT + 1)]:
                 del self._tasks[key]
-            task = Task(f"t-{secrets.token_hex(6)}", tool, arguments, outputs=outputs, progress=progress)
+            task = Task(f"t-{secrets.token_hex(6)}", tool, arguments, outputs=frozenset(outputs), progress=progress)
             if work is not None:
                 try:
                     task.work = work(lambda: task.cancelled or self._stopping)

@@ -248,6 +248,11 @@ class TaskTests(unittest.TestCase):
         for output in ("out", "./out", "made"):
             answer, error = found.submit(tool, {"trial_id": 2, "output": output})
             self.assertEqual((answer["code"], error), ("PATH_EXISTS", True), output)
+        reviewed = next(each for each in registry().values() if "--review" in {
+            option for action in each.actions for option in action.option_strings})
+        with patch.object(tasks.jsonschema, "validate"):  # its other arguments are not read here
+            answer, error = found.submit(reviewed, {"review": "made"})
+        self.assertEqual((answer["code"], answer["missing"], error), ("PATH_EXISTS", ["--review"], True), "#6940")
         answer, error = found.submit(tool, {"trial_id": 2, "output": "../elsewhere"})
         self.assertEqual((answer["code"], error), ("USAGE_ERROR", True))
         self.release("--trial-id=1")

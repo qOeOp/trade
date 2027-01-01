@@ -101,7 +101,7 @@ class RunFilesTests(unittest.TestCase):
         self.assertEqual((found["lines"], found["total_lines"]), (["two", "three"], 3))
 
     def test_no_link_is_followed_and_no_other_directory_is_named(self) -> None:
-        for path in ("link", "linked/service.json", "../ledger-0123abcd/service.json", "stages"):
+        for path in ("link", "linked/service.json", "../ledger-0123abcd/service.json", "stages", "a\0b"):
             with self.subTest(path=path), self.assertRaises(Refusal) as refused:
                 viewers.files({"directory": "replay-run-abc_1", "path": path})
             self.assertEqual(refused.exception.code, "USAGE_ERROR")
