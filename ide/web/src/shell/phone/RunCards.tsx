@@ -3,7 +3,7 @@ import { runKey, runName, type PaperRun } from "../../lib/paperApi";
 import { clockTime, displayDay, zoneOffset, type TimeZone } from "../../lib/time";
 import { heldGap, heldGapLine, type HeldGap } from "../../model/liveHeld";
 import type { LiveRun } from "../../model/liveTrading";
-import { away, liveSnapshot, paperEquity, paperHeld, paperIssues, unresolvedLine, type Fill } from "../../model/runSnapshot";
+import { away, leftOpen, liveSnapshot, paperEquity, paperHeld, paperIssues, unresolvedLine, type Fill } from "../../model/runSnapshot";
 import { Amount, Change, PhoneCard, PhoneNotice } from "../../ui/PhoneParts";
 import { HeldLine, Side } from "../../ui/Position";
 import { health } from "../../widgets/runs/RunTile";
@@ -39,18 +39,18 @@ export function UnresolvedNotice({ run }: { run: LiveRun }) {
 }
 
 /** A held position's protection: each stop's trigger (nearest first) and how far the nearest is from the mark, or
- *  that it has none. */
-export function StopLine({ triggers, mark, ended, missing = null }: { triggers: readonly number[]; mark: number | null; ended: boolean; missing?: HeldGap | null }) {
+ *  that it has none. `left`: no runner is there to manage it (leftOpen). */
+export function StopLine({ triggers, mark, left, missing = null }: { triggers: readonly number[]; mark: number | null; left: boolean; missing?: HeldGap | null }) {
   if (missing) return <p className="text-small font-medium text-fail-fg">{heldGapLine(missing)}</p>;
   const gap = triggers.length ? away(triggers[0]!, mark) : null, several = triggers.length > 1;
   const text = `${several ? `${triggers.length} stops` : "Stop"} ${triggers.map((t) => fixed(t)).join(" / ")}${gap !== null ? ` · ${several ? "nearest " : ""}${(gap * 100).toFixed(1)}% away` : ""}`;
-  return <p className={`text-small ${triggers.length ? "text-fg-faint" : "text-fail-fg"}`}>{triggers.length ? text : "No protective stop"}{ended && " · left open at Binance"}</p>;
+  return <p className={`text-small ${triggers.length ? "text-fg-faint" : "text-fail-fg"}`}>{triggers.length ? text : "No protective stop"}{left && " · left open at Binance"}</p>;
 }
 
 /** A Live run on the Runs tab: its state, the account now, the last fill, the loss threshold used, and what it holds
  *  with the stop protecting it. */
 export function LiveCard({ run, now }: { run: LiveRun; now: number }) {
-  const zone = useTimeZone(), { status, money, fill, held, heldUnknown, unwritten, observed: seen } = liveSnapshot(run), ended = !run.running;
+  const zone = useTimeZone(), { status, money, fill, held, heldUnknown, unwritten, observed: seen } = liveSnapshot(run);
   return (
     <PhoneCard label={`${run.environment === "demo" ? "Demo" : "Live"} run ${run.candidate}`} onClick={() => openRun({ kind: "live", id: run.id })}>
       <div className="space-y-1 px-3 pb-3 pt-2 pr-6">
@@ -65,7 +65,7 @@ export function LiveCard({ run, now }: { run: LiveRun; now: number }) {
       {held.map((h) => (
         <div key={h.key} className="space-y-0.5 border-t border-line px-3 py-2">
           <HeldLine held={h} />
-          <StopLine triggers={h.stops} mark={h.mark} ended={ended} missing={heldGap(run.heldAlert, h.symbol, h.long)} />
+          <StopLine triggers={h.stops} mark={h.mark} left={leftOpen(run)} missing={heldGap(run.heldAlert, h.symbol, h.long)} />
         </div>
       ))}
     </PhoneCard>

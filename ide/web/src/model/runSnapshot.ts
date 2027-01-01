@@ -138,6 +138,10 @@ export function liveSnapshot(run: LiveRun): LiveSnapshot {
     fills: eventsUnread(run) ? null : (run.orders ?? []).filter((o) => o.event_type === "OrderFilled").length, heldUnknown: heldUnknown(run), ordersUnknown: unread, unwritten: unwritten(run), holds: run.heldNotice != null, interrupted: run.hostState === "interrupted", money: liveMoney(run), status: liveStatus(run), observed: liveObserved(run) };
 }
 
+/** Whether no runner of a run that has not ended is up, so what it holds is left open at Binance. An unknown state
+ *  (null) is not that: its runner may be up. */
+export const leftOpen = (run: LiveRun) => !run.running && run.hostState != null;
+
 /** The run's last native fill. */
 export function lastFill(run: LiveRun): Fill | null {
   const fills = (run.orders ?? []).filter((r) => r.event_type === "OrderFilled" && Number.isFinite(at(r)));
