@@ -20,7 +20,7 @@ from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
 from nautilus_trader.common import LoggerConfig, LogLevel
 from nautilus_trader.execution import MakerTakerFeeModel
 from nautilus_trader.model import (
-    Bar, BarType, CryptoPerpetual, QuoteTick, Currency, InstrumentId, MarkPriceUpdate, OrderSide, Price, Quantity, StrategyId,
+    Bar, BarType, CryptoPerpetual, QuoteTick, Currency, InstrumentId, MarkPriceUpdate, Money, OrderSide, Price, Quantity, StrategyId,
     Symbol, TimeInForce, TraderId, Venue,
 )
 from nautilus_trader.persistence import ParquetDataCatalog
@@ -38,7 +38,7 @@ INSTRUMENT_ID = InstrumentId(Symbol("AAAUSDT-PERP"), Venue("BINANCE"))
 INSTRUMENT = CryptoPerpetual(
     INSTRUMENT_ID, Symbol("AAAUSDT"), Currency.from_str("BTC"), Currency.from_str("USDT"), Currency.from_str("USDT"),
     False, 2, 3, Price.from_str("0.01"), Quantity.from_str("0.001"), 0, 0, margin_init=Decimal(0),
-    margin_maint=Decimal(0))
+    margin_maint=Decimal(0), min_notional=Money.from_str("0.05 USDT"))
 BAR_TYPE = BarType.from_str(f"{INSTRUMENT_ID}-1-MINUTE-LAST-EXTERNAL")
 
 
