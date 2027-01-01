@@ -6,8 +6,7 @@ import { Spinner } from "../../ui/primitives";
 import { Tip } from "../../ui/Tip";
 
 const WHY = "The server takes the runtime image (pulling it when this host does not have it yet, which can take minutes after a release), "
-  + "checks on a replay of the last two days that the version recovers as it would have gone on (minutes for the whole pool, and longer while "
-  + "other replays run), then starts the run's egress proxy and runner. The Runs page opens with the run once the server accepts it.";
+  + "then starts the run's egress proxy and runner. The Runs page opens with the run once the server accepts it.";
 
 /** How long a start has waited, to the second: 8s, 2m 05s. */
 export const waited = (ms: number) => {
