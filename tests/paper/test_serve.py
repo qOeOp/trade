@@ -1284,7 +1284,8 @@ class StreamTests(unittest.TestCase):
 
     def test_parts_read_the_run_the_stream_sends(self):
         write(self.out / "events.jsonl", journal())
-        found, more = self.part("symbol=BTCUSDT")
+        with mock.patch.object(stream, "HEARTBEAT_SECONDS", -1):  # a read that took longer writes no heartbeat into the JSON (#6948)
+            found, more = self.part("symbol=BTCUSDT")
         self.assertEqual(({kind for kind, _, _ in found}, more), ({"lines", "loaded", "readings"}, False))
         self.assertEqual([item for kind, _, data in found if kind == "lines" for item in json.loads(data)], journal())
         cursor = next(cursor for _, cursor, _ in reversed(found) if cursor)

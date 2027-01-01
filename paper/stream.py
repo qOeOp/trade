@@ -255,7 +255,7 @@ class Stream(BaseHTTPRequestHandler):
                     self.send_event("failures", read_failures(directory / FAILURES))
             except FileNotFoundError:
                 pass
-            if time.monotonic() - beat > HEARTBEAT_SECONDS:
+            if self.part is None and time.monotonic() - beat > HEARTBEAT_SECONDS:  # a part is JSON: it has no line to keep open
                 self.wfile.write(b": heartbeat\n\n")
                 self.wfile.flush()
                 beat = time.monotonic()
