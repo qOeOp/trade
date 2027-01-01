@@ -116,6 +116,16 @@ class NativeReadbackTests(unittest.TestCase):
         a, changed = {"event_id": "a", "balance": "100"}, {"event_id": "a", "balance": "99"}
         with self.assertRaises(checkpoint.Refusal):
             NativeCache._native([account([a, changed])])
+        both = account([a, changed])  # the owner and Redis alike
+        with self.assertRaisesRegex(checkpoint.Refusal, "conflicting payloads"):
+            NativeCache.__new__(NativeCache)._accounts_differ([both], [both])
+
+    def test_events_whose_texts_alone_differ_are_the_same(self):
+        backend, a, b = NativeCache.__new__(NativeCache), {"event_id": "a", "info": {"x": 1, "y": 2}}, {"event_id": "a", "info": {"y": 2, "x": 1}}
+        owned, loaded = account([a]), account([b])
+        self.assertNotEqual(repr(owned.events), repr(loaded.events))
+        self.assertFalse(backend._accounts_differ([owned], [loaded]))
+        self.assertTrue(backend._accounts_differ([owned], [account([dict(b, info={"x": 1, "y": 3})])]))
 
     def test_successful_marker_does_not_hide_a_failed_earlier_native_write(self):
         backend = NativeCache.__new__(NativeCache)

@@ -112,7 +112,8 @@ class CacheFaultTests(unittest.TestCase):
         for name, states in (
                 ("the first lost", rows[1:]), ("an old one lost", rows[:10] + rows[11:]), ("a new one lost", rows[:35] + rows[36:]),
                 ("the last lost", rows[:-1]), ("all since the last cut lost", rows[:30]), ("two exchanged", moved),
-                ("an old one repeated later", [*rows, rows[3]]), ("an old margin", altered(rows, 7, "4.00000000 USDT", "4.00000001 USDT")),
+                ("an old one repeated later", [*rows, rows[3]]), ("the first margin", altered(rows, 0, "4.00000000 USDT", "4.00000001 USDT")),
+                ("an old margin", altered(rows, 7, "4.00000000 USDT", "4.00000001 USDT")),
                 ("an old balance", altered(rows, 7, "107.00000000", "107.00000001", "103.00000000", "103.00000001")),
                 ("an old time", altered(rows, 7, '"ts_event": 7', '"ts_event": 8')),
                 ("the last margin", altered(rows, 39, "4.00000000 USDT", "4.00000001 USDT")),
