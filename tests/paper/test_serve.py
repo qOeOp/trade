@@ -34,6 +34,7 @@ from unittest import mock
 from ledger import db, paper as records, strategies
 from crosscheck import run_journal
 from shared.errors import Refusal
+from shared.refusals import refuse
 from engine.membership import RETRY_SECONDS
 from paper import comparisons, journal as paper_journal, preparation, runs, serve, stream
 from crosscheck import comparison
@@ -322,7 +323,8 @@ class GateTests(unittest.TestCase):
             self.assertEqual((caught.status, caught.body["code"]), (400, "USAGE_ERROR"))
         # A non-ASCII coin is a contract as replay takes it (engine.config.SYMBOL): it reaches `paper start`.
         daemon.start({"candidate": "a@1", "symbols": ["币安人生USDT"]})
-        daemon.cli.assert_called_once_with("start", "--candidate", "a@1", "--symbols", "币安人生USDT", "--research-ledger", "r")
+        daemon.cli.assert_called_once_with("start", "--candidate", "a@1", "--symbols", "币安人生USDT", "--research-ledger", "r",
+                                               timeout=comparisons.SILENT_SECONDS, run=comparisons.watched)
 
 
 class ListenTests(unittest.TestCase):
@@ -1008,6 +1010,32 @@ class CompareOutputTests(unittest.TestCase):
                     else:
                         self.assertEqual(seen, [None])
             self.assertTrue((root / "removed").exists())
+
+    def test_a_start_that_goes_on_outlasts_its_limit(self):
+        """#6902: beside replays a pool's recovery check took over 12 minutes, and every command was killed at 15."""
+        child = "import sys, time\nfor n in range(12): print(n, file=sys.stderr, flush=True); time.sleep(0.25)\nprint('{\"paper_id\": 4}')"
+        popen = subprocess.Popen
+        with mock.patch.object(comparisons.subprocess, "Popen", lambda _, **kwargs: popen([sys.executable, "-c", child], **kwargs)), \
+                mock.patch.object(serve, "SILENT_SECONDS", 1), mock.patch.object(serve, "CLI_SECONDS", 1):
+            self.assertEqual(new_daemon(research="r").start({"candidate": "a@1"}), {"paper_id": 4})
+
+    def test_a_daemon_that_starts_clears_the_checks_an_earlier_one_was_stopped_in(self):
+        """#6902: a stage's container is removed by the command that runs it, so a killed one left it, with its directory."""
+        asked, runner = [], "trade-paper-0123456789ab-5-runner"
+
+        def docker(*argv, **_):
+            asked.append(argv)
+            if len(asked) == 1:
+                raise refuse("RUNTIME_UNAVAILABLE", "docker-api does not answer yet")
+            return f"trade-paper-recovery-check-1a2b3c4d-native\n{runner}\ntrade-paper-compare-k-3-audit\n" if argv[0] == "ps" else ""
+        with tempfile.TemporaryDirectory() as name, mock.patch.object(tempfile, "tempdir", name), \
+                mock.patch.object(runs, "_checked", docker), mock.patch.object(serve, "CLEAR_SECONDS", 0):
+            for left in ("paper-recovery-check-x", "other"):
+                (Path(name) / left / "replay").mkdir(parents=True)
+            serve.clear_left(Path(name) / "none")
+            self.assertEqual([path.name for path in Path(name).iterdir()], ["other"])
+            self.assertIn(f"label=trade.temporary={Path(name).resolve()}", asked[1])
+        self.assertEqual(asked[2:], [("rm", "--force", "trade-paper-recovery-check-1a2b3c4d-native", "trade-paper-compare-k-3-audit")])
 
     def test_the_market_copies_earlier_comparisons_left_go_and_nothing_else(self):
         """#6550: the comparisons of sealed runs, which no later one replaces, kept about 65,000 links each."""

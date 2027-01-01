@@ -23,7 +23,8 @@ from shared.errors import Refusal
 
 # A comparison that says nothing on its stderr for this long is stopped, however long one that goes on takes: a pool's needs
 # over an hour, and more with each day (#6416). Its longest silence is an hourly run's 22 minutes of metrics
-# (crosscheck.preliminary); its REST reads and its replay (engine.run) say one line a minute.
+# (crosscheck.preliminary); its REST reads and its replay (engine.run) say one line a minute. So is a start, whose recovery
+# check takes longer beside replays (#6902).
 SILENT_SECONDS = 3600
 STOP_SECONDS = 120  # for a stopped one to remove its replay's container (replay.seams.stopping), then it is killed
 # A caller's reading of a comparison that ended, from its output directory or its refusal (code, message): its state.
@@ -70,7 +71,8 @@ def sweep(root: Path) -> None:
 
 
 def watched(command: list[str], *, timeout: float, cwd: Path, **_) -> subprocess.CompletedProcess:
-    """subprocess.run of a comparison, its output captured, whose `timeout` counts from the last it said on stderr."""
+    """subprocess.run of a comparison or a start (`paper <name> ...`), its output captured, whose `timeout` counts from the
+    last it said on stderr."""
     with tempfile.TemporaryFile("w+") as out, tempfile.TemporaryFile("w+") as err:
         child, said, since = subprocess.Popen(command, stdout=out, stderr=err, cwd=cwd), 0, time.monotonic()
         while True:
@@ -86,7 +88,7 @@ def watched(command: list[str], *, timeout: float, cwd: Path, **_) -> subprocess
                 except subprocess.TimeoutExpired:
                     child.kill()
                     child.wait()
-                raise Failure(500, "PAPER_FAILED", f"the comparison said nothing for {timeout / 60:g} minutes and was stopped")
+                raise Failure(500, "PAPER_FAILED", f"paper {command[4]} said nothing for {timeout / 60:g} minutes and was stopped")
         out.seek(0)
         err.seek(0)
         return subprocess.CompletedProcess(command, child.returncode, out.read(), err.read())

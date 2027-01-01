@@ -353,7 +353,9 @@ def handler(hub: Hub, hosts: frozenset[str], options: Options) -> type[BaseHTTPR
                     return
             headers = {name: value for name in FORWARDED_HEADERS if (value := self.headers.get(name))}
             headers["Host"] = target.netloc
-            upstream = http.client.HTTPConnection(target.hostname or "127.0.0.1", target.port, timeout=900)
+            # A Paper start answers once its recovery check has ended, which the daemon alone limits (#6902).
+            upstream = http.client.HTTPConnection(target.hostname or "127.0.0.1", target.port,
+                                                  timeout=None if prefix == PAPER and self.command == "POST" else 900)
             try:
                 upstream.request(self.command, self.path, body=body, headers=headers)
                 response = upstream.getresponse()
