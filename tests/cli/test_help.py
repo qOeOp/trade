@@ -217,10 +217,10 @@ class ResearchReaderTests(unittest.TestCase):
         read = []
         with mock.patch.object(research_commands.profiles, "market", lambda name: {"market": name or "default"}), \
                 mock.patch.object(history, "research_history",
-                                  lambda profile, market, at, line: read.append(market()) or {"lines": []}):
+                                  lambda profile, market, at, line, gated: read.append((market()["market"], gated)) or {"lines": []}):
             self.printed("research", "history", "--market", "named", "--holdout")
-            self.printed("research", "history", "--holdout")
-        self.assertEqual(read, [{"market": "named"}, {"market": "default"}])
+            self.printed("research", "history")
+        self.assertEqual(read, [("named", True), ("default", False)], "the development gate is read only when shown")
 
     def test_multiple_testing_and_comparison_print_their_reading(self):
         with mock.patch.object(testing, "line_testing", lambda profile, line, at: {"line": line, "at": at}):
