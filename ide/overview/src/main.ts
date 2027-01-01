@@ -24,7 +24,7 @@ import { parseArgs } from "node:util";
 import { app } from "./app.ts";
 import { fundingIntervals, fundingRates, interest, longShort, moves, quotes } from "./binance.ts";
 import { caps, coinIds, members, PAGE, pages } from "./coingecko.ts";
-import { every, Host, sleep } from "./fetching.ts";
+import { every, got, Host, sleep } from "./fetching.ts";
 import { altseason, cap, coinbasePremium, dvol, fearGreed, koreaPremium, options, SEASON_DAYS, seasonChange, stablecoins } from "./global.ts";
 import { fromBinance, fromBybit, fromOkx, gateDay, okxContractValues } from "./liquidations.ts";
 import { binanceAnnouncements, bithumbNotices, bybitAnnouncements, feed, FEEDS, okxAnnouncements, square } from "./news.ts";
@@ -90,31 +90,31 @@ void (async () => {
 // contract details that give Bitget's and Gate's funding periods (read before their tickers) and OKX's
 // contract sizes for its liquidations (read after its tickers). A failure of either shows as that
 // exchange's.
-let bitgetContracts: Rows = [], gateContracts: Rows = [], okxValues = new Map<string, number>(), contractsAt = -Infinity;
+let bitgetContracts: Rows = [], gateContracts: Rows = [], okxValues = new Map<string, number>();
+const detailsAt = { okx: -Infinity, bitget: -Infinity, gate: -Infinity };
+const due = (venue: keyof typeof detailsAt) => Date.now() - detailsAt[venue] >= HOUR;
 const data = <T,>(body: { data?: T }) => body.data ?? ([] as T);
 void every(5 * MINUTE, async () => {
-  const due = Date.now() - contractsAt >= HOUR || !bitgetContracts.length || !gateContracts.length || !okxValues.size;
-  if (due) contractsAt = Date.now();
   await store.refresh("bybit", async () => {
     const list = (await bybitHost.json<{ result?: { list?: Rows } }>("/v5/market/tickers?category=linear")).result?.list ?? [];
-    store.venues.set("Bybit", bybit(list));
+    store.venues.set("Bybit", got(bybit(list)));
     bybitSymbols = list.flatMap((r) => (typeof r.symbol === "string" && r.symbol.endsWith("USDT") ? [r.symbol] : []));
     subscribeBybit();
   });
   await store.refresh("okx", async () => {
-    store.venues.set("OKX", okx(data(await okxHost.json<{ data?: Rows }>("/api/v5/public/open-interest?instType=SWAP")),
-                                data(await okxHost.json<{ data?: Rows }>("/api/v5/public/funding-rate?instId=ANY"))));
-    if (due) okxValues = okxContractValues(await okxHost.json("/api/v5/public/instruments?instType=SWAP"));
+    store.venues.set("OKX", got(okx(data(await okxHost.json<{ data?: Rows }>("/api/v5/public/open-interest?instType=SWAP")),
+                                    data(await okxHost.json<{ data?: Rows }>("/api/v5/public/funding-rate?instId=ANY")))));
+    if (due("okx")) { okxValues = got(okxContractValues(await okxHost.json("/api/v5/public/instruments?instType=SWAP"))); detailsAt.okx = Date.now(); }
   });
   await store.refresh("bitget", async () => {
-    if (due) bitgetContracts = data(await bitgetHost.json<{ data?: Rows }>("/api/v2/mix/market/contracts?productType=USDT-FUTURES"));
-    store.venues.set("Bitget", bitget(data(await bitgetHost.json<{ data?: Rows }>("/api/v2/mix/market/tickers?productType=USDT-FUTURES")), bitgetContracts));
+    if (due("bitget")) { bitgetContracts = got(data(await bitgetHost.json<{ data?: Rows }>("/api/v2/mix/market/contracts?productType=USDT-FUTURES"))); detailsAt.bitget = Date.now(); }
+    store.venues.set("Bitget", got(bitget(data(await bitgetHost.json<{ data?: Rows }>("/api/v2/mix/market/tickers?productType=USDT-FUTURES")), bitgetContracts)));
   });
   await store.refresh("gate", async () => {
-    if (due) gateContracts = await gateHost.json<Rows>("/api/v4/futures/usdt/contracts");
-    store.venues.set("Gate", gate(await gateHost.json<Rows>("/api/v4/futures/usdt/tickers"), gateContracts));
+    if (due("gate")) { gateContracts = got(await gateHost.json<Rows>("/api/v4/futures/usdt/contracts")); detailsAt.gate = Date.now(); }
+    store.venues.set("Gate", got(gate(await gateHost.json<Rows>("/api/v4/futures/usdt/tickers"), gateContracts)));
   });
-  await store.refresh("hyperliquid", async () => { store.venues.set("Hyperliquid", hyperliquid(await hyperliquidHost.json("/info", { type: "metaAndAssetCtxs" }))); });
+  await store.refresh("hyperliquid", async () => { store.venues.set("Hyperliquid", got(hyperliquid(await hyperliquidHost.json("/info", { type: "metaAndAssetCtxs" })))); });
 });
 
 let capsRead = false;  // every page of market caps has been asked for once
@@ -141,7 +141,7 @@ void (async () => {
       await gecko("caps", async () => { for (const [id, read] of caps(await coingecko.json<Rows>(`/coins/markets?vs_currency=usd&per_page=${PAGE}&ids=${page.join(",")}`))) store.caps.set(id, read); });
     }
     capsRead = true;
-    await gecko("global", async () => { Object.assign(store.global, cap(await coingecko.json("/global"))); });
+    await gecko("global", async () => { Object.assign(store.global, got(cap(await coingecko.json("/global")))); });
     if (!queue.length && started - membersAt >= MEMBERS_MS) { queue = CATEGORIES.map((category) => ({ category, page: 1 })); found = new Map(); }
     while (queue.length && Date.now() - started < CAPS_MS - GECKO_GAP_MS) {
       const { category, page } = queue[0]!;
@@ -159,8 +159,8 @@ void (async () => {
 })();
 
 // Liquidations as Binance, Bybit and OKX push them. Each connection is held open: it reconnects after a
-// drop (5 s, doubling to a minute) and sends its host's keep-alive; a message marks its kind updated and
-// a drop its error. Bybit takes a topic per contract, ten to a request.
+// drop (5 s, doubling to a minute) and sends its host's keep-alive; a message marks its kind updated, and
+// one that cannot be read or a drop its error. Bybit takes a topic per contract, ten to a request.
 function stream(kind: Kind, url: string, on: { open?: (socket: WebSocket) => void; ping?: string; message: (data: unknown) => void }) {
   let wait = 5000;
   const connect = () => {
@@ -170,8 +170,7 @@ function stream(kind: Kind, url: string, on: { open?: (socket: WebSocket) => voi
     socket.onmessage = (event) => {
       let message: unknown;
       try { message = JSON.parse(String(event.data)); } catch { return; }  // OKX answers its ping with a bare "pong"
-      store.status[kind] = { updated: new Date().toISOString(), error: null };
-      on.message(message);
+      void store.refresh(kind, async () => on.message(message));
     };
     socket.onclose = (event) => {
       clearInterval(keepAlive);
@@ -202,8 +201,8 @@ stream("liquidations.okx", "wss://ws.okx.com/ws/v5/public", {
 });
 
 // Each hour: OKX's recent liquidations of each contract it pushed one for in that hour (its pushes are
-// throttled; repeats are dropped), then Gate's hourly stats of each Gate contract on a Binance coin, one
-// request each 3 s.
+// throttled; repeats are dropped); and, apart from it so neither waits for the other's exchange, Gate's hourly
+// stats of each Gate contract on a Binance coin, one request each 3 s.
 void every(HOUR, async () => {
   const from = Date.now() - HOUR;
   for (const instId of store.liquidations.markets("OKX", from)) {
@@ -212,6 +211,8 @@ void every(HOUR, async () => {
     });
     await sleep(500);
   }
+});
+void every(HOUR, async () => {
   while (!gateContracts.length || !store.contracts.length) await sleep(5000);  // the lists arrive in the first minutes
   const coins = new Set(store.contracts.map((c) => coinKey(c.base)));
   for (const name of gateContracts.flatMap((c) => (typeof c.name === "string" && c.name.endsWith("_USDT") ? [c.name] : []))) {
@@ -263,11 +264,6 @@ const alternative = new Host("https://api.alternative.me"), llama = new Host("ht
       coinbase = new Host("https://api.exchange.coinbase.com"), binanceSpot = new Host("https://api.binance.com"),
       kraken = new Host("https://api.kraken.com"), upbit = new Host("https://api.upbit.com"), deribit = new Host("https://www.deribit.com");
 const SPOT_BTC = "/api/v3/ticker/price?symbol=BTCUSDT";
-/** A reading, or a failure for its kind when the body held none, so the last value stays. */
-function got<T>(value: T | null): T {
-  if (value === null) throw new Error("the answer held no reading");
-  return value;
-}
 
 void every(HOUR, async () => {
   await store.refresh("fearGreed", async () => { store.global.fearGreed = got(fearGreed(await alternative.json("/fng/?limit=1"))); });

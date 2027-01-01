@@ -85,11 +85,14 @@ export class Liquidations {
   /** Marks a venue's recording begun, the first time it connects. */
   started(venue: LiquidationVenue): void { this.since[venue] ??= this.now(); }
 
+  /** One stamped later than now (this clock behind the exchange's, or a stamp in another unit) counts from now, so it
+   *  expires with the rest. */
   add(list: readonly Liquidation[]): void {
     this.prune();
-    const from = this.now() - DAY_MS;
-    for (const e of list) {
-      if (e.at < from || this.events.has(e.key)) continue;
+    const now = this.now(), from = now - DAY_MS;
+    for (const read of list) {
+      if (read.at < from || this.events.has(read.key)) continue;
+      const e = read.at > now ? { ...read, at: now } : read;
       this.events.set(e.key, e);
       this.push(e);
     }

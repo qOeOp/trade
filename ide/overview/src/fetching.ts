@@ -24,11 +24,15 @@ export class Host {
   /** Milliseconds until requests may go again, 0 when they may now. */
   wait(): number { return Math.max(0, this.pausedUntil - this.now()); }
 
-  /** GETs `path`, or POSTs `query` there as JSON when one is given. */
+  /** GETs `path`, or POSTs `query` there as JSON when one is given. Bybit, OKX, Bitget and Binance's site may refuse
+   *  with a 200 whose `retCode` or `code` is not zero, which is a failure too. */
   async json<T>(path: string, query?: object): Promise<T> {
     const init: RequestInit = query ? { method: "POST", body: JSON.stringify(query), headers: { accept: "application/json", "content-type": "application/json" } }
       : { headers: { accept: "application/json" } };
-    return await (await this.request(path, init)).json() as T;
+    const body = await (await this.request(path, init)).json() as T & { retCode?: unknown; code?: unknown; retMsg?: string; msg?: string; message?: string } | null;
+    const code = body?.retCode ?? body?.code;
+    if (code != null && Number(code) !== 0) throw new HttpError(`${this.base}${path.split("?")[0]} refused: ${code} ${body?.retMsg ?? body?.msg ?? body?.message ?? ""}`.trim());
+    return body as T;
   }
 
   /** GETs `path` as text: an RSS or Atom feed. */
@@ -52,6 +56,12 @@ export class Host {
     if (!response.ok) throw new HttpError(`${this.base}${path.split("?")[0]} answered ${response.status}`);
     return response;
   }
+}
+
+/** A reading, or a failure for its kind when the body held none, so the last value stays. */
+export function got<T>(value: T | null): T {
+  if (value === null || (Array.isArray(value) && !value.length) || (value instanceof Map && !value.size)) throw new Error("the answer held no reading");
+  return value;
 }
 
 export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
