@@ -761,12 +761,14 @@ class FetchTests(unittest.TestCase):
 
     def test_the_limit_leaves_time_for_what_the_source_subscribes_once_started(self):
         """#6705: T + 55 s, but T + 45 s when the first live minute ends an hour (a settlement, which Paper hears only
-        once started) or a declared longer kline is not held, as one that closes at T, or the node started too late for all."""
+        once started) or a declared longer kline is not held, or the node started too late for all. One that closes at T is, from
+        T + 3 s (#6904)."""
         self.addCleanup(history.clear)
         minute, hour = 60_000 * NS, 1_767_225_600_000 * NS
         declared = (("1-MINUTE", 2), ("5-MINUTE", 3))
         for name, at, held, limit in (("late", hour + 7 * minute, None, 45), ("held", hour + 7 * minute, True, 55),
-                                      ("not held", hour + 7 * minute, False, 45), ("closes at T", hour + 5 * minute, True, 45),
+                                      ("not held", hour + 7 * minute, False, 45), ("closes at T", hour + 5 * minute, True, 55),
+                                      ("minute not primed", hour + 5 * minute, True, 45),
                                       ("closes at T + 1 min", hour + 4 * minute, True, 55), ("hour", hour + 59 * minute, True, 45)):
             with self.subTest(name):
                 history.clear()
@@ -776,7 +778,11 @@ class FetchTests(unittest.TestCase):
                 with mock.patch.object(actor, "subscribe_bars"), mock.patch.object(actor, "subscribe_mark_prices") as marks:
                     if held is not None:
                         actor.hold(IID, at, declared[:1 + held])
-                        marks.assert_called_once_with(IID)
+                    if name != "minute not primed":  # its minute is subscribed only at T + 3 s, and goes first
+                        actor.following[str(IID)] = (at, source)
+                    with mock.patch.object(history, "ACTORS", [actor]):
+                        source._warming_follow()
+                    self.assertEqual(marks.call_args_list, [] if held is None else [mock.call(IID)])
                 self.assertEqual(source._warming_limit(), limit * history.SECOND_NS)
 
     def test_the_first_live_bar_refuses_what_is_still_warming(self):
@@ -813,7 +819,7 @@ class FetchTests(unittest.TestCase):
 
     def test_longer_klines_are_subscribed_before_t_and_handed_to_the_source(self):
         """#6807: the declared klines that close no sooner than T + 1 min are subscribed at prime time; one closing at
-        T is left to the source, and none is taken for the first live minute."""
+        T from T + 3 s (#6904), when its live bar has passed, and none is taken for the first live minute."""
         self.addCleanup(history.clear)
         minute = 60_000 * NS
         at = 1_767_225_600_000 * NS + 15 * minute + 4 * minute
@@ -830,6 +836,8 @@ class FetchTests(unittest.TestCase):
             actor.holding.clear()
             actor.hold(IID, at + minute, declared)  # T closes a five-minute kline, not an hourly one
             self.assertEqual([call.args[0] for call in subscribe.call_args_list], kinds[1:])
+            actor.hold(IID, at + minute, declared, closed=True)
+            self.assertEqual([call.args[0] for call in subscribe.call_args_list], kinds[::-1])
             subscribe.reset_mock()
             actor.holding.clear()
             with mock.patch.object(warmup_venue, "STREAMS", 1):  # one free: the minutes' own are not taken
