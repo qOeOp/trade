@@ -266,11 +266,6 @@ class Warming(history.Warming):
 
         actor.turns.take(self, ("early",), len(found), ask)
 
-    def _warming_begin(self) -> None:
-        super()._warming_begin()
-        if history.ACTORS:
-            cast("WarmupActor", history.ACTORS[0]).release(self._warming_state()["instrument_id"])
-
     def _warming_follow(self, _event=None) -> None:
         """Subscribe the first live minute's check (WarmupActor.follow), when prime did not, once the minute that
         closed at T has passed, so that no live minute reaches the cache before the warm-up's."""
@@ -435,7 +430,7 @@ class WarmupActor(history.WarmupActor):
         super().__init__(config)
         self.following: dict[str, tuple[int | None, Any]] = {}  # instrument ID: (T until checked, source)
         self.priming: dict[str, list[tuple]] = {}  # one-minute bar type: (first, last, source, T) of prime's requests
-        self.holding: dict[str, list] = {}  # instrument ID: its longer klines subscribed until the source starts (hold)
+        self.holding: dict[str, list] = {}  # instrument ID: its longer klines subscribed before T (hold)
         self.turns = Turns()
         self.at: int | None = None  # T, until every instance's warm-up is over at a live bar
         self.read: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()  # what follows each read that ended
@@ -496,7 +491,10 @@ class WarmupActor(history.WarmupActor):
         kline closing at T + 1 min was missed (#6807). One that closes at T is left to the source: its live bar would
         reach the cache before its history, which rc7 then does not cache. Any other closes no sooner than T + 1 min,
         when the warm-up is over (on_bar). A node that starts later than T - SETTLE_NS holds none: they would keep the
-        minutes' subscriptions, which share their connections, past T + 1 min. Nor do they take the minutes' streams."""
+        minutes' subscriptions, which share their connections, past T + 1 min. Nor do they take the minutes' streams.
+        They are kept for the run, as a replay's cache gets every declared kline, subscribed or not. An unsubscription
+        also waits 300 ms, and rc7 hands on nothing of that connection meanwhile: one a contract at the start, for a
+        source that had not subscribed them, made the first live minutes of 60 contracts 10 s late (#6705)."""
         self.holding.setdefault(str(instrument_id), [])
         self.subscribe_mark_prices(instrument_id)  # kept: Paper's recorder and Live's Observer follow it for the run
         for period, _ in declared:
@@ -504,11 +502,6 @@ class WarmupActor(history.WarmupActor):
             if period != "1-MINUTE" and warmup.bucket_start(at, period) != at and free > 0:
                 self.holding[str(instrument_id)].append(kind := warmup.bar_type(instrument_id, period))
                 self.subscribe_bars(kind)
-
-    def release(self, instrument_id) -> None:
-        """The source has started: rc7 keeps the streams it subscribed too, and ends the others."""
-        for kind in self.holding.pop(str(instrument_id), ()):
-            self.unsubscribe_bars(kind)
 
     def on_bar(self, bar) -> None:
         """Refuse every instance still warming when the first live bar comes, whatever this machine's clock says: its
