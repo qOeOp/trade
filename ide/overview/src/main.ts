@@ -48,13 +48,13 @@ type Rows = Record<string, unknown>[];
 type Klines = unknown[][];
 void every(HOUR, async () => {
   await store.refresh("contracts", async () => {
-    store.contracts = contracts(await binance.json("/fapi/v1/exchangeInfo"));
-    store.intervals = fundingIntervals(await binance.json<Rows>("/fapi/v1/fundingInfo"));
+    store.contracts = got(contracts(await binance.json("/fapi/v1/exchangeInfo")));
+    store.intervals = got(fundingIntervals(await binance.json<Rows>("/fapi/v1/fundingInfo")));
   });
 }, binance);
 void every(MINUTE, async () => {
-  await store.refresh("quotes", async () => { store.quotes = quotes(await binance.json<Rows>("/fapi/v1/ticker/24hr")); });
-  await store.refresh("funding", async () => { store.funding = fundingRates(await binance.json<Rows>("/fapi/v1/premiumIndex")); });
+  await store.refresh("quotes", async () => { store.quotes = got(quotes(await binance.json<Rows>("/fapi/v1/ticker/24hr"))); });
+  await store.refresh("funding", async () => { store.funding = got(fundingRates(await binance.json<Rows>("/fapi/v1/premiumIndex"))); });
 }, binance);
 
 // Each quoted contract in turn, spread over the sweep: two klines (weight 1 and 2) and one or two requests
@@ -74,7 +74,7 @@ void (async () => {
       await store.refresh("moves", async () => {
         const read = moves(await binance.json<Klines>(`/fapi/v1/klines?symbol=${s}&interval=5m&limit=49`),
                            await binance.json<Klines>(`/fapi/v1/klines?symbol=${s}&interval=1h&limit=169`));
-        store.moves.set(symbol, read);
+        if (read.line.length) store.moves.set(symbol, read);
       });
       if (round % 2 === 0) await store.refresh("ratios", async () => {
         const ratio = longShort(await binance.json<Rows>(`/futures/data/globalLongShortAccountRatio?symbol=${s}&period=5m&limit=1`));
@@ -92,7 +92,12 @@ void (async () => {
 // exchange's.
 let bitgetContracts: Rows = [], gateContracts: Rows = [], okxValues = new Map<string, number>();
 const detailsAt = { okx: -Infinity, bitget: -Infinity, gate: -Infinity };
-const due = (venue: keyof typeof detailsAt) => Date.now() - detailsAt[venue] >= HOUR;
+/** Whether to ask for a venue's details now: each hour, answered or not (the tickers go on with the ones `held`), and each round while none are. */
+function due(venue: keyof typeof detailsAt, held: number): boolean {
+  if (held && Date.now() - detailsAt[venue] < HOUR) return false;
+  detailsAt[venue] = Date.now();
+  return true;
+}
 const data = <T,>(body: { data?: T }) => body.data ?? ([] as T);
 void every(5 * MINUTE, async () => {
   await store.refresh("bybit", async () => {
@@ -104,14 +109,14 @@ void every(5 * MINUTE, async () => {
   await store.refresh("okx", async () => {
     store.venues.set("OKX", got(okx(data(await okxHost.json<{ data?: Rows }>("/api/v5/public/open-interest?instType=SWAP")),
                                     data(await okxHost.json<{ data?: Rows }>("/api/v5/public/funding-rate?instId=ANY")))));
-    if (due("okx")) { okxValues = got(okxContractValues(await okxHost.json("/api/v5/public/instruments?instType=SWAP"))); detailsAt.okx = Date.now(); }
+    if (due("okx", okxValues.size)) okxValues = got(okxContractValues(await okxHost.json("/api/v5/public/instruments?instType=SWAP")));
   });
   await store.refresh("bitget", async () => {
-    if (due("bitget")) { bitgetContracts = got(data(await bitgetHost.json<{ data?: Rows }>("/api/v2/mix/market/contracts?productType=USDT-FUTURES"))); detailsAt.bitget = Date.now(); }
+    if (due("bitget", bitgetContracts.length)) bitgetContracts = got(data(await bitgetHost.json<{ data?: Rows }>("/api/v2/mix/market/contracts?productType=USDT-FUTURES")));
     store.venues.set("Bitget", got(bitget(data(await bitgetHost.json<{ data?: Rows }>("/api/v2/mix/market/tickers?productType=USDT-FUTURES")), bitgetContracts)));
   });
   await store.refresh("gate", async () => {
-    if (due("gate")) { gateContracts = got(await gateHost.json<Rows>("/api/v4/futures/usdt/contracts")); detailsAt.gate = Date.now(); }
+    if (due("gate", gateContracts.length)) gateContracts = got(await gateHost.json<Rows>("/api/v4/futures/usdt/contracts"));
     store.venues.set("Gate", got(gate(await gateHost.json<Rows>("/api/v4/futures/usdt/tickers"), gateContracts)));
   });
   await store.refresh("hyperliquid", async () => { store.venues.set("Hyperliquid", got(hyperliquid(await hyperliquidHost.json("/info", { type: "metaAndAssetCtxs" })))); });
@@ -132,7 +137,7 @@ void (async () => {
   for (;;) {
     const started = Date.now();
     if (started - idsAt >= IDS_MS || !store.ids.size) {
-      await gecko("ids", async () => { store.ids = coinIds(await coingecko.json("/derivatives/exchanges/binance_futures?include_tickers=unexpired")); });
+      await gecko("ids", async () => { store.ids = got(coinIds(await coingecko.json("/derivatives/exchanges/binance_futures?include_tickers=unexpired"))); });
       if (store.ids.size) idsAt = started;
     }
     const wanted = store.contracts.flatMap((c) => store.ids.get(c.symbol) ?? []);
@@ -219,7 +224,7 @@ void every(HOUR, async () => {
     const coin = coinKey(name.slice(0, -5));
     if (!coins.has(coin)) continue;
     await store.refresh("liquidations.gate", async () => {
-      store.gateLiquidations.set(coin, gateDay(await gateHost.json<Rows>(`/api/v4/futures/usdt/contract_stats?contract=${name}&interval=1h&limit=25`), Date.now()));
+      store.gateLiquidations.set(coin, gateDay(got(await gateHost.json<Rows>(`/api/v4/futures/usdt/contract_stats?contract=${name}&interval=1h&limit=25`)), Date.now()));
     });
     await sleep(3000);
   }

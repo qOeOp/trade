@@ -68,6 +68,8 @@ test("one source's refusal, unreadable push or silence costs only its own newer 
   answers.set("/api/v5/public/open-interest", { code: "50011", msg: "Too Many Requests", data: [] });
   answers.set("/api/v2/mix/market/tickers", { code: "00000", msg: "success", data: [] });
   answers.set("/api/v3/global", {});
+  const binance = ["/fapi/v1/ticker/24hr", "/fapi/v1/premiumIndex"];
+  for (const path of binance) answers.set(path, []);
   await pass(15 * MINUTE);
   const refused = await read<Snapshot>("snapshot");
   assert.deepEqual(await venues(), ["Binance", "Bybit", "OKX", "Bitget"]);
@@ -76,6 +78,10 @@ test("one source's refusal, unreadable push or silence costs only its own newer 
   assert.match(refused.sources.okx!.error!, /50011/);
   assert.match(refused.sources.bitget!.error!, /no reading/);
   assert.match(refused.sources.global!.error!, /no reading/);
+  assert.equal(refused.coins.length, before.coins.length);
+  assert.equal(refused.coins[0]!.funding, before.coins[0]!.funding);
+  assert.match(refused.sources.quotes!.error!, /no reading/);
+  for (const path of ["/v5/market/tickers", "/api/v5/public/open-interest", "/api/v2/mix/market/tickers", ...binance]) answers.set(path, LISTED[path]);
 
   // #6960: a push that cannot be read is its source's error until the next one, never the end of the service.
   push("stream.bybit.com", { topic: "allLiquidation.BTCUSDT", data: [null] });
@@ -92,10 +98,13 @@ test("one source's refusal, unreadable push or silence costs only its own newer 
     await pass(60 * MINUTE);
     assert.ok(asked.slice(from).includes("/api/v5/public/liquidation-orders"), `hour ${hour}`);
   }
-  // A failing exchange's contract details are asked for again each round, the others' once an hour.
+  // #6966: an exchange whose contract details have never come is asked for them each round, the others once an hour; one
+  // whose details stop coming keeps its tickers going with the ones it has.
+  answers.delete("/api/v2/mix/market/contracts");
   const from = asked.length;
   await pass(60 * MINUTE);
   const count = (path: string) => asked.slice(from).filter((p) => p === path).length;
   assert.ok(count("/api/v4/futures/usdt/contracts") > 6);
   assert.ok(count("/api/v2/mix/market/contracts") <= 2);
+  assert.ok(count("/api/v2/mix/market/tickers") >= 10);
 });
