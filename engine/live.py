@@ -45,7 +45,7 @@ from engine.live_stop import BRAKE_MAX, ENDED_EVENTS, MODES
 from engine.live_source import source_for_run
 from engine.live_stop import begun_stop
 from engine import binance_ban, delisting, klines, live_absent, live_brake, live_held, live_settlement
-from engine.live_lifecycle import source_outcome, unsettled
+from engine.live_lifecycle import reported, source_outcome, unsettled
 from engine.live_node import build_node
 from engine.kline_events import KlineEvents, connect as kline_connect
 from engine.signals import SIGNALS, Signals
@@ -436,7 +436,7 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
     observation = keep(args.output, "final-account", final_snapshot)
     if not venue_flat(session, final_snapshot, observation):
         session.event("reconcile_stopped", mode=args.mode)
-    return 0
+    return 1 if session.mode == "held" and reported(session) else 0  # a stop in a hold ends the run
 
 
 

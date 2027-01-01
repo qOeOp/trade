@@ -403,6 +403,18 @@ class LiveViewTests(LiveViewFixture):
                           ("rewarming", None, False), ("warmup", None, False), ("rewarming", None, True),
                           ("restart_limited", None, False)])
 
+    def test_an_interruption_says_whether_its_own_start_reported_a_finding(self):
+        for end, found, gated in (("interrupted", 1, 0), ("interrupted", None, None), ("interrupted", 1, 1), ("rewarming", 2, 1),
+                                  (None, 1, 0), ("interrupted", 0, 0)):  # no end: killed once it had journalled its findings
+            self.native("preflight", mode="run")
+            self.native("resuming", held=False)
+            if found is not None:
+                self.native("source_findings", finding_count=found, entry_gate_findings=gated)
+            if end:
+                self.native(end)
+        told = [(index, row["event"]) for index, row in enumerate(views.run_view(self.root, self.run_id)["restarts"]) if row.get("finding")]
+        self.assertEqual(told, [(1, "interrupted"), (7, "rewarming"), (9, "resuming")])
+
     def test_a_start_that_only_finishes_a_begun_stop_says_so(self):
         self.native("preflight", mode="run")
         self.native("resuming", held=False)
