@@ -87,7 +87,7 @@ class MarksTests(unittest.TestCase):
     def test_a_kline_that_cannot_be_read_is_refused_and_never_kept(self):
         """#6953"""
         whole = [60_000, "1", "1", "1", "1", "1"]
-        for page in ([[60_000, "x", "1", "1", "1", "1"]], [whole[:3]], [None], [{}], [[0, *whole[1:]]]):
+        for page in ([[60_000, "x", "1", "1", "1", "1"]], [[60_000, "NaN", "1", "1", "1", "1"]], [[float("inf"), *whole[1:]]], [whole[:3]], [None], [{}], [[0, *whole[1:]]]):
             with self.subTest(page=page), patch.object(marks._PublicRead, "get", return_value=page) as read:
                 for _ in range(2):
                     self.assertEqual(refused(marks.minutes, "live", "BTCUSDT", 60_000, 120_000,

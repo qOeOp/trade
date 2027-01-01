@@ -8,6 +8,7 @@ glance, never the input of a check, an order or a record."""
 from __future__ import annotations
 
 from collections import OrderedDict
+import math
 import threading
 import time
 import urllib.request
@@ -83,13 +84,13 @@ def minutes(environment: str, symbol: str, start: int, end: int, now_ms=lambda: 
             raise LiveRefusal("LIVE_ACCOUNT_RESPONSE", "Binance did not list klines")
         try:
             page = [[int(opened), *map(float, (o, h, low, close, volume))] for opened, o, h, low, close, volume, *_ in rows]
-        except (TypeError, ValueError):
-            raise LiveRefusal("LIVE_ACCOUNT_RESPONSE", "Binance listed a kline that cannot be read") from None
+            if not all(row[0] >= at and all(map(math.isfinite, row)) for row in page):
+                raise ValueError
+        except (TypeError, ValueError, OverflowError):
+            raise LiveRefusal("LIVE_ACCOUNT_RESPONSE", "Binance listed a kline that cannot be read or was not asked for") from None
         found += page
         if len(rows) < limit:
             break
-        if page[-1][0] < at:
-            raise LiveRefusal("LIVE_ACCOUNT_RESPONSE", "Binance listed klines older than were asked for")
         at = int(page[-1][0]) + MINUTE_MS
     if done:
         with _kept_lock:

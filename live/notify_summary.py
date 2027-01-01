@@ -53,7 +53,7 @@ def _section(facts: list[dict], day: str, environment: str) -> str:
         if (run.get("host") or {}).get("state") in runs.ENDED:
             continue  # an ended run's flat end is proven; its events are not positions now
         if _unread(run):
-            journal = _evidence(run, "native").get("state")
+            journal = evidence(run, "native").get("state")
             writing = journal == "changed" or journal == "missing" and (run.get("host") or {}).get("state") == "running"
             open_rows.append(f"{run['run_id']} " + ("not known yet, its events were being written" if writing else
                                                     "unknown, its events cannot be read") + ": check Binance")
@@ -69,7 +69,7 @@ def _section(facts: list[dict], day: str, environment: str) -> str:
     return "\n".join(lines)
 
 
-def _evidence(run: dict, source: str) -> dict:
+def evidence(run: dict, source: str) -> dict:
     """How views.observed read one of the run's records: its state and its latest row's time."""
     return next((row for row in run.get("evidence") or [] if row["source"] == source), {})
 
@@ -78,9 +78,9 @@ def _ended_unread(run: dict, day: str) -> bool:
     """Whether the run traded, ended flat and may have filled on `day`, while its journal could not be read: it was
     archived, the last thing its lifecycle records, no earlier than that day, or is not archived yet."""
     host = (run.get("host") or {}).get("state")  # None beside a damaged journal: views.observed then asks no host
-    last = timestamp(_evidence(run, "lifecycle").get("observed_ns"))
+    last = timestamp(evidence(run, "lifecycle").get("observed_ns"))
     return (run.get("daily_fills") is None
-            and (host in runs.FLAT.values() or host is None and _evidence(run, "native").get("state") not in {None, "missing"})
+            and (host in runs.FLAT.values() or host is None and evidence(run, "native").get("state") not in {None, "missing"})
             and ((run.get("custody") or {}).get("archived") is not True
                  or last is None or native_reports.utc_day(last) >= day))
 
@@ -102,5 +102,5 @@ def active(run: dict, day: str) -> bool:
     times += [timestamp(row.get("observed_ns")) for row in run.get("restarts") or []]
     times.append(timestamp((run.get("terminal") or {}).get("observed_ns")))
     if _ended_unread(run, day):  # its lifecycle's last row, its archive, tells the day it ended
-        times.append(timestamp(_evidence(run, "lifecycle").get("observed_ns")))
+        times.append(timestamp(evidence(run, "lifecycle").get("observed_ns")))
     return day in (run.get("daily_fills") or {}) or any(type(ns) is int and native_reports.utc_day(ns) == day for ns in times)

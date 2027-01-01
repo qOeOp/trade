@@ -173,8 +173,8 @@ def _require_idle(root: Path, environment: str, *, credential_ref: str | None = 
 
 def _require_known(root: Path) -> list[Run]:
     """Every retained run, they and the account slot read whole: a new effect never proceeds beside unknown ownership."""
+    retained = _runs(root)
     try:
-        retained = _runs(root)
         active = runs.active_run(root)
         if active is not None and active not in {item[0] for item in retained}:
             raise ValueError
