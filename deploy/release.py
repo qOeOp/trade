@@ -222,6 +222,9 @@ class Release:
             except LiveBusy as busy:
                 print(f"{busy}; the release waits until Live is idle", flush=True)
                 return None
+            except HostCondition as condition:
+                self.wait(sha, condition)
+                return None
         image = target["image"]
         paper = self.paper()
         paper_plan = None

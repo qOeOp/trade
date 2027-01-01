@@ -21,7 +21,7 @@ from deploy.release import Release, failure_summary
 from deploy.release_host import PULL_TIMEOUT_SECONDS, PULL_WAIT_SECONDS, RELEASE_MEMORY_MIB
 from deploy.release_host import FRONTEND, RUNTIME_REF, SERVICE_REF, SOURCE, WEB, Config
 from deploy.web_host import WebHost
-from deploy.refusals import DockerFailure, ReleaseRefusal
+from deploy.refusals import DockerFailure, HostCondition, ReleaseRefusal
 from tests.deploy._fakes import (A, B, C, OWNER, PAIR, RUNTIME, SERVICE, TARGET, Crash, PairHost, PairLive,
                                  paper_release)
 
@@ -252,6 +252,13 @@ class PairedReleaseTests(unittest.TestCase):
         self.release.apply(PAIR)
         self.assertEqual((self.host.disk, self.live.created), (WEB + A, []))
         self.assertFalse(self.release.failed.exists())
+        self.assertEqual(self.release.waits, {})  # told in the journal alone (deploy/remote/README.md)
+
+    def test_a_host_without_lives_directory_waits_with_that_reason(self):
+        with patch.object(self.live, "common", side_effect=HostCondition("x", "Live's market directory missing")):
+            self.release.apply(PAIR)
+        self.assertEqual((self.host.disk, self.release.failed.exists()), (WEB + A, False))
+        self.assertEqual(list(self.release.waits), [f"wait:host:{B}:Live's market directory missing"])
 
     def test_a_changed_market_directory_pairs_a_new_control_once_live_is_idle(self):
         self.live.configs[WEB + A] = {**self.live.facts(), "market_root": "/earlier/market"}
@@ -327,8 +334,10 @@ class LiveHostBoundaryTests(unittest.TestCase):
         self.assertEqual(self.live.snapshot(WEB + B)["format"], CONTROL, "the old control keeps its inputs")
         passphrase = self.base / "passphrase"
         with patch("deploy.live_host.PASSPHRASE_DIR", passphrase):
-            with self.assertRaisesRegex(RuntimeError, "install-exec.sh"):
+            with self.assertRaisesRegex(HostCondition, "install-exec.sh"):
                 self.live.common(WEB + C)
+            with self.assertRaises(HostCondition), self.live.barrier(WEB + C, SERVICE, idle=True):  # no busy Live (#6984)
+                pass
             passphrase.mkdir(mode=0o700)
             mounts = self.live.common(WEB + C)
         self.assertIn(f"type=bind,src={passphrase},dst={PASSPHRASE_MOUNT},readonly", mounts)
