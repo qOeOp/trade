@@ -17,7 +17,7 @@ import urllib.parse
 from pathlib import Path
 
 import numpy as np
-from nautilus_trader.model import Bar, BarType, NautilusDataType, Price, Quantity
+from nautilus_trader.model import Bar, BarType, InstrumentId, NautilusDataType, Price, Quantity
 from nautilus_trader.persistence import ParquetDataCatalog
 
 from decimal import Decimal
@@ -759,44 +759,82 @@ class FetchTests(unittest.TestCase):
         actor.on_bar(closing(at + 2 * minute)[0])
         self.assertEqual(source._warming_failed.call_args.args[0], "WARMUP_NOT_ADJACENT")
 
+    def test_the_limit_leaves_time_for_what_the_source_subscribes_once_started(self):
+        """#6705: T + 55 s, but T + 45 s when the first live minute ends an hour (a settlement, which Paper hears only
+        once started) or a declared longer kline is not held, as one that closes at T, or the node started too late for all."""
+        self.addCleanup(history.clear)
+        minute, hour = 60_000 * NS, 1_767_225_600_000 * NS
+        declared = (("1-MINUTE", 2), ("5-MINUTE", 3))
+        for name, at, held, limit in (("late", hour + 7 * minute, None, 45), ("held", hour + 7 * minute, True, 55),
+                                      ("not held", hour + 7 * minute, False, 45), ("closes at T", hour + 5 * minute, True, 45),
+                                      ("closes at T + 1 min", hour + 4 * minute, True, 55), ("hour", hour + 59 * minute, True, 45)):
+            with self.subTest(name):
+                history.clear()
+                actor, source = warmup_venue.WarmupActor(), warmup_venue.Warming()
+                warmup_venue.Warming._warming_setup(source, "R1-BTCUSDT", IID, at, declared, 0, mock.Mock())
+                source._warming_state = lambda: history.STATES["R1-BTCUSDT"]  # type: ignore[method-assign]
+                with mock.patch.object(actor, "subscribe_bars"), mock.patch.object(actor, "subscribe_mark_prices") as marks:
+                    if held is not None:
+                        actor.hold(IID, at, declared[:1 + held])
+                        marks.assert_called_once_with(IID)
+                self.assertEqual(source._warming_limit(), limit * history.SECOND_NS)
+
+    def test_the_first_live_bar_refuses_what_is_still_warming(self):
+        """#6705: the bar decides, before the limit too, as on a clock behind Binance's; one closing at T does not,
+        and an instance that has warmed is left alone. A longer kline closing with the first minute counts as well."""
+        minute = 60_000 * NS
+        at = 1_767_225_600_000 * NS + 59 * minute
+        for period in ("1-MINUTE", "1-HOUR"):
+            with self.subTest(period):
+                self.addCleanup(history.clear)
+                actor, sources = warmup_venue.WarmupActor(), {}
+                for name in ("BTC", "ETH"):
+                    sources[name] = source = warmup_venue.Warming()
+                    iid, sid = InstrumentId.from_str(f"{name}USDT-PERP.BINANCE"), f"R1-{name}"
+                    warmup_venue.Warming._warming_setup(source, sid, iid, at, (("1-MINUTE", 2),), 0, mock.Mock())
+                    source._warming_state = functools.partial(history.STATES.get, sid)  # type: ignore[method-assign]
+                    source._warming_failed = mock.Mock()  # type: ignore[method-assign]
+                    with mock.patch.object(actor, "subscribe_bars"):
+                        actor.follow(source, iid, at)
+                history.STATES["R1-BTC"]["done"] = True
+
+                def closing(end, period="1-MINUTE"):
+                    return Bar(BarType.from_str(f"BTCUSDT-PERP.BINANCE-{period}-LAST-EXTERNAL"),
+                               *(Price.from_str("1.00"),) * 4, Quantity.from_str("1.000"), end - NS, end - NS)
+                actor.on_bar(closing(at))
+                sources["ETH"]._warming_failed.assert_not_called()
+                actor.on_bar(closing(at + minute, period))
+                actor.on_bar(closing(at + minute))
+                sources["BTC"]._warming_failed.assert_not_called()
+                [refused] = sources["ETH"]._warming_failed.call_args_list
+                self.assertEqual(refused.args[0], "WARMUP_TIMEOUT")
+                self.assertIn("had not completed when the first live bar came after", refused.args[1])
+                history.clear()
+
     def test_longer_klines_are_subscribed_before_t_and_handed_to_the_source(self):
-        """#6807: the declared klines that close no sooner than T + 1 min are subscribed at prime time and held until the
-        source has started; one closing at T is left to the source, and none is taken for the first live minute."""
+        """#6807: the declared klines that close no sooner than T + 1 min are subscribed at prime time; one closing at
+        T is left to the source, and none is taken for the first live minute."""
         self.addCleanup(history.clear)
         minute = 60_000 * NS
         at = 1_767_225_600_000 * NS + 15 * minute + 4 * minute
         kinds = [BarType.from_str(f"{IID}-{period}-LAST-EXTERNAL") for period in ("5-MINUTE", "1-HOUR")]
         declared = (("1-MINUTE", 2), ("5-MINUTE", 3), ("1-HOUR", 2))
         actor, source = warmup_venue.WarmupActor(), mock.Mock()
-        with mock.patch.object(actor, "subscribe_bars") as subscribe, mock.patch.object(actor, "unsubscribe_bars") as leave:
+        with mock.patch.object(actor, "subscribe_bars") as subscribe, mock.patch.object(actor, "subscribe_mark_prices"):
             actor.hold(IID, at, declared)
             self.assertEqual([call.args[0] for call in subscribe.call_args_list], kinds)
             actor.follow(source, IID, at)
             actor.on_bar(Bar(kinds[0], *(Price.from_str("1.00"),) * 4, Quantity.from_str("1.000"), at + minute - NS, at + minute))
             self.assertEqual(actor.following[str(IID)][0], at)  # the first live minute is still to come
-            leave.assert_not_called()
-            for _ in range(2):  # once
-                actor.release(IID)
-                self.assertEqual([call.args[0] for call in leave.call_args_list], kinds)
             subscribe.reset_mock()
+            actor.holding.clear()
             actor.hold(IID, at + minute, declared)  # T closes a five-minute kline, not an hourly one
             self.assertEqual([call.args[0] for call in subscribe.call_args_list], kinds[1:])
             subscribe.reset_mock()
-            actor.release(IID)
+            actor.holding.clear()
             with mock.patch.object(warmup_venue, "STREAMS", 1):  # one free: the minutes' own are not taken
                 actor.hold(IID, at, declared)
             self.assertEqual([call.args[0] for call in subscribe.call_args_list], kinds[:1])
-
-    def test_a_source_starts_before_the_warm_up_leaves_its_klines(self):
-        """Left before, a stream would end and begin again (rc7 counts its subscribers)."""
-        self.addCleanup(history.clear)
-        source, order = warmup_venue.Warming(), []
-        warmup_venue.Warming._warming_setup(source, "R1-BTCUSDT", IID, 0, (("5-MINUTE", 2),), 0, mock.Mock())
-        source._warming_state = lambda: history.STATES["R1-BTCUSDT"]  # type: ignore[method-assign]
-        with (mock.patch.object(history.Warming, "_warming_begin", lambda _: order.append("start")),
-              mock.patch.object(history, "ACTORS", [mock.Mock(release=lambda iid: order.append(iid))])):
-            source._warming_begin()
-        self.assertEqual(order, ["start", IID])
 
     def test_the_read_at_t_waits_for_its_contracts_prime(self):
         """A node started after T - 45 s primes at once: the read at T + 15 s must not write the Catalog beside it."""
@@ -815,7 +853,7 @@ class FetchTests(unittest.TestCase):
         instrument = SimpleNamespace(price_precision=1, size_precision=3)
         cache = SimpleNamespace(__get__=lambda *_: SimpleNamespace(instrument=lambda _: instrument))
         with (mock.patch.object(warmup_venue, "Strategy", SimpleNamespace(cache=cache)),
-              mock.patch.object(history, "ACTORS", [mock.Mock()])):
+              mock.patch.object(history, "ACTORS", [mock.Mock(holding={})])):
             source._warming_go()
         with self.assertRaises(concurrent.futures.TimeoutError):  # held by the prime
             state["thread"].result(0.2)
@@ -918,7 +956,7 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(asked[-1], "E")
 
     def test_a_failed_read_is_tried_again_on_an_alert_until_the_deadline(self):
-        """A network failure is read again RETRY_NS later, never past T + DEADLINE_NS, and what a read is followed by runs on
+        """A network failure is read again RETRY_NS later, never past the limit, and what a read is followed by runs on
         the node's thread (WarmupActor.follow_reads)."""
         self.addCleanup(history.clear)
         at, now = 1_767_225_600_000 * NS, [0]
@@ -939,7 +977,8 @@ class FetchTests(unittest.TestCase):
                                                         source._warming_again)
         source._warming_again()
         state["thread"].exception(READ_WAIT_S)
-        now[0] = at + warmup_venue.DEADLINE_NS - warmup_venue.RETRY_NS
+        minute_limit = source._warming_limit()
+        now[0] = at + minute_limit - warmup_venue.RETRY_NS
         with mock.patch.object(warmup_venue.WarmupActor, "clock", new_callable=mock.PropertyMock, create=True) as own:
             while not state["done"]:  # the future's callback may still be on its way
                 actor.follow_reads()

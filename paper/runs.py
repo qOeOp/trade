@@ -49,7 +49,7 @@ from paper.memory import (BUDGET_DEFAULT, EGRESS_MEMORY, budget, live_reserve, m
 from paper.recovery import PREPARING, bind, bound_terms, identity as recovery_identity, launched, operation, require_held, serialized
 
 
-# A runner's CPU limit, not a reservation: CPU is not admitted. A pool's warm-up must finish within 45 s of T; with 0.5
+# A runner's CPU limit, not a reservation: CPU is not admitted. A pool's warm-up must finish within 45 or 55 s of T; with 0.5
 # CPU the release host (Skylake vCPUs, single-threaded Python about 7 times slower than the Mac) finished none of 209
 # contracts (#4143), so a runner gets at least RUNNER_CPUS (every core of a smaller host). Where the host can be read,
 # its share of the host's cores less one for the services, among the Paper and Live runners running with it.
