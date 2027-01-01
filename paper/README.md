@@ -74,7 +74,7 @@ then count as after any lost connection.
 | a pause that cannot publish its checkpoint (a source timer, an entry waiting for its terms read, an order no checkpoint can restore, of a source with the protocol, an order's event that came after it had stopped, sources not started yet) | journals why (`PAPER_RECOVERY_UNAVAILABLE`); sealed |
 | the disk refuses a write of the journal, `state.json`, the recovery marker or the failure receipts | the run stops instead of trading unrecorded (`PAPER_JOURNAL_WRITE_FAILED`, exit status 3); sealed, it cannot resume. The journal ends at the gap |
 | the runner's Redis cache exited, or 5 PINGs in a row went unanswered over at least 30 seconds | `PAPER_CACHE_UNAVAILABLE`: working orders canceled, positions left open; sealed |
-| an exception in the runner's own recording or its one-second check | `PAPER_RECORDER_FAILED`, with its receipt in `runtime_failures.jsonl`: working orders canceled, positions left open; sealed |
+| an exception in the runner's own recording or its one-second check | `PAPER_RECORDER_FAILED`, with its receipt in `runtime_failures.jsonl`: working orders canceled, positions left open; sealed. One that comes while a run pauses leaves the receipt alone, so the pause cannot publish its checkpoint and is sealed |
 | a kill at the memory limit | `OUT_OF_MEMORY`; sealed, not resumed |
 | any other interruption before its summary (a killed runner, a host crash) | the daemon resumes it from a clean checkpoint, else seals it |
 | a held run is flat | `HELD_FLAT`, an ordinary end; sealed |

@@ -677,12 +677,24 @@ class RecorderGuardTests(unittest.TestCase):
                 self.assertEqual([receipt["stage"] for receipt in strategy_runtime.FAILURES], [f"recorder:{name}"])
         self.handle.stop.assert_not_called()  # the timer runs the stop sequence
 
-    def test_a_stop_sequence_that_fails_stops_the_node_once(self):
-        with mock.patch.object(paper_journal, "flush", side_effect=RuntimeError("boom")):
+    def test_a_stop_sequence_that_fails_cancels_first_and_stops_the_node_once_the_cancels_had_their_time(self):
+        now = [100.0]
+        with mock.patch.object(paper_journal, "flush", side_effect=RuntimeError("boom")), \
+                mock.patch.object(paper_recorder.time, "monotonic", lambda: now[0]), \
+                mock.patch.object(paper_recorder.Recorder, "cache", mock.Mock(positions_open=list, orders_open=list, orders=list)), \
+                mock.patch.object(paper_journal, "journal") as journal, mock.patch.object(self.recorder, "_cancel_all") as cancel:
+            self.recorder.on_stop_timer(None)
+            cancel.assert_not_called()  # the stop is asked for; the next tick runs it
+            self.recorder.on_stop_timer(None)
+            cancel.assert_called_once_with()
+            self.assertEqual(journal.call_args.args, ("stop_requested",))
+            now[0] += paper_recorder.STOP_CANCEL_SECONDS - 1
             self.recorder.on_stop_timer(None)
             self.handle.stop.assert_not_called()
+            now[0] += 1
             self.recorder.on_stop_timer(None)
             self.recorder.on_stop_timer(None)
+            cancel.assert_called_once_with()
         self.handle.stop.assert_called_once_with()
         self.assertEqual(paper_journal.STOP_REASON, ["PAPER_RECORDER_FAILED"])
 

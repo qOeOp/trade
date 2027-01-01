@@ -209,6 +209,8 @@ class RecorderFaultTests(unittest.TestCase):
             [receipt] = [json.loads(line) for line in (run.output / "runtime_failures.jsonl").read_text().splitlines()]
             self.assertEqual(receipt["message"], f"injected in {method}")
             self.assertEqual(len(summary["positions_at_stop"]), 2)  # as any stop of Paper: left open
+            self.assertEqual([line["reason"] for line in run.lines("stop_requested")], ["PAPER_RECORDER_FAILED"])
+            self.assertEqual(len(run.lines("order", type="OrderCanceled")), 3)  # both stops and the resting entry
             return run
 
     def test_a_data_callback_that_fails_stops_the_run_with_a_receipt(self):

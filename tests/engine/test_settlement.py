@@ -187,6 +187,17 @@ class SettlementTests(unittest.TestCase):
         self.assertFalse(self.of.busy)
         self.assertEqual(self.delist(), {}, "settled once")
 
+    def test_a_trade_whose_write_redis_answers_late_still_closes_the_position_and_is_sent_once(self):
+        def late(made, trade, now):
+            self.publish(made, trade, now)
+            raise TimeoutError("timed out")
+        self.cache.resting = []
+        self.of.publish = late
+        self.delist()
+        self.tick(3)
+        self.hear()
+        self.assertEqual((len(self.published), self.closed), (1, [("P-1", Decimal("75321.13"))]))
+
     def test_a_fill_at_another_price_than_the_checked_one_is_named(self):
         self.cache.resting = []
         self.delist()

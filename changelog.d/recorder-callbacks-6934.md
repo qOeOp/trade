@@ -1,2 +1,3 @@
 - Fixed — Paper: an exception in the runner's own recording, or in its one-second check, stops the run as `PAPER_RECORDER_FAILED` and leaves a receipt. Before, Nautilus logged it and the run went on with its journal incomplete; one that came every second also kept `paper stop` from ending the run (#6934).
 - Fixed — Live: a run that fails to take up a lost connection ends as `observer_failure`, with entries withdrawn and the positions' stops left at Binance. Before, it went on with entries open (#6934).
+- Fixed — Paper: a slow answer of the run's Redis child while it hands over a delisted contract's settlement trade no longer loses that trade: the positions close when it comes (#6934).

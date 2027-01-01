@@ -76,9 +76,8 @@ def guarded(callback):
             strategy_runtime.execution_failure(f"recorder:{callback.__name__}", exc, self)
             stopping = paper_journal.STOP.is_set()
             paper_journal.request_stop(RECORDER_FAILED)
-            if stopping and callback.__name__ == "on_stop_timer" and self.handle is not None:
-                self.handle.stop()  # the stop sequence itself failed: nothing else would stop the node
-                self.handle = None
+            if stopping and callback.__name__ == "on_stop_timer":
+                self._stop_failed()
     return call
 
 
@@ -354,15 +353,7 @@ class Recorder(DataActor):
             return
         open_orders = self.cache.orders_open()
         if self.stopping_since is None:
-            self.stopping_since = time.monotonic()
-            # A source without the protocol is held only with a position whose working orders a checkpoint can
-            # hold (in flight ones are waited for); otherwise it cancels and ends as before.
-            session.holding = bool(self.cache.positions_open()) and not any(
-                unrestorable(order) and not in_flight(order) for order in unclosed(self.cache, {}))
-            reason = paper_journal.STOP_REASON[0] if paper_journal.STOP_REASON else None
-            paper_journal.journal("stop_requested", reason=reason, open_orders=len(open_orders))
-            if not paper_journal.pausing():
-                self._cancel_all()
+            self._begin_stop()
             return
         if session.holding and not session.supported and not self.cache.positions_open():
             # The held pause's last position closed while it waited for the orders in flight: nothing is left to hold
@@ -388,6 +379,29 @@ class Recorder(DataActor):
         paper_journal.journal("stopping", open_orders=len(open_orders))
         self.handle.stop()
         self.handle = None
+
+    def _begin_stop(self) -> None:
+        session, self.stopping_since = paper_journal.SESSION, time.monotonic()
+        # A source without the protocol is held only with a position whose working orders a checkpoint can
+        # hold (in flight ones are waited for); otherwise it cancels and ends as before.
+        session.holding = bool(self.cache.positions_open()) and not any(
+            unrestorable(order) and not in_flight(order) for order in unclosed(self.cache, {}))
+        reason = paper_journal.STOP_REASON[0] if paper_journal.STOP_REASON else None
+        paper_journal.journal("stop_requested", reason=reason, open_orders=len(self.cache.orders_open()))
+        if not paper_journal.pausing():
+            self._cancel_all()
+
+    def _stop_failed(self) -> None:
+        """A tick of the stop sequence raised (`guarded`). The stop begins all the same, and a later tick goes on with it; while
+        every tick fails, nothing else would stop the node, so it stops once the cancels have had their time."""
+        if self.stopping_since is None:
+            try:
+                self._begin_stop()
+            except Exception as exc:
+                strategy_runtime.execution_failure("recorder:begin_stop", exc, self)
+        elif self.handle is not None and time.monotonic() - self.stopping_since >= STOP_CANCEL_SECONDS:
+            self.handle.stop()
+            self.handle = None
 
     def _cancel_all(self) -> None:
         for iid in strategy_runtime.STRATEGIES:

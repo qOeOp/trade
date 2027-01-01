@@ -18,6 +18,7 @@ waits for the end (STOP_CANCEL_SECONDS at most) and a run killed there is not re
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from contextlib import suppress
 from dataclasses import dataclass, field
 import functools
 from http.client import HTTPException
@@ -292,9 +293,10 @@ class Settlements:
             if made.price_precision > instrument.price_precision:  # Nautilus's cache keeps the contract's own decimals
                 return self._unsettled(iid, when, f"{price} has more decimals than Nautilus takes of it")
             item.sent = price
-            self.publish(made, {**item.found["print"], "price": price, "size":
-                                f"{Decimal(item.found['print']['size']):.{instrument.size_precision}f}"}, now)
-            item.since = now
+            item.since = now  # before the trade: `heard` knows it by this, also one whose write was answered late
+            with suppress(OSError):  # a slow answer of the Redis child; a trade that never comes ends at APPLY_NS above
+                self.publish(made, {**item.found["print"], "price": price, "size":
+                                    f"{Decimal(item.found['print']['size']):.{instrument.size_precision}f}"}, now)
         return None
 
     def _settled(self, iid: str, when: int, item: Closing, fills: list[str], now: int) -> None:
