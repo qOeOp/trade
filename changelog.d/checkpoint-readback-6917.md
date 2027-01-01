@@ -1,0 +1,1 @@
+- A Paper checkpoint holds the run up for about half as long once a day's fills have filled its account: every stored account state is still compared, by a faster native text (#6917).
