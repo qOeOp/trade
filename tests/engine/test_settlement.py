@@ -160,6 +160,11 @@ class SettlementTests(unittest.TestCase):
         sent = [(call.args[call.args.index("type") + 1], json.loads(call.args[-1]).get("ts_event")) for call in command.call_args_list]
         self.assertEqual(sent, [("TradeTick", 99), ("InstrumentAny", None), ("TradeTick", 100)])
 
+    def test_a_write_redis_answers_late_stops_none_of_the_others(self):
+        with mock.patch.object(settlement.redis_child, "command", side_effect=TimeoutError("timed out")) as command:
+            settlement.publish(1, CONTRACT, settlement.infer(AT, PRINTED, index(), LATER)["print"], 100)
+        self.assertEqual(command.call_count, 3)
+
     def test_the_orders_end_first_then_the_trade_then_the_closing_order_and_one_settlement_is_journalled(self):
         self.assertEqual(self.delist(), {IID: AT * NS})
         self.assertEqual(self.delist(), {}, "handed once")
@@ -186,17 +191,6 @@ class SettlementTests(unittest.TestCase):
                          ("settlement", "75321.13", True, AT * NS, ["EXPIRATION-PAPER-P-1"], False))
         self.assertFalse(self.of.busy)
         self.assertEqual(self.delist(), {}, "settled once")
-
-    def test_a_trade_whose_write_redis_answers_late_still_closes_the_position_and_is_sent_once(self):
-        def late(made, trade, now):
-            self.publish(made, trade, now)
-            raise TimeoutError("timed out")
-        self.cache.resting = []
-        self.of.publish = late
-        self.delist()
-        self.tick(3)
-        self.hear()
-        self.assertEqual((len(self.published), self.closed), (1, [("P-1", Decimal("75321.13"))]))
 
     def test_a_fill_at_another_price_than_the_checked_one_is_named(self):
         self.cache.resting = []
