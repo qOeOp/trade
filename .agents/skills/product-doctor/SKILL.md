@@ -35,8 +35,8 @@ checks of fixes to its findings: [change-check.md](references/change-check.md).
 ## Themed audit
 
 An overall audit takes one theme, chosen and scoped by [themed-audit.md](references/themed-audit.md), then runs the
-Full audit steps on its declared objects alone; step 1's "every line" and step 5 (slimming and architecture aside) belong to a full
-audit. A full one runs when the user names it or before a new version line.
+Full audit steps on its declared objects alone; step 1's "every line" and step 5 (slimming and
+architecture aside) belong to a full audit. A full one runs when the user names it or before a new version line.
 
 ## Full audit
 
@@ -65,8 +65,8 @@ audit. A full one runs when the user names it or before a new version line.
    who calls it and whether normal use reaches the trigger; then whether a README, docstring, `docs/plans/` file or
    test states it on purpose (not enough alone against a step 5 claim); then a run of its own (code's behaviour
    through `doctor.py probe --refutes`, a removal or count by `doctor.py run` under the claim's subject). Confirmed, by design (cite where; not when its stated reason no longer
-   holds or is to work around another defect: that is confirmed), false, duplicate or undecided; reading alone leaves code's behaviour undecided. Confirmed reaches an
-   issue; report its count and the overturned ones.
+   holds or is to work around another defect: that is confirmed), false, duplicate or undecided; reading alone leaves
+   code's behaviour undecided. Confirmed reaches an issue; report its count and the overturned ones.
 7. **Remedy.** In order, saying why each earlier one does not fit: none; restate the mechanism so special cases
    merge; remove; add, only for a wrong output, a trust boundary or recurrence. Net mechanisms, rules and words must
    be stated. An issue calls a code remedy unverified unless it ran on a scratch copy, where the callers, retries
