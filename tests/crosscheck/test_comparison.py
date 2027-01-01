@@ -673,6 +673,92 @@ class Attribution(unittest.TestCase):
         both = [*entry(*two), *stop("a", 2, "1", 20), *stop("b", 21, "4")]
         self.assertEqual(compared(both, both, venue_fills=True)["groups"][0]["class"], "same")
 
+    def test_a_fill_at_another_price_hides_no_decision_of_another_contract_sized_from_the_same_account(self):
+        """#6908: the other contract's entry differs in size, by what that price left in the account, before it differs in a decision."""
+        def other(events):
+            return [{**event, "instrument_id": "ETHUSDT-PERP.BINANCE"} for event in events]
+        first = [bracket(name, close_of(1), close_of(1), name, px=px) for name, px in (("p", "100.5"), ("r", "100.0"))]
+        first[0][0]["price"] = "100.0"
+        more = other(bracket("x", close_of(20), close_of(20), "x"))
+        terms = {symbol: {"size_increment": "0.001"} for symbol in ("BTCUSDT", "ETHUSDT")}
+        for qty, causes_, by_hand in (("1.01", ["unexplained"] * 3, 0), ("1.05", ["unexplained"] * 3, 1), ("2", ["unexplained", "unexplained", "consequence"], 0)):
+            run = [*first[0], *other(bracket("q", close_of(5), close_of(5), "q", qty=qty)), *more]
+            replay = [*first[1], *other(bracket("s", close_of(5), close_of(5), "s"))]
+            result = compared(run, replay, terms=terms)
+            self.assertEqual(([group["cause"] for group in result["groups"]], result["summary"]["by_hand"]), (causes_, by_hand))
+        # Without the size increment no size is explained: the difference has its own cause.
+        later = bracket("B", close_of(25), close_of(26), "P2", qty="1.001"), bracket("b", close_of(25), close_of(26), "p2")
+        for given, cause in ((terms, "consequence"), ({}, "unexplained")):
+            groups = compared([*first[0], *later[0]], [*first[1], *later[1]], terms=given)["groups"]
+            self.assertEqual([group["cause"] for group in groups], ["unexplained", cause])
+
+    def test_an_exit_set_from_its_entrys_fill_follows_it_and_hides_no_later_decision(self):
+        """#6944: an entry filled at another price moves the stop a source sets from it, in price or in proportion."""
+        def trade(name, i, fill, stop, hit=True, at=None):
+            entry, filled, *_ = bracket(name, close_of(i), close_of(i), name, px="100.0")
+            sent = {**entry, "client_order_id": name + "-S", "order_side": "SELL", "order_type": "STOP_MARKET", "price": None,
+                    "trigger_price": stop, "reduce_only": True, "tags": ["STOP_LOSS"]}
+            done = {**filled, "client_order_id": name + "-S", "order_side": "SELL", "last_px": stop, "ts_event": close_of(at or i + 2)}
+            return [entry, {**filled, "last_px": fill}, sent, *([done] if hit else [])]
+        alone = trade("z", 20, "100.0", "95.0")
+        given = trade("r", 5, "100.0", "95.0")
+        for name, mine, stage, causes_, by_hand in (
+                ("as far from the fill", trade("p", 5, "100.4", "95.4"), "fill", ["unexplained", "unexplained"], 0),
+                ("the same share of it", trade("p", 5, "100.4", "95.38"), "fill", ["unexplained", "unexplained"], 0),
+                ("three times as far", trade("p", 5, "100.4", "96.2"), "fill", ["unexplained", "unexplained"], 1),
+                ("further than any target", trade("p", 5, "100.4", "98.0"), "decision", ["unexplained", "consequence"], 0),
+                ("another stop, the same fill", trade("p", 5, "100.0", "95.4"), "decision", ["unexplained", "consequence"], 0),
+                ("hit on one side alone", trade("p", 5, "100.4", "95.4", hit=False), "fill", ["unexplained", "consequence"], 1),
+                ("the same stop hit on one side alone", trade("p", 5, "100.4", "95.0", hit=False), "fill", ["unexplained", "consequence"], 0)):
+            with self.subTest(name):
+                result = compared([*mine, *alone], given, terms={"BTCUSDT": {"size_increment": "0.001", "price_increment": "0.01"}})
+                self.assertEqual((result["groups"][0]["stage"], [group["cause"] for group in result["groups"]], result["summary"]["by_hand"]),
+                                 (stage, causes_, by_hand))
+        # Its stop untouched on both sides: an exit the run alone decided is told.
+        closed = [*trade("p", 5, "100.4", "95.4", hit=False), order("p-X", "EXIT", "SELL", close_of(9), price="99.0")]
+        result = compared(closed, trade("r", 5, "100.0", "95.0", hit=False), terms={"BTCUSDT": {"price_increment": "0.01"}})
+        self.assertEqual((result["groups"][0]["stage"], result["summary"]["by_hand"]), ("decision", 0))
+
+    def test_what_follows_a_fill_at_another_price_by_its_part_its_trail_or_its_funding(self):
+        """#6944: after it, an entry filled in part takes its exits with it, a trail its offset, unbooked funding a size; nothing else."""
+        terms = {"BTCUSDT": {"size_increment": "0.001", "price_increment": "0.01"}}
+        first, given = ([{**event, "price": "100.0"} if event["type"] == "OrderInitialized" else event for event in bracket(name, close_of(1), close_of(1), name, px=px)]
+                        for name, px in (("a", "100.5"), ("b", "100.0")))
+
+        def trade(name, filled="1", stop="95.0", qty=None, px="100.0", offset=None, size="1"):
+            sent = order(name + "-S", "STOP_LOSS", "SELL", close_of(20), qty or filled, kind="TRAILING_STOP_MARKET" if offset else "STOP_MARKET", price=None, trigger=stop)
+            return [order(name + "-E", "ENTRY", "BUY", close_of(20), size), fill(name + "-E", close_of(20), px, filled, "BUY", name),
+                    sent | ({"activation_price": "95.0", "trailing_offset": offset, "trailing_offset_type": "PRICE"} if offset else {})]
+        cost = [{"settlement_ns": close_of(10), "funding": Decimal("-20")}]
+        for name, run, replay, unbooked, cause, by_hand in (
+                ("filled in part, its stop for that", trade("p", "0.9"), trade("r"), (), "consequence", 1),
+                ("filled in part and a step larger", trade("p", "0.6", size="1.001"), trade("r"), (), "consequence", 1),
+                ("filled in part and twice as large", trade("p", "0.6", size="2"), trade("r"), (), "unexplained", 0),
+                ("filled in part, its stop for less", trade("p", "0.9", qty="0.5"), trade("r"), (), "unexplained", 0),
+                ("filled in part, another stop", trade("p", "0.9", stop="80.0"), trade("r"), (), "unexplained", 0),
+                ("filled in part, closed by the run alone", [*trade("p", "0.9"), order("p-X", "EXIT", "SELL", close_of(25), "0.9")], trade("r"), (), "unexplained", 0),
+                ("a trail of 2% of its fill", trade("p", px="100.5", offset="2.01"), trade("r", offset="2.00"), (), "consequence", 0),
+                ("another trail", trade("p", px="100.5", offset="2.50"), trade("r", offset="2.00"), (), "unexplained", 0),
+                ("a size unbooked funding moves", trade("p", "1.5", size="1.5"), trade("r"), cost, "consequence", 0),
+                ("the same without it", trade("p", "1.5", size="1.5"), trade("r"), (), "unexplained", 0)):
+            with self.subTest(name):
+                group = compared([*first, *run], [*given, *replay], terms=terms, unbooked=unbooked)["groups"][1]
+                self.assertEqual((group["cause"], int(group.get("by_hand", False))), (cause, by_hand))
+        # A first group filled in part whose stop is smaller for it still differs in a decision.
+        self.assertEqual(compared(trade("p", "0.9"), trade("r"), terms=terms)["groups"][0]["stage"], "decision")
+
+    def test_what_follows_a_bars_other_price_is_still_asked_of_the_bars(self):
+        """#6944: the trades between that only fill at another price do not end a differing bar's reach."""
+        def priced(name, i, px):
+            return [{**event, "price": "100.0"} if event["type"] == "OrderInitialized" else event for event in bracket(name, close_of(i), close_of(i), name, px=px)]
+        later = bracket("z", close_of(30), close_of(30), "z")
+        run = [*priced("a", 5, "100.5"), *priced("b", 12, "100.5"), *later]
+        given = [*priced("r", 5, "100.0"), *priced("s", 12, "100.0")]
+        groups = compared(run, given, closes={2: "150.0"}, on=lambda bars: (run, None))["groups"]
+        self.assertEqual([group["cause"] for group in groups], ["bar_mismatch", "consequence", "bar_mismatch"])
+        with mock.patch.object(comparison, "late_aggregates", lambda *given: {"BTCUSDT": [(close_of(8), "5m", 10**11)]}):  # a longer kline
+            self.assertEqual([group["cause"] for group in compared(run, given)["groups"]], ["unexplained", "consequence", "late_aggregate"])
+
     def test_funding_papers_account_did_not_book_explains_a_later_entrys_size_in_its_direction(self):
         """#3717: the Sandbox books no settlement, a replay books each, so an equity-sized entry after a cost is larger
         on Paper's side (a 1 bps settlement of a 100 ETH long at 2500: 4 steps of 0.001 at 0.4 x equity)."""
@@ -707,10 +793,12 @@ class Attribution(unittest.TestCase):
                 ([], bracket("b", close_of(25), close_of(26), "p2"), "unexplained", True),
                 (bracket("B", close_of(25), close_of(26), "P2", px="100.5"), bracket("b", close_of(25), close_of(26), "p2"),
                  "unexplained", False),
+                (bracket("B", close_of(25), close_of(26), "P2", qty="1.001"), bracket("b", close_of(25), close_of(26), "p2"),
+                 "consequence", False),
                 (bracket("B", close_of(25), close_of(26), "P2", qty="1.1"), bracket("b", close_of(25), close_of(26), "p2"),
-                 "consequence", False)):
+                 "unexplained", False)):
             with self.subTest(run=len(run), cause=cause):
-                fee, later = compared(paid + run, given + replay)["groups"]
+                fee, later = compared(paid + run, given + replay, terms={"BTCUSDT": {"size_increment": "0.001"}})["groups"]
                 self.assertEqual((fee["stage"], later["cause"], later["look_ahead_suspect"]), ("fee", cause, suspect))
         # What was traded agrees there again: a difference before it, and the bars before it, explain nothing after it.
         early = (bracket("E", close_of(1), close_of(1), "P0", px="100.5"), bracket("e", close_of(1), close_of(1), "p0"))

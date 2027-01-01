@@ -37,7 +37,8 @@ bars missing or unlike the archive's, when a second replay on the bars the run r
 (causes.judged): that one lies near the difference shows nothing. Only when none applies is it unexplained, and only an
 unexplained difference that the replay made alone (a group or an order only the replay had) is a look-ahead suspect.
 Once the paths part, the positions they trade from differ, so each later difference up to the next agreeing group is
-a consequence of that first one. After a late bar in a Paper run, one more replay, which has each bar when the run did, tells
+a consequence of that first one, but that after a difference of prices paid, fees or funding alone only what those bring
+about is (causes.attribute, #6908, #6944). After a late bar in a Paper run, one more replay, which has each bar when the run did, tells
 what the bar did not bring about: that is unexplained (causes.followed, #6875).
 
 A live bar is late when the run received it more than LATE_NS after Binance sent it (its event time E,
@@ -636,7 +637,7 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
     compared = None
     if replay_events is None:
         summary |= dict.fromkeys(("replay_orders", "replay_fills", "groups", "same", "differs", "run_only",
-                                  "replay_only", "consequences", "look_ahead_suspects", "trail_unknown"))
+                                  "replay_only", "consequences", "by_hand", "look_ahead_suspects", "trail_unknown"))
     else:
         replay_orders = orders(replay_events)
         mine, run_groups = run_funding(run.get("settlements") or []), groups(run_orders)
@@ -648,7 +649,9 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
                              found, warmed, contract, start, end, run.get("gate"), received_rows, run.get("held"),
                              run.get("interrupted"), run.get("unbooked") or (),
                              {symbol: Decimal(str(item["size_increment"])) for symbol, item in (run.get("terms") or {}).items()
-                              if item.get("size_increment") is not None}, run.get("delisted"))
+                              if item.get("size_increment") is not None}, run.get("delisted"),
+                             {symbol: Decimal(str(item["price_increment"])) for symbol, item in (run.get("terms") or {}).items()
+                              if item.get("price_increment") is not None})
         compared = against(replay_orders, reports)
         if on is not None:
             def again(*late: str) -> list[dict] | None:
@@ -663,6 +666,7 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
                     **{kind: sum(group["class"] == kind for group in compared)
                        for kind in ("same", "differs", "run_only", "replay_only")},
                     "consequences": sum(group.get("cause") == "consequence" for group in compared),
+                    "by_hand": sum(bool(group.get("by_hand")) for group in compared),
                     "look_ahead_suspects": sum(bool(group.get("look_ahead_suspect")) for group in compared),
                     # Order pairs whose trailing terms a side's events did not carry (a Paper run with no sealed
                     # native events: a crash, a preliminary --until comparison), compared without them.

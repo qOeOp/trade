@@ -32,7 +32,7 @@ TODAY = "2026-11-12"  # Y is 2026-11-11, the day of the Pack's trading
 
 
 def measures(groups=1, fills=1, slippage=None, held=(), equity=("1", "1"), apart=0) -> dict:
-    return {"groups": groups, "entries_unfilled": 0, "partial_fills": 0, "fills_paired": fills, "fills_apart": apart,
+    return {"groups": groups, "unclear": 1, "entries_unfilled": 0, "partial_fills": 0, "fills_paired": fills, "fills_apart": apart,
             "adverse_slippage_bps": slippage, "fees": {"run": "0.1", "replay": "0.1", "difference": "0"},
             "equity_change": {"run": equity[0], "replay": equity[1],
                               "difference": str(float(equity[0]) - float(equity[1]))},
@@ -70,7 +70,7 @@ class Daily(unittest.TestCase):
         if isinstance(found, Exception):
             raise found
         return {"segment": {"number": number, "of": 2}, "window": {"start": "s", "end": "e"}, "market_day": "2026-11-11",
-                "summary": {"look_ahead_suspects": found.get("suspects", 0)}, "replay": {"status": "passed"},
+                "summary": {"look_ahead_suspects": found.get("suspects", 0)}, "replay": found.get("replay", {"status": "passed"}),
                 "measures": found.get("measures", measures()), "unexplained": found.get("unexplained", [])}
 
     def test_a_run_with_damaged_inputs_is_not_compared(self):
@@ -98,6 +98,7 @@ class Daily(unittest.TestCase):
         self.assertEqual([row["at"] for row in record["unexplained"]], ["b"])  # the other is outside the week
         self.assertEqual((record["unexplained_count"], record["unexplained_week"]), (1, 1))
         found = record["measures"]
+        self.assertEqual(found["unclear"], 2)
         self.assertEqual((found["fills_paired"], found["fills_apart"], found["adverse_slippage_bps"]), (4, 3, 5.0))  # weighted by fills
         self.assertEqual(found["holds"]["held_ns"], [1, 5, 9])
         self.assertEqual((found["holds"]["held_ns_median"], found["equity_change"]["difference"]), (5, "1"))
@@ -159,6 +160,16 @@ class Daily(unittest.TestCase):
         self.assertEqual(self.day("2026-11-17")["state"], "waiting")
         self.results = {1: state.fail("LIVE_IDENTITY_CHANGED", "changed")}
         self.assertEqual(self.day("2026-11-17")["failures"], 2)  # a wait between failures keeps the count (#4999)
+
+    def test_a_replay_that_did_not_pass_is_a_failed_day_that_still_gives_the_differences_found(self):
+        early = {"at": "early", "at_ns": START + MINUTE, "class": "run_only"}
+        self.results = {1: {"unexplained": [early]}, 2: {"replay": {"status": "invalid", "problems": [{"code": "NATIVE_EXIT_NONZERO"}]}}}
+        record = self.day()
+        self.assertEqual([record[key] for key in ("state", "code", "done", "failures", "unexplained_count")],
+                         ["failed", "NATIVE_EXIT_NONZERO", None, 1, 1])
+        self.results = {1: {"unexplained": [early]}}
+        record = self.day("2026-11-13")
+        self.assertEqual([record[key] for key in ("state", "code", "failures", "unexplained_count")], ["done", None, 0, 1])
 
     def test_a_decision_already_reported_is_not_reported_again(self):
         late = {"at": "late", "at_ns": clock.day_ns(date.fromisoformat("2026-11-12")) + DAY // 2, "class": "replay_only"}

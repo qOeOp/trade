@@ -459,27 +459,29 @@ def _seconds(ns) -> str:
 
 def _compare_messages(run: dict, name: str) -> list[tuple[str, str]]:
     """The control's daily comparison with a replay (live.daily): decisions it does not explain, the week's measures
-    on Sundays' comparisons, and a comparison failing two days running. Nothing here stops a run."""
+    on Sundays' comparisons, and a comparison failing two days running or on an ended run's last day. Nothing here stops a run."""
     record, run_id = run.get("compare") or {}, run["run_id"]
     day, current = record.get("day"), record.get("state")
     if not isinstance(day, str):
         return []
     result = []
-    if current == "done" and record.get("unexplained_count"):
+    if current in ("done", "failed") and record.get("unexplained_count"):
         first = (record.get("unexplained") or [{}])[0].get("at") or "?"
-        result.append((f"{run_id}:compare:{day}",
+        # Named by what it tells: a failed day's findings stay fresh until a day passes, and are told once.
+        result.append((f"{run_id}:compare:{first}:{record['unexplained_count']}",
                        f"{name}: replayed to the end of {day}, {record['unexplained_count']} of its decisions differ "
                        f"from the replay's with no known cause, or have an order that only one side had refused (the first at {first}). The run goes on; "
                        f"`live compare` shows each one."
                        + (" Demo prices are not the archive's: this is no evidence of consistency." if demo(run)
                           else "")))
-    if current == "done" and date.fromisoformat(day).weekday() == 6:
+    if (current == "done" or current == "failed" and record.get("measures")) and date.fromisoformat(day).weekday() == 6:
         measures = record.get("measures") or {}
         holds = measures.get("holds") or {}
         slippage, apart = measures.get("adverse_slippage_bps"), measures.get("fills_apart")
         result.append((f"{run_id}:compare-week:{day}",
                        f"{name}, the week to {day} against its replay: {measures.get('groups', 0)} decisions, "
-                       f"{record.get('unexplained_week', 0)} unexplained; entries the replay filled and Live did not: "
+                       f"{record.get('unexplained_week', 0)} unexplained; "
+                       f"{f'{unclear} could not be told from another decision (`live compare` lists them as by_hand, to be read); ' if (unclear := measures.get('unclear')) else ''}entries the replay filled and Live did not: "
                        f"{measures.get('entries_unfilled', 0)}; partial fills: {measures.get('partial_fills', 0)}; "
                        f"mean adverse slippage: "
                        f"{'none sent alike' if slippage is None else f'{slippage:.1f} bps over {measures["fills_paired"]} fills sent alike'}"
@@ -489,9 +491,11 @@ def _compare_messages(run: dict, name: str) -> list[tuple[str, str]]:
                        f"{(measures.get('equity_change') or {}).get('difference') or 'none'} USDT; held entries: "
                        f"{holds.get('held', 0)} (median {_seconds(holds.get('held_ns_median'))}, "
                        f"p90 {_seconds(holds.get('held_ns_p90'))})."))
-    if current == "failed" and (record.get("failures") or 0) >= 2:
+    days = record.get("failures") or 0
+    last = (run.get("host") or {}).get("state") in FINAL and day >= (_last_day(run) or "")  # no later day is compared
+    if current == "failed" and (days >= 2 or last):
         result.append((f"{run_id}:compare-failed:{day}",
-                       f"{name}: its daily comparison with a replay has failed {record['failures']} days running "
+                       f"{name}: its daily comparison with a replay has failed {f'{days} days running' if days >= 2 else f'for {day}'} "
                        f"({record.get('code') or 'unknown'}). The run is not affected."))
     return result
 
