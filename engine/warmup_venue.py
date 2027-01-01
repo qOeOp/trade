@@ -303,16 +303,15 @@ class Warming(history.Warming):
 
     def _warming_limit(self) -> int:
         """How long after T the warm-up may take: LIMIT_NS where all that ends with the first live minute is subscribed
-        apart from it (WarmupActor.hold, #6705), else DEADLINE_NS: the node started too late for that, or the minute
-        ends a declared longer kline that is not held, or an hour, whose settlement Paper hears only once started."""
+        apart from it (WarmupActor.hold, #6705), else DEADLINE_NS: the node started too late for that, a declared
+        longer kline is left to the source, whose subscriptions then hold up the minutes on their connection, or the
+        minute ends an hour, whose settlement Paper hears only once started."""
         state = self._warming_state()
-        iid, end = str(state["instrument_id"]), state["at"] + MINUTE_NS
+        iid = str(state["instrument_id"])
         held = cast("WarmupActor", history.ACTORS[0]).holding.get(iid) if history.ACTORS else None
-        if held is None:
-            return DEADLINE_NS
-        unheld = any(period != "1-MINUTE" and warmup.bucket_start(end, period) == end
-                     and warmup.bar_type(iid, period) not in held for period, _ in state["declared"])
-        return DEADLINE_NS if unheld or end % history.HOUR_NS == 0 else LIMIT_NS
+        apart = held is not None and all(period == "1-MINUTE" or warmup.bar_type(iid, period) in held
+                                         for period, _ in state["declared"])
+        return LIMIT_NS if apart and (state["at"] + MINUTE_NS) % history.HOUR_NS else DEADLINE_NS
 
     def _warming_late(self, _event=None, *, came: bool = False) -> None:
         """WARMUP_TIMEOUT at T + _warming_limit, or when the first live bar `came` before it (WarmupActor.on_bar)."""
@@ -492,9 +491,9 @@ class WarmupActor(history.WarmupActor):
         reach the cache before its history, which rc7 then does not cache. Any other closes no sooner than T + 1 min,
         when the warm-up is over (on_bar). A node that starts later than T - SETTLE_NS holds none: they would keep the
         minutes' subscriptions, which share their connections, past T + 1 min. Nor do they take the minutes' streams.
-        They are kept for the run, as a replay's cache gets every declared kline, subscribed or not. An unsubscription
-        also waits 300 ms, and rc7 hands on nothing of that connection meanwhile: one a contract at the start, for a
-        source that had not subscribed them, made the first live minutes of 60 contracts 10 s late (#6705)."""
+        They are kept for the run; a replay's cache gets every declared kline too, subscribed or not. While a
+        subscription or unsubscription waits its 300 ms, rc7 hands on nothing of that connection: ending one a contract
+        at the start made the first live minutes of 60 contracts 10 s late (#6705)."""
         self.holding.setdefault(str(instrument_id), [])
         self.subscribe_mark_prices(instrument_id)  # kept: Paper's recorder and Live's Observer follow it for the run
         for period, _ in declared:

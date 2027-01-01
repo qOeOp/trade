@@ -755,12 +755,13 @@ class FetchTests(unittest.TestCase):
 
     def test_the_limit_leaves_time_for_what_the_source_subscribes_once_started(self):
         """#6705: T + 55 s, but T + 45 s when the first live minute ends an hour (a settlement, which Paper hears only
-        once started) or a declared longer kline not held, or a node started too late to subscribe before T."""
+        once started) or a declared longer kline is not held, as one that closes at T, or the node started too late for all."""
         self.addCleanup(history.clear)
         minute, hour = 60_000 * NS, 1_767_225_600_000 * NS
         declared = (("1-MINUTE", 2), ("5-MINUTE", 3))
-        for name, at, held, limit in (("late", hour + 7 * minute, None, 45), ("plain", hour + 7 * minute, False, 55), ("five minutes", hour + 4 * minute, False, 45),
-                                      ("held", hour + 4 * minute, True, 55), ("hour", hour + 59 * minute, True, 45)):
+        for name, at, held, limit in (("late", hour + 7 * minute, None, 45), ("held", hour + 7 * minute, True, 55),
+                                      ("not held", hour + 7 * minute, False, 45), ("closes at T", hour + 5 * minute, True, 45),
+                                      ("closes at T + 1 min", hour + 4 * minute, True, 55), ("hour", hour + 59 * minute, True, 45)):
             with self.subTest(name):
                 history.clear()
                 actor, source = warmup_venue.WarmupActor(), warmup_venue.Warming()
@@ -805,7 +806,8 @@ class FetchTests(unittest.TestCase):
                 history.clear()
 
     def test_longer_klines_are_subscribed_before_t_and_handed_to_the_source(self):
-        """#6807: the declared klines that close no sooner than T + 1 min are subscribed at prime time; one closing at T is left to the source, and none is taken for the first live minute."""
+        """#6807: the declared klines that close no sooner than T + 1 min are subscribed at prime time; one closing at
+        T is left to the source, and none is taken for the first live minute."""
         self.addCleanup(history.clear)
         minute = 60_000 * NS
         at = 1_767_225_600_000 * NS + 15 * minute + 4 * minute
@@ -845,7 +847,7 @@ class FetchTests(unittest.TestCase):
         instrument = SimpleNamespace(price_precision=1, size_precision=3)
         cache = SimpleNamespace(__get__=lambda *_: SimpleNamespace(instrument=lambda _: instrument))
         with (mock.patch.object(warmup_venue, "Strategy", SimpleNamespace(cache=cache)),
-              mock.patch.object(history, "ACTORS", [mock.Mock()])):
+              mock.patch.object(history, "ACTORS", [mock.Mock(holding={})])):
             source._warming_go()
         with self.assertRaises(concurrent.futures.TimeoutError):  # held by the prime
             state["thread"].result(0.2)
