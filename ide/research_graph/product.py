@@ -23,7 +23,7 @@ from shared import page_steps
 RESEARCH = "/api/research/"
 # A product read's peak memory the kernel cannot reclaim. A graph's draw 781 MiB anon and kernel (2027-01-02, #6999: the
 # largest of six lines, 43 to 781; the version count does not predict it), with room for a line to grow; any other read
-# of research data (comparison, trial, counts, bars) 336 MiB at most that day, 430 on 2026-11-19; `research history` 767
+# of research data (multiple testing, comparison, trial, bars) 336 MiB at most that day, 430 on 2026-11-19; `research history` 767
 # MiB (2026-12-06, #4821). A ledger head, status or line list: a `ledger sql` holds 78 MiB at most.
 GRAPH, HEAVY, HISTORY = 900 * 2**20, 450 * 2**20, 768 * 2**20
 LIGHT = 96 * 2**20
