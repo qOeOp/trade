@@ -601,6 +601,21 @@ class Attribution(unittest.TestCase):
         self.assertEqual(compared(bracket("p", close_of(10), close_of(10), "P", qty="16.727"), replay,
                                   unbooked=cost)["groups"][0]["cause"], "unexplained")
 
+    def test_what_follows_a_fee_alone_is_judged_but_for_an_entrys_quantity(self):
+        """#6944: a fee moves the account a little, so an entry sized from equity; it parts no other decision."""
+        paid = [{**event, "commission": "0.09 USDT"} if event.get("commission") else event
+                for event in bracket("A", close_of(1), close_of(2), "P1")]
+        given = bracket("a", close_of(1), close_of(2), "p1")
+        for run, replay, cause, suspect in (
+                ([], bracket("b", close_of(25), close_of(26), "p2"), "unexplained", True),
+                (bracket("B", close_of(25), close_of(26), "P2", px="100.5"), bracket("b", close_of(25), close_of(26), "p2"),
+                 "unexplained", False),
+                (bracket("B", close_of(25), close_of(26), "P2", qty="1.1"), bracket("b", close_of(25), close_of(26), "p2"),
+                 "consequence", False)):
+            with self.subTest(run=len(run), cause=cause):
+                fee, later = compared(paid + run, given + replay)["groups"]
+                self.assertEqual((fee["stage"], later["cause"], later["look_ahead_suspect"]), ("fee", cause, suspect))
+
     def test_an_entrys_quantity_after_another_contracts_explained_difference_is_named_and_still_refused(self):
         """#6587: contracts share one account, so a stop only one side hit moves the next equity-sized entry elsewhere."""
         def eth(name, at, **given):
@@ -1107,8 +1122,9 @@ class Replay(unittest.TestCase):
             passed.update(given)
             return {}
 
-        def replayed(*args, held=None, settlements=None, notices=None):
+        def replayed(*args, held=None, settlements=None, notices=None, flags=None):
             passed["terms_day"], passed["notices"] = args[-1], notices
+            flags.append("--metrics")
             return {"status": "passed"}, [], None
 
         for terms_day, differs in (("2026-12-19", True), ("2026-12-09", False)):
@@ -1125,8 +1141,8 @@ class Replay(unittest.TestCase):
                                   (({"status": "passed"}, [1], None), [1])):  # #6622: the replay without the lost minutes
                 with mock.patch.object(rerun, "replay", side_effect=[given]) as again:
                     self.assertEqual(passed["on"]({"BTCUSDT": {START: None}})[0], answer)
-                self.assertEqual((again.call_args.args[-1], again.call_args.kwargs["bars"], again.call_args.kwargs["notices"]),
-                                 (terms_day, {"BTCUSDT": {START: None}}, run["noticed"]))
+                self.assertEqual((again.call_args.args[-1], *(again.call_args.kwargs[key] for key in ("bars", "notices", "flags"))),
+                                 (terms_day, {"BTCUSDT": {START: None}}, run["noticed"], ["--metrics"]))
             with mock.patch.object(rerun, "archive_marks", return_value={START: Decimal(1)}) as read:
                 self.assertEqual([passed["archived_marks"]("BTCUSDT") for _ in range(2)], [{START: Decimal(1)}] * 2)
             read.assert_called_once()  # only when a minute asks, once per contract (#4966)
@@ -1153,6 +1169,12 @@ class Replay(unittest.TestCase):
             self.assertEqual([("--metrics" in argv, output.name) for argv, output in calls],
                              [(False, "replay"), (True, "replay-metrics")])
             self.assertEqual((status["status"], events, reports), ("passed", None, None))
+            calls.clear()
+            flags: list[str] = []
+            for stage in ("first", "received"):  # a comparison's second replay starts with what its first needed (#6967)
+                rerun.replay({}, "c" * 32, b"", "S", "image", ["BTCUSDT"], START, START + MINUTE, "3", "1000",
+                             Path(name) / stage, "n", None, {}, flags=flags)
+            self.assertEqual([output.name for _, output in calls], ["first", "first-metrics", "received"])
 
     def test_a_source_that_reads_metrics_and_klines_taker_buys_is_replayed_with_both(self):
         """Each refused replay names one: the last has both, and one that still fails is not run a fourth time."""

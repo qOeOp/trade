@@ -170,6 +170,7 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
     unbooked = list(unbooked)
     agreed: dict[str, int] = {}  # the decision of the contract's latest agreeing group
     parted: dict[str, int] = {}  # the contract's first difference since its previous agreeing group
+    fees: set[str] = set()  # of those, the contracts that differ in a fee alone: only an entry's quantity can follow from it
     empty: dict = dict.fromkeys((*BAR_KINDS, "sent"), ())
     sorted_closes: dict[tuple[str, bool], tuple[dict, ...]] = {}  # each contract's closes sorted once, for _within
     for group in compared:
@@ -179,10 +180,11 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
             agreed[symbol] = max(first, agreed.get(symbol, start))
             parted.pop(symbol, None)
             continue
-        if symbol in parted:
+        if symbol in parted and (symbol not in fees or group["stage"] == "fee" or size_alone(group)):
             group |= {"cause": "consequence", "follows": utc_text(parted[symbol]), "look_ahead_suspect": False}
             continue
         parted[symbol] = first
+        (fees.add if group["stage"] == "fee" else fees.discard)(symbol)
         # The inputs since the previous agreeing group was decided: that it agreed later, while still open (a
         # concurrent position), shows nothing about the inputs this group's decision read.
         since = agreed.get(symbol, start)

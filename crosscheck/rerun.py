@@ -230,7 +230,8 @@ def replay(market: dict, market_day: str, source: bytes, entry_class: str, image
            memory: int | None = None, terms_day: str | None = None,
            held: Path | None = None, settlements: Mapping[str, tuple[int, str]] | None = None,
            notices: Mapping[str, int] | None = None,
-           bars: Mapping[str, Mapping[int, Mapping | None]] | None = None) -> tuple[dict, list[dict] | None, Path | None]:
+           bars: Mapping[str, Mapping[int, Mapping | None]] | None = None,
+           flags: list[str] | None = None) -> tuple[dict, list[dict] | None, Path | None]:
     """(the replay's status, its order events or None when it wrote none, its reports directory or None without an
     account report): the run's source on its image trading [start, end), warmed at `start` on the bars before it that
     the run `received` (history_start), in the bars environment at the run's leverage and starting balance, streaming
@@ -242,7 +243,8 @@ def replay(market: dict, market_day: str, source: bytes, entry_class: str, image
     when the run gave its source each contract's PRE_CLOSE (engine.delisting) or, never given, ended its membership, which the replay gives it too, its
     membership ending there from then on (engine.load.KnownMembership). `bars`: each contract's one-minute
     bars that were not the archive's to the run, by close (causes.received): the replay goes without those it never got (None) and
-    reads the others with its values (market.export_catalogs)."""
+    reads the others with its values (market.export_catalogs). `flags`: the UNSERVED arguments an earlier replay of the
+    source needed, to which this one adds its own."""
     from engine.membership import month_end_ns
     from replay import entry, held as holding, unrecorded
 
@@ -255,10 +257,13 @@ def replay(market: dict, market_day: str, source: bytes, entry_class: str, image
     argv = ["--symbols", *symbols, "--start", utc_text(history_start(start, received)), "--trade-start", utc_text(start),
             "--end", utc_text(end),
             "--execution", "bars", "--leverage", str(leverage), "--starting-balance", str(starting_balance)]
+    flags = [] if flags is None else flags
+    argv += flags
     found = replayed(argv, output, held)
     while flag := unserved(_refusals(Path(found["path"])), argv):
         # Neither run records whether its source reads what the flag streams, so the refused replay says so.
         argv = [*argv, flag]
+        flags.append(flag)
         output, held = output.with_name(output.name + flag[1:]), None if held is None else held.with_name(held.name + flag[1:])
         found = replayed(argv, output, held)
     reports = Path(found["path"]) / entry.REPORTS
@@ -300,16 +305,18 @@ def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Ma
                           periods)
     settlements = {symbol: (at, price) for symbol, (at, price) in (run.get("ended") or {}).items()
                    if price is not None} or None
+    flags: list[str] = []
     replayed, events, reports = replay(market, market_day, source, entry_class, image_ref, symbols, start, end,
                                        leverage, starting_balance, output / "replay", name, timeout, received, memory,
-                                       terms_day, held=held, settlements=settlements, notices=run.get("noticed") or None)
+                                       terms_day, held=held, settlements=settlements, notices=run.get("noticed") or None,
+                                       flags=flags)
 
     def on(bars: dict[str, dict[int, dict | None]], stage: str = "received") -> tuple[list[dict] | None, Path | None]:
         try:
             status, made, theirs = replay(market, market_day, source, entry_class, image_ref, symbols, start, end,
                                           leverage, starting_balance, output / stage, f"{name}-{stage}", timeout,
                                           received, memory, terms_day, settlements=settlements,
-                                          notices=run.get("noticed") or None, bars=bars)
+                                          notices=run.get("noticed") or None, bars=bars, flags=flags)
         except Refusal as exc:  # the comparison stands without it
             print(f"the replay on the bars the run received gave no verdict: {exc.code}: {exc.message}",
                   file=sys.stderr, flush=True)

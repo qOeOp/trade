@@ -43,7 +43,7 @@ from engine.contract_terms import ended
 from crosscheck import run_journal
 from live import state
 from crosscheck import comparison as shared, rerun
-from shared.refusals import refuse
+from shared.refusals import Refusal, refuse
 
 
 EVIDENCE = "evidence"
@@ -368,6 +368,15 @@ def noticed(events: list[dict]) -> dict[str, int]:
                    if row.get("event") == "instrument_status" and row.get("action") == "PRE_CLOSE"}
 
 
+def delistings(events: list[dict], end: int) -> dict[str, list]:
+    """{symbol: [its delisting time (ns), None]} of each contract whose scheduled delisting, as journalled
+    (engine.membership.Membership.listed, which journals no postponement), came before `end`."""
+    when: dict[str, int | None] = {row["symbol"]: row.get("scheduled_ms") for row in events
+                                   if row.get("event") == "delisting_scheduled"}
+    return {symbol: [at * shared.MILLISECOND_NS, None] for symbol, at in when.items()
+            if at is not None and at * shared.MILLISECOND_NS < end}
+
+
 def parts(pack: Mapping, balance: str, snapshot: Mapping, settled: list[dict]) -> dict:
     """The run's own parts of the record crosscheck.comparison.run_record reads with its evidence pack's market rows:
     its native order events, the entries its gate changed, its process's start, its equity path from `balance` with
@@ -460,10 +469,17 @@ def compare(root: Path, run_id: str, market: dict, at: str | None, output: Path,
     warmed = {row["instrument_id"] for row in pack["market"] if row.get("kind") == "warmup"}
     symbols = [symbol for symbol in manifest["symbols"] if instrument_id(symbol) in warmed
                or not ended(((snapshot.get("symbols") or {}).get(symbol) or {}).get("instrument") or {}, start)]
-    market_day, archived = rerun.archive(market, at, symbols, start, end)
+    gone = delistings(pack["events"], end)
+    try:
+        market_day, archived = rerun.archive(market, at, symbols, start, end)
+        gone = {}  # the market holds every minute: none to leave out
+    except Refusal as exc:
+        if exc.code != "COMPARE_UNCOVERED" or not gone:
+            raise
+        market_day, archived = rerun.archive(market, at, symbols, start, end, gone)  # Binance has no minute after it (#6983)
     lines = journal(pack, start)
-    run = shared.run_record(itertools.chain(pack["market"], never_came(pack["events"])), **parts(
-        pack, balance, snapshot, run_journal.settlements(lines, run_journal.published_settlements(lines, end))))
+    run = shared.run_record(itertools.chain(pack["market"], never_came(pack["events"])), ended=gone, **parts(
+        pack, balance, snapshot, run_journal.settlements(lines, run_journal.published_settlements(lines, end - shared.MILLISECOND_NS))))  # before `end`, as the replay (#6945)
     output, replayed, compared = rerun.replay_and_compare(
         run, market, market_day, archived, pack["source"], manifest["source"]["entry_class"], image_ref, symbols,
         start, end, manifest["config"]["leverage"], balance, output,
