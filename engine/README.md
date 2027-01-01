@@ -150,8 +150,8 @@ Nautilus subscribes a Binance connection's streams 300 ms apart, up to 200 a con
 subscriptions take up to a minute. From T − 45 s each contract's one-minute history up to T − 1 min is
 written and requested first, in the same order, so the native cache holds the same minutes as a replay's (rc7 skips
 a cached bar older than the newest), and only then is the minute stream subscribed (`warmup_venue.WarmupActor.prime`).
-The declared longer klines are subscribed at T − 45 s as well and handed to the source when it starts, but for one that
-closes at T, which the source subscribes itself (`warmup_venue.WarmupActor.hold`).
+The mark prices and the declared longer klines are subscribed at T − 45 s as well and for the run, the klines handed to
+the source when it starts, but for one that closes at T, which the source subscribes itself (`warmup_venue.WarmupActor.hold`).
 The longer histories whose klines had all closed by the pre-read are written and requested then too; their answers are
 held, and the source gets every history after T in the order declared. rc7 lists the whole Catalog for every request, so
 the Catalog holds the files of two contracts at a time, each while its requests are answered; one unanswered for 5 s no
@@ -169,9 +169,12 @@ Binance changes a contract's funding interval between 1, 4 and 8 hours after a s
 multiples. The warm-up waits for the settlement that the interval now (`fapi/v1/fundingInfo`) makes due at or before
 T, not the one the latest settlements' spacing predicts; in the stream, an estimate that names a later time before
 the named one has come is no settlement.
-Klines that miss or are not adjacent are `WARMUP_INSUFFICIENT` or `WARMUP_NOT_ADJACENT`, and a fetch or
-delivery not done by T + 45 s is `WARMUP_TIMEOUT`; no order can go out before the warm-up ends. Paper
-refuses the run and Live stops it.
+Klines that miss or are not adjacent are `WARMUP_INSUFFICIENT` or `WARMUP_NOT_ADJACENT`, and a fetch or delivery not
+done by T + 55 s, or when the first live bar comes, is `WARMUP_TIMEOUT`. The limit is T + 45 s when the first live
+minute ends an hour (a funding settlement), when a declared longer kline is left to the source (one that closes at T),
+whose subscription holds up its connection's minutes, or when the node started too late to subscribe before T
+(`warmup_venue.Warming._warming_limit`). No order can go out before the warm-up ends. Paper refuses the run and Live
+stops it.
 
 Paper and Live also check the contract's terms against the market's (`engine.contract_terms.TERMS_COMPARED`: tick size,
 step size, minimum notional): Paper against the terms `paper start` wrote from the run's market day, at start (the

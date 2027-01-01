@@ -601,6 +601,29 @@ class Attribution(unittest.TestCase):
         self.assertEqual(compared(bracket("p", close_of(10), close_of(10), "P", qty="16.727"), replay,
                                   unbooked=cost)["groups"][0]["cause"], "unexplained")
 
+    def test_what_follows_a_fee_alone_is_judged_but_for_an_entrys_quantity(self):
+        """#6944: a fee moves the account a little, so an entry sized from equity; it parts no other decision."""
+        paid = [{**event, "commission": "0.09 USDT"} if event.get("commission") else event
+                for event in bracket("A", close_of(1), close_of(2), "P1")]
+        given = bracket("a", close_of(1), close_of(2), "p1")
+        for run, replay, cause, suspect in (
+                ([], bracket("b", close_of(25), close_of(26), "p2"), "unexplained", True),
+                (bracket("B", close_of(25), close_of(26), "P2", px="100.5"), bracket("b", close_of(25), close_of(26), "p2"),
+                 "unexplained", False),
+                (bracket("B", close_of(25), close_of(26), "P2", qty="1.1"), bracket("b", close_of(25), close_of(26), "p2"),
+                 "consequence", False)):
+            with self.subTest(run=len(run), cause=cause):
+                fee, later = compared(paid + run, given + replay)["groups"]
+                self.assertEqual((fee["stage"], later["cause"], later["look_ahead_suspect"]), ("fee", cause, suspect))
+        # What was traded agrees there again: a difference before it, and the bars before it, explain nothing after it.
+        early = (bracket("E", close_of(1), close_of(1), "P0", px="100.5"), bracket("e", close_of(1), close_of(1), "p0"))
+        paid = [{**event, "commission": "0.09 USDT"} if event.get("commission") else event
+                for event in bracket("A", close_of(8), close_of(9), "P1")]
+        given = bracket("a", close_of(8), close_of(9), "p1")
+        groups = compared(early[0] + paid, early[1] + given + bracket("b", close_of(25), close_of(26), "p2"))["groups"]
+        self.assertEqual([(group["stage"], group["cause"]) for group in groups],
+                         [("decision", "unexplained"), ("fee", "consequence"), ("decision", "unexplained")])
+
     def test_an_entrys_quantity_after_another_contracts_explained_difference_is_named_and_still_refused(self):
         """#6587: contracts share one account, so a stop only one side hit moves the next equity-sized entry elsewhere."""
         def eth(name, at, **given):
@@ -964,6 +987,16 @@ class Attribution(unittest.TestCase):
         found = compared([*again, *own], [*first, *again], late=(3,), skip=(1,), on=lambda bars: ([*first, *again, *own], None))
         self.assertEqual([group.get("cause") for group in found["groups"]], ["late_bar", None, "missing_bar"])
 
+    def test_a_group_that_differs_in_a_fee_alone_bounds_a_missing_bar_as_an_equal_one_does(self):
+        """#6944: with the account's own fee rates, a later trade of the replay alone took the missing bar's cause away."""
+        own, again, late = (bracket(name, close_of(i), close_of(i), "P" + name) for name, i in (("o", 3), ("g", 10), ("z", 20)))
+        for commission in (None, "0.09 USDT"):
+            paid = [{**event, "commission": commission} if commission and event.get("commission") else event for event in again]
+            found = compared([*own, *paid], [*again, *late], skip=(1,), on=lambda bars: ([*own, *again, *late], None))
+            with self.subTest(commission=commission):
+                self.assertEqual([group.get("cause") for group in found["groups"]],
+                                 ["missing_bar", "consequence" if commission else None, "unexplained"])
+
     def test_differences_follow_the_first_until_a_group_agrees_again(self):
         run = bracket("a", close_of(1), close_of(1), "A") + bracket("b", close_of(10), close_of(10), "B")
         run += bracket("c", close_of(20), close_of(20), "C")
@@ -1107,8 +1140,9 @@ class Replay(unittest.TestCase):
             passed.update(given)
             return {}
 
-        def replayed(*args, held=None, settlements=None, notices=None):
+        def replayed(*args, held=None, settlements=None, notices=None, flags=None):
             passed["terms_day"], passed["notices"] = args[-1], notices
+            flags.append("--metrics")
             return {"status": "passed"}, [], None
 
         for terms_day, differs in (("2026-12-19", True), ("2026-12-09", False)):
@@ -1125,8 +1159,8 @@ class Replay(unittest.TestCase):
                                   (({"status": "passed"}, [1], None), [1])):  # #6622: the replay without the lost minutes
                 with mock.patch.object(rerun, "replay", side_effect=[given]) as again:
                     self.assertEqual(passed["on"]({"BTCUSDT": {START: None}})[0], answer)
-                self.assertEqual((again.call_args.args[-1], again.call_args.kwargs["bars"], again.call_args.kwargs["notices"]),
-                                 (terms_day, {"BTCUSDT": {START: None}}, run["noticed"]))
+                self.assertEqual((again.call_args.args[-1], *(again.call_args.kwargs[key] for key in ("bars", "notices", "flags"))),
+                                 (terms_day, {"BTCUSDT": {START: None}}, run["noticed"], ["--metrics"]))
             with mock.patch.object(rerun, "archive_marks", return_value={START: Decimal(1)}) as read:
                 self.assertEqual([passed["archived_marks"]("BTCUSDT") for _ in range(2)], [{START: Decimal(1)}] * 2)
             read.assert_called_once()  # only when a minute asks, once per contract (#4966)
@@ -1153,6 +1187,12 @@ class Replay(unittest.TestCase):
             self.assertEqual([("--metrics" in argv, output.name) for argv, output in calls],
                              [(False, "replay"), (True, "replay-metrics")])
             self.assertEqual((status["status"], events, reports), ("passed", None, None))
+            calls.clear()
+            flags: list[str] = []
+            for stage in ("first", "received"):  # a comparison's second replay starts with what its first needed (#6967)
+                rerun.replay({}, "c" * 32, b"", "S", "image", ["BTCUSDT"], START, START + MINUTE, "3", "1000",
+                             Path(name) / stage, "n", None, {}, flags=flags)
+            self.assertEqual([output.name for _, output in calls], ["first", "first-metrics", "received"])
 
     def test_a_source_that_reads_metrics_and_klines_taker_buys_is_replayed_with_both(self):
         """Each refused replay names one: the last has both, and one that still fails is not run a fourth time."""

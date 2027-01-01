@@ -1174,12 +1174,12 @@ class RecordingLive(IdleLive):
     def __init__(self, host):
         super().__init__(host)
         self.held = []
-        self.busy = False
+        self.busy: Exception | None = None
 
     @contextmanager
     def barrier(self, name, service=None, *, idle=False, wait_for_lock=False):
         if self.busy:
-            raise LiveBusy("Live has a running run")
+            raise self.busy
         self.held.append((name, idle))
         self.host.live_locked = True
         try:
@@ -1354,10 +1354,11 @@ class FollowTests(unittest.TestCase):
         self.assertEqual(self.host.recreated, [("ledger", TARGET["service"], True)])
 
     def test_busy_live_waits_and_unfreezes_paper(self):
-        self.live.busy = True
-        self.release.follow(WEB + A)
-        self.assertEqual(self.host.recreated, [])
-        self.unfrozen()
+        for reason in (LiveBusy("Live has a running run"), HostCondition("x", "Live's market directory missing")):
+            self.live.busy = reason
+            self.release.follow(WEB + A)
+            self.assertEqual(self.host.recreated, [])
+            self.unfrozen()
 
     def test_only_the_committed_version_moves_them_and_never_a_service_recreated_since_or_not_running(self):
         self.github.approved.return_value = TARGET  # B is admitted but not released yet: it moves them later

@@ -21,7 +21,7 @@ from .live_host import LIVE, LiveBusy
 from .paper_host import PAPER, PAPER_LISTING_SECONDS, quiet
 from .release_host import (DOCKER_API_IMAGE, DOCKER_API_REF, EXEC, PAPER_ROUTER, REVISION, SERVICE_IMAGE, SERVICE_REF,
                            SERVICES, VERSION, WEB, DockerHost, revision, until_ready)
-from .refusals import DockerFailure, ReaderFailure, ReleaseRefusal
+from .refusals import DockerFailure, HostCondition, ReaderFailure, ReleaseRefusal
 from .source import GitSource
 from .web_host import WebHost
 
@@ -297,7 +297,7 @@ class Follow:
                 self.host.pull(image, SERVICE_REF, sha)
         if self.hold(active, None, lambda held, route: self.move(route, moving, wanted, files, env,
                                                                                  held),
-                           lambda busy: print(f"{busy}; the compose services wait until Live is idle" if busy else
+                           lambda busy: print(f"{busy}; the compose services wait" if busy else
                                               "A Paper operation began; the compose services wait", flush=True)):
             self.recovered()
 
@@ -305,7 +305,7 @@ class Follow:
              skip: Callable[[], bool] = lambda: False, runners: Callable[[], list] = list) -> bool:
         """Run `body(held, controller)` under the class's conditions (no `runners` either; `live` names the Web whose
         Live configuration inspects it), `paper_quiet` read before it (unread with `skip()`), and
-        return True; otherwise call `busy` with the LiveBusy, or None for Paper, and return False."""
+        return True; otherwise call `busy` with the LiveBusy or HostCondition, or None for Paper, and return False."""
         skipped = skip()
         if not skipped and self.host.follower(EXEC) is None:  # Paper's listing is read through it: no pause for nothing
             print("The execution interface (compose service exec) is not running; start it as remote/README.md, "
@@ -328,7 +328,7 @@ class Follow:
             with self.release.live.barrier(live, service, idle=True) as held:
                 held()
                 body(held, controller)
-        except LiveBusy as error:
+        except (LiveBusy, HostCondition) as error:
             busy(error)
             return False
         finally:

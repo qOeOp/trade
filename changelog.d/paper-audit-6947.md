@@ -1,0 +1,2 @@
+- Fixed — Paper: a start whose recovery check ends in the next month records that month's universe, instead of being refused (`PAPER_NOT_IN_UNIVERSE`) with the one read before the check (#6947).
+- Fixed — Paper: a remote run's page no longer gets a broken answer when reading the run takes over 15 seconds (#6948).

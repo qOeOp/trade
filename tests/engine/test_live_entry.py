@@ -30,13 +30,13 @@ from nautilus_trader.infrastructure import RedisCacheConfig
 from nautilus_trader.model import (
     AccountType, BookType, CryptoPerpetual, Currency, ExecAlgorithmId, InstrumentId, MarkPriceUpdate, Money,
     OmsType, OrderSide, OrderStatus, OrderType, PositionId, PositionSide, Price, Quantity, QuoteTick,
-    StrategyId, Symbol, TimeInForce, Venue,
+    StrategyId, Symbol, TimeInForce, Venue, ClientId, ClientOrderId, TriggerType,
 )
 from nautilus_trader.risk import RiskEngineConfig
 from nautilus_trader.trading import ExecutionAlgorithm, ExecutionAlgorithmConfig, Strategy, StrategyConfig
 
 from engine import binance_ban, history, live, live_brake, order_rules, protection, rest_pace
-from engine import live_absent, live_commands as commands, live_connection, live_lifecycle, live_observation, live_node, live_refused, live_session, live_source as live_source_runtime
+from engine import live_absent, live_commands as commands, live_connection, live_lifecycle, live_observation, live_node, live_refused, live_session, live_source as live_source_runtime, live_stops
 from engine.config import MAX_ORDER_SUBMIT_RATE, MINUTE_NS, Refusal
 from engine.live_errors import LiveRefusal
 from engine.live_venue import VENUES, Credentials, moment
@@ -1274,6 +1274,215 @@ class NativeEntryTests(unittest.TestCase):
         self.session.entry_gate.deny_order(entry, "not the entry gate")
         self.advance()
         self.assertTrue(self.session.native_order_failure and self.session.failed and self.session.stopping)
+
+    def replaced_stop(self, canceling=True):
+        """A position of 0.500 whose stop holds 0.300 and, with `canceling`, is being canceled; and its next stop."""
+        position = self.owned_position()
+        small = self.stop("0.300")
+        if canceling:
+            Strategy.cancel_order(self.source, small.client_order_id)  # its answer comes with the next advance
+            self.assertEqual(self.engine.cache.order(small.client_order_id).status, OrderStatus.PENDING_CANCEL)
+        return position, lambda quantity="0.500": self.source.order_factory.stop_market(
+            self.iid, OrderSide.SELL, Quantity.from_str(quantity), Price.from_str("90.00"), reduce_only=True)
+
+    def test_a_stop_sent_while_the_one_it_replaces_is_being_canceled_is_denied_alone(self):
+        position, make = self.replaced_stop()
+        early = [make(), make()]
+        for order in early:
+            self.source.submit_order(order, position_id=position.id)
+            self.assertEqual(self.engine.cache.order(order.client_order_id).status, OrderStatus.DENIED)
+        self.advance("99.00", "100.00")
+        self.assertEqual([(row["client_order_id"], row["quantity"], row["canceling"]) for row in self.read_events("stop_denied")],
+                         [(str(order.client_order_id), "0.500", "0.300") for order in early])
+        self.source.submit_order(whole := make(), position_id=position.id)
+        self.advance("99.00", "100.00")
+        self.assertEqual(self.engine.cache.order(whole.client_order_id).status, OrderStatus.ACCEPTED)
+        live_lifecycle.source_outcome(self.session, self.engine.cache)
+        self.session.denied.clear()  # a later start, whose cache still holds them
+        live_lifecycle.source_outcome(self.session, self.engine.cache)
+        self.assertFalse(self.session.stopping or self.session.failed)
+
+    def test_the_position_a_denied_stop_leaves_short_ends_the_run_in_time(self):
+        position, make = self.replaced_stop()
+        self.source.submit_order(make(), position_id=position.id)
+        self.check(0)
+        self.check(live_session.PROTECTION_NS / 1e9)
+        self.assertFalse(self.session.stopping)
+        self.check(live_session.PROTECTION_NS / 1e9 + 1)
+        self.assertEqual([row["reason"] for row in self.read_events("stopping")], ["protection_missing"])
+
+    def test_a_stop_over_its_position_with_no_cancel_under_way_is_refused_as_before(self):
+        position, make = self.replaced_stop(canceling=False)
+        self.assert_refused_unchanged("ORDER_RULE", lambda: self.source.submit_order(make(), position_id=position.id))
+        self.assertEqual(self.read_events("stop_denied"), [])
+
+    def test_a_stop_over_its_position_without_the_canceled_one_is_refused_as_before(self):
+        position = self.owned_position()
+        small, _ = self.stop("0.300"), self.stop("0.100")
+        Strategy.cancel_order(self.source, small.client_order_id)
+        for quantity, denied in (("0.500", 0), ("0.400", 1)):  # 0.100 stays
+            order = self.source.order_factory.stop_market(self.iid, OrderSide.SELL, Quantity.from_str(quantity),
+                                                          Price.from_str("90.00"), reduce_only=True)
+            if denied:
+                self.source.submit_order(order, position_id=position.id)
+            else:
+                self.assertEqual(refused(lambda: self.source.submit_order(order, position_id=position.id), error=Refusal).code, "ORDER_RULE")
+            self.assertEqual(len(self.read_events("stop_denied")), denied)
+
+    def kept_cancel(self):
+        """A position of 0.500 and its stop of 0.300, whose cancel the source asked for before Binance answered the stop."""
+        position = self.owned_position()
+        small = self.source.order_factory.stop_market(self.iid, OrderSide.SELL, Quantity.from_str("0.300"), Price.from_str("90.00"), reduce_only=True)
+        self.source.submit_order(small, position_id=position.id)
+        for _ in range(2):
+            self.source.cancel_order(small.client_order_id)
+            self.assertIn(self.status(small), live_stops.UNANSWERED)  # not PENDING_CANCEL: nothing was sent
+        self.assertEqual([row["client_order_id"] for row in self.read_events("stop_cancel_held")], [str(small.client_order_id)])
+        return position, small
+
+    def status(self, order):
+        return self.engine.cache.order(order.client_order_id).status
+
+    def test_a_cancel_waits_until_binance_has_answered_its_stop(self):
+        _, small = self.kept_cancel()
+        self.advance("99.00", "100.00")
+        self.advance("99.00", "100.00")
+        self.assertEqual((self.status(small), self.session.early_cancels), (OrderStatus.CANCELED, set()))
+        self.assertFalse(self.session.stopping or self.session.failed)
+
+    def test_the_sources_own_exit_does_not_wait_for_the_kept_cancel(self):
+        position, small = self.kept_cancel()
+        self.source.submit_order(close := self.reduction("0.500"), position_id=position.id)
+        self.advance("99.00", "100.00")
+        self.assertEqual(self.status(close), OrderStatus.FILLED)
+        self.assertTrue(self.engine.cache.position(position.id).is_closed)
+        self.advance("99.00", "100.00")
+        self.assertEqual((self.status(small), self.session.early_cancels), (OrderStatus.CANCELED, set()))
+        self.assertFalse(self.session.stopping or self.session.failed)
+
+    def test_a_stop_that_ends_while_its_cancel_is_kept_has_none_sent(self):
+        for ended in (OrderStatus.FILLED, OrderStatus.REJECTED):
+            source, cid = Mock(), ClientOrderId("O-1")
+            with self.subTest(ended=ended), patch.object(live_stops, "native_cache") as cache:
+                cache.return_value.order.return_value = SimpleNamespace(status=ended, is_open=False)
+                self.session.early_cancels.add(cid)
+                live_stops.answered_stop(self.session, source, SimpleNamespace(client_order_id=cid))
+                source.cancel_order.assert_not_called()
+                self.assertEqual(self.session.early_cancels, set())
+
+    def test_every_form_of_a_cancel_waits_and_none_holds_back_another_order(self):
+        position = self.owned_position()
+        working = self.stop("0.100")
+        make = lambda: self.source.order_factory.stop_market(self.iid, OrderSide.SELL, Quantity.from_str("0.100"), Price.from_str("90.00"), reduce_only=True)
+        forms = (lambda cid: self.source.cancel_order(cid, ClientId("BINANCE")), lambda cid: self.source.cancel_orders([cid]),
+                 lambda cid: self.source.cancel_all_orders(self.iid, OrderSide.SELL))
+        for number, form in enumerate(forms):
+            with self.subTest(form=number):
+                self.source.submit_order(late := make(), position_id=position.id)
+                form(late.client_order_id)
+                self.assertIn(self.status(late), live_stops.UNANSWERED)
+                self.assertEqual(self.status(working), OrderStatus.ACCEPTED if number < 2 else OrderStatus.PENDING_CANCEL)
+                self.advance("99.00", "100.00")
+                self.advance("99.00", "100.00")
+                self.assertEqual(self.status(late), OrderStatus.CANCELED)
+        self.assertEqual((self.status(working), len(self.read_events("stop_cancel_held"))), (OrderStatus.CANCELED, 3))
+
+    def test_a_market_exit_takes_a_kept_cancel_over(self):
+        position, small = self.kept_cancel()
+        self.source.market_exit()
+        for _ in range(4):
+            self.advance("99.00", "100.00")
+        self.assertEqual(self.session.early_cancels, set())
+        self.assertTrue(self.engine.cache.position(position.id).is_closed and self.engine.cache.order(small.client_order_id).is_closed)
+
+    def test_a_stop_sent_after_a_cancel_that_still_waits_is_denied_alone(self):
+        position, small = self.kept_cancel()
+        make = lambda: self.source.order_factory.stop_market(self.iid, OrderSide.SELL, Quantity.from_str("0.500"), Price.from_str("90.00"), reduce_only=True)
+        self.source.submit_order(early := make(), position_id=position.id)
+        self.assertEqual((self.status(early), self.read_events("stop_denied")[0]["canceling"]), (OrderStatus.DENIED, "0.300"))
+        self.advance("99.00", "100.00")
+        self.advance("99.00", "100.00")
+        self.source.submit_order(whole := make(), position_id=position.id)
+        self.advance("99.00", "100.00")
+        self.assertEqual((self.status(small), self.status(whole)), (OrderStatus.CANCELED, OrderStatus.ACCEPTED))
+
+    def test_an_early_stop_is_denied_alone_while_the_run_stops_too(self):
+        position, make = self.replaced_stop()
+        for stop in ({}, {"interrupting": True}):
+            with self.subTest(**stop), patch.multiple(self.session, stopping=True, **stop):
+                self.source.submit_order(order := make(), position_id=position.id)
+                self.assertEqual(self.status(order), OrderStatus.DENIED)
+        self.assertFalse(self.session.failed or live.strategy_runtime.FAILURES)
+
+    def test_any_other_wrong_stop_is_refused_as_before_while_the_run_stops(self):
+        position, _ = self.replaced_stop()
+        self.session.stopping = True
+        wrong = self.source.order_factory.stop_market(self.iid, OrderSide.SELL, Quantity.from_str("0.500"), Price.from_str("90.00"),
+                                                      reduce_only=True, trigger_type=TriggerType.MARK_PRICE)
+        self.assertEqual(refused(lambda: self.source.submit_order(wrong, position_id=position.id), error=Refusal).code, "ORDER_RULE")
+        self.advance("99.00", "100.00")  # the cancel is answered
+        self.stop("0.300")
+        over = self.source.order_factory.stop_market(self.iid, OrderSide.SELL, Quantity.from_str("0.500"), Price.from_str("90.00"), reduce_only=True)
+        self.assertEqual(refused(lambda: self.source.submit_order(over, position_id=position.id), error=Refusal).code, "ORDER_RULE")
+        self.assertEqual(self.read_events("stop_denied"), [])
+
+    def test_the_closes_of_a_run_that_stops_do_not_wait_for_a_kept_cancel(self):
+        position, small = self.kept_cancel()
+        self.session.begin_stop("requested")
+        self.source.close_position(position, reduce_only=True)  # as engine.live_lifecycle closes
+        self.advance("99.00", "100.00")
+        self.assertTrue(self.engine.cache.position(position.id).is_closed)
+        Strategy.cancel_order(self.source, small.client_order_id)  # as the stop cancels what is left
+        for _ in range(4):
+            self.advance("99.00", "100.00")
+        self.assertTrue(self.engine.cache.position(position.id).is_closed and self.engine.cache.order(small.client_order_id).is_closed)
+        self.assertFalse(self.session.failed)
+
+    def test_an_early_stop_with_any_other_breach_ends_the_run(self):
+        position, _ = self.replaced_stop()
+        def stop(side=OrderSide.SELL, **more):
+            return self.source.order_factory.stop_market(self.iid, side, Quantity.from_str("0.500"), Price.from_str("90.00"), reduce_only=True, **more)
+        for name, order, caps in (("trigger", stop(trigger_type=TriggerType.MARK_PRICE), {}), ("side", stop(OrderSide.BUY), {}),
+                                  ("cap", stop(), {str(self.iid): Decimal("0.400")})):
+            with self.subTest(breach=name), patch.dict(order_rules.MARKET_CAPS, caps):
+                self.assertEqual(refused(lambda: self.source.submit_order(order, position_id=position.id), error=Refusal).code, "ORDER_RULE")
+        self.assertEqual(self.read_events("stop_denied"), [])
+
+    def test_a_stop_never_answered_with_its_cancel_kept_ends_the_run_in_time(self):
+        self.kept_cancel()
+        self.check(0)
+        self.check(live_session.PROTECTION_NS / 1e9)
+        self.assertFalse(self.session.stopping)
+        self.check(live_session.PROTECTION_NS / 1e9 + 1)
+        self.assertEqual([row["reason"] for row in self.read_events("stopping")], ["protection_missing"])
+
+    def test_a_run_that_stops_sends_no_kept_cancel_of_its_own(self):
+        _, small = self.kept_cancel()
+        self.session.stopping = True
+        self.advance("99.00", "100.00")
+        self.assertEqual(self.status(small), OrderStatus.ACCEPTED)  # its protection until the run is flat
+        self.assertEqual(self.session.early_cancels, set())
+
+    def test_only_an_unanswered_stop_of_a_trading_run_keeps_its_cancel(self):
+        self.owned_position()
+        taken = self.stop("0.300")
+        entry = self.limit(price="95.00")
+        cancel = lambda order: live_stops.early_cancel(self.session, self.source, order.client_order_id)
+        self.assertFalse(cancel(taken))
+        self.assertFalse(cancel(entry))  # unknown to the cache
+        position = self.engine.cache.positions_open()[0]
+        late = self.source.order_factory.stop_market(self.iid, OrderSide.SELL, Quantity.from_str("0.200"), Price.from_str("90.00"), reduce_only=True)
+        self.source.submit_order(late, position_id=position.id)
+        self.session.stopping = True
+        self.assertFalse(cancel(late))
+        self.session.stopping = False
+        self.assertTrue(cancel(late))
+
+    def test_a_stop_sent_from_within_the_denial_is_refused(self):
+        position, make = self.replaced_stop()
+        self.session.denying = True
+        self.assertEqual(refused(lambda: self.source.submit_order(make(), position_id=position.id), error=Refusal).code, "ORDER_RULE")
+        self.session.denying = False
 
     def refused_close(self, order=None):
         """The source's own close (`order`, else at market) of a position that is closed by then, which Nautilus denies; and what

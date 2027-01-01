@@ -37,8 +37,8 @@ time fires after that time's data, one set for a later time after that time's da
 
 Until then the source's orders are refused (engine.order_rules.WARMING). A failure goes to `_warming_failed`: replay
 and Paper record it and refuse the run, Live stops. Paper and Live refuse a start whose warm-up has not completed by
-T + DEADLINE_NS (WARMUP_TIMEOUT), whose declared history Binance does not hold (WARMUP_INSUFFICIENT), or whose first
-live minute is not the one that follows T (WARMUP_NOT_ADJACENT).
+its limit or the first live bar (WARMUP_TIMEOUT), whose declared history Binance does not hold
+(WARMUP_INSUFFICIENT), or whose first live minute is not the one that follows T (WARMUP_NOT_ADJACENT).
 """
 from __future__ import annotations
 

@@ -392,6 +392,25 @@ is, if both are not found flat within 15 seconds (counted again once a late Redi
 other refusal. The -2022 is the loopback venue's answer; Binance's own has not been
 read, and under any other code the run fails.
 
+**Exchanging a position's stop** (#6915). An entry that fills in several parts within one round trip makes its source
+cancel the first part's stop and send a larger one while Binance has answered neither. Two things then differ from a replay,
+where both are answered at once. Neither changes an order's side, size, trigger or price:
+
+- A cancel of a stop Binance has not answered yet, in whichever form the source sends it, waits until it has
+  (`stop_cancel_held`): one that arrives first is refused. A market exit does not wait, and a
+  stopping or interrupted run drops the cancel: the stop stays until the run is flat or its next start finds it,
+  and a larger one sent beside it then is a breach of the order rules.
+- A stop sent while the one it replaces is still being canceled is denied alone and the run goes on (or stops as asked), by the owner's decision of
+  2027-01-01. It holds only where the position's stops, without those whose cancel Binance has not answered or still waits,
+  leave room for the new one; any other breach of the order rules ends the run. The run journals `stop_denied` and you get a notice; the
+  source receives the `OrderDenied`.
+
+Live sends no stop of its own, and a source that acts on that `OrderDenied` does what no replay of it did: one that closes
+the position then, closes it; one that sends a stop again from within the callback ends the run (`ORDER_RULE`). One that sends
+the new stop on the old one's `OrderCanceled` never meets it. Any other sends the whole stop itself once the cancel is answered. If it does not, or the cancel is
+refused or never answered, the position is short of its stop and the run ends after about 90 seconds (`protection_missing`),
+closing its positions.
+
 **Other failures.** Any other failure of the Observer cancels each working entry once and ends the run unresolved, closing
 nothing. A source that leaves the running state by itself (`stop`, `fault`, `degrade`) enters the STOP path, marked failed.
 While a run trades the control reads its key's permissions every hour: a failure is journalled once (`key_check_failed`) and

@@ -190,7 +190,8 @@ def compare_run(root: Path, market: dict, run_id: str, today: int, output: Path,
         return None
     directory = state.directory(root, run_id)
     try:
-        pack = compare.read_pack(directory)
+        # A blocked day replays nothing, so the control holds no long run's journal for it (compare.starts, #6950).
+        pack = compare.read_pack(directory) if blocked is None else {"events": compare.starts(directory / "out" / "events.jsonl")}
     except LiveRefusal as exc:
         if exc.code != "LIVE_JOURNAL_UNAVAILABLE":
             raise

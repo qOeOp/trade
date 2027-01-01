@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from engine.config import MINUTE_NS
 
+STOPS_APART_NS = 60 * 10**9  # denied stops of one contract closer than this are one notice
+
 
 HELD = {"unknown_orders": "Binance holds orders this run does not know; every order on the contract was canceled",
         "account_mode": "the account's modes changed", "foreign": "the account holds a position or order of another symbol"}
@@ -33,8 +35,10 @@ def open_text(run: dict) -> str:
 def gate_messages(run: dict, name: str) -> list[tuple[str, str]]:
     """Entries closed beyond a brief reconnect (engine.live_connection): a lost connection, a check that has not
     passed for ten minutes, a reason that holds them closed for the run, a contract not trading, and the reopening
-    after a notice or once such a contract trades again; and an entry denied alone (DENIED), once a minute for each cause."""
+    after a notice or once such a contract trades again; an entry denied alone (DENIED), once a minute for each
+    cause; and a stop not sent while the one it replaces was being canceled."""
     result, noticed = [], False
+    denied: dict[str | None, int] = {}  # contract -> its latest denied stop (ns)
     for row in run.get("gate") or []:
         key = f"{run['run_id']}:gate:{row['observed_ns']}"
         event, reasons = row["event"], row.get("reasons") or []
@@ -97,6 +101,13 @@ def gate_messages(run: dict, name: str) -> list[tuple[str, str]]:
                                 "position, and the run holds another position on the same side of that contract. If "
                                 "that stop fills, it also closes part or all of the other one. The run goes on and "
                                 "changes nothing; the strategy should have replaced or cancelled the stop."))
+        elif event == "stop_denied":
+            symbol, at = row.get("symbol"), int(row["observed_ns"])
+            if at - denied.get(symbol, 0) > STOPS_APART_NS:  # an entry in many parts denies several within a second
+                result.append((key, f"{name}: a stop on {symbol or 'a contract'} was not sent, because the one it replaces was "
+                                    "still being canceled. The run goes on and the strategy was told; a position "
+                                    "without one for about 90 seconds ends the run, which closes its positions."))
+            denied[symbol] = at
         elif event == "entries_opened" and noticed:
             noticed = False
             result.append((key, f"{name}: Binance and the run agree again; {open_text(run)}."))
