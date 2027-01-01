@@ -1,9 +1,9 @@
 """The product's Paper runner (engine.paper.main) with Binance's public origins pointed at the loopback fake venue.
 
-`python -m tests.live_loopback.paper_runner --http ORIGIN --ws ORIGIN [--clock CLOCK] [--own-pace] -- <engine.paper arguments>`
+`python -m tests.live_loopback.paper_runner --http ORIGIN --ws ORIGIN [--clock CLOCK] [--own-pace] [--fail METHOD PATH] -- <engine.paper arguments>`
 
 Only destinations change, as in tests.live_loopback.runner, and the pace of the settlement's reads (engine.settlement,
-engine.delisting), minutes apart on Binance: seconds here, unless `--own-pace`. `--clock`: as there.
+engine.delisting), minutes apart on Binance: seconds here, unless `--own-pace`. `--clock`, `--fail`: as there.
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from unittest import mock
 from urllib.parse import urlsplit
 
 from tests.live_loopback import clock, redis_clock
-from tests.live_loopback.runner import _PlainContext, end_with_the_test
+from tests.live_loopback.runner import _PlainContext, end_with_the_test, failing
 
 
 def main(argv: list[str]) -> int:
@@ -27,6 +27,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--ws", required=True)
     parser.add_argument("--clock", default="")
     parser.add_argument("--own-pace", action="store_true")
+    parser.add_argument("--fail", nargs=2)
     parser.add_argument("rest", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     clock.check(args.clock)
@@ -43,6 +44,8 @@ def main(argv: list[str]) -> int:
             *(() if args.own_pace else (mock.patch.object(delisting, "POLL_SECONDS", 3), mock.patch.object(settlement, "QUIET_MS", 2_000),
                                         mock.patch.object(settlement, "RETRY_NS", 3 * 10**9))), *redis_clock.patches()):
         patch.start()
+    if args.fail:
+        failing(*args.fail).start()
     try:
         paper.main(args.rest[1:])
     except Refusal as refusal:

@@ -134,9 +134,12 @@ class PaperRun:
         self.venue.close()
         self.temp.cleanup()
 
-    def start(self) -> None:
+    def start(self, fail: str | None = None) -> None:
+        """`fail`: as in harness.Loopback.start."""
+        at = self.command.index("--")
+        command = self.command if fail is None else [*self.command[:at], "--fail", fail, str(self.root / "fail"), *self.command[at:]]
         clean = {key: value for key, value in os.environ.items() if key in ("PATH", "HOME", "TMPDIR", "LANG", CLOCK, PRELOAD)}
-        self.process = subprocess.Popen(self.command, cwd=ROOT, stdout=self.log, stderr=subprocess.STDOUT,
+        self.process = subprocess.Popen(command, cwd=ROOT, stdout=self.log, stderr=subprocess.STDOUT,
                                         env=clean)  # the runner refuses a caller's exchange credentials
 
     def lines(self, kind: str | None = None, **fields) -> list[dict]:
@@ -189,6 +192,30 @@ class PaperRun:
         self.wait(lambda: len(self.lines("resumed")) > before, "resumed")
         bars = len(self.lines("bar", instrument_id=OTHER_IID))
         self.wait(lambda: len(self.lines("bar", instrument_id=OTHER_IID)) > bars, "a bar after the resume")
+
+
+@needs_redis
+class RecorderFaultTests(unittest.TestCase):
+    """#6934: Nautilus logs an exception of the recorder's own and goes on, and the run traded on unrecorded."""
+
+    def ended_by(self, method: str) -> PaperRun:
+        with PaperRun() as run:
+            run.start(f"engine.paper_recorder:Recorder.{method}")
+            run.hold()
+            (run.root / "fail").touch()
+            run.end()
+            summary = json.loads((run.output / "summary.json").read_bytes())
+            self.assertEqual(summary["stop_reason"], "PAPER_RECORDER_FAILED")
+            [receipt] = [json.loads(line) for line in (run.output / "runtime_failures.jsonl").read_text().splitlines()]
+            self.assertEqual(receipt["message"], f"injected in {method}")
+            self.assertEqual(len(summary["positions_at_stop"]), 2)  # as any stop of Paper: left open
+            return run
+
+    def test_a_data_callback_that_fails_stops_the_run_with_a_receipt(self):
+        self.ended_by("_snapshot")  # at a minute's first MARK
+
+    def test_a_timer_that_keeps_failing_still_ends_the_run(self):
+        self.ended_by("_protection")  # each second, the stop sequence's seconds too
 
 
 @needs_redis

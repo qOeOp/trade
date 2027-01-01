@@ -3,6 +3,7 @@ and the runner's watcher of the STOP file, the duration and the runtime failures
 
 from __future__ import annotations
 
+import functools
 import time
 from dataclasses import dataclass
 from datetime import timedelta
@@ -59,6 +60,28 @@ def watch(args, started_ns: int) -> None:
         paper_journal.STOP.wait(1)
 
 
+RECORDER_FAILED = "PAPER_RECORDER_FAILED"
+
+
+def guarded(callback):
+    """A data or timer callback of the recorder whose own exception leaves a receipt and stops the run: Nautilus would log
+    it and go on, and the journal, the checkpoint or the stop itself would be missing unseen (#6934). Nothing is raised on: an
+    exception out of a timer callback has ended rc7's dispatch for good (finding 20261114-34). One out of on_start ends the run
+    as it is; none of a source's callbacks reaches here (engine.paper_source.release_before)."""
+    @functools.wraps(callback)
+    def call(self, *args):
+        try:
+            callback(self, *args)
+        except Exception as exc:
+            strategy_runtime.execution_failure(f"recorder:{callback.__name__}", exc, self)
+            stopping = paper_journal.STOP.is_set()
+            paper_journal.request_stop(RECORDER_FAILED)
+            if stopping and callback.__name__ == "on_stop_timer" and self.handle is not None:
+                self.handle.stop()  # the stop sequence itself failed: nothing else would stop the node
+                self.handle = None
+    return call
+
+
 @dataclass
 class RecorderConfig:
     instrument_ids: list
@@ -104,6 +127,7 @@ class Recorder(DataActor):
             for subscribe in (self.subscribe_instrument, self.subscribe_trades):  # none comes but a settlement's
                 subscribe(iid, client_id=settlement.CLIENT)
 
+    @guarded
     @paper_journal.mutation
     def on_socket_state(self, event):
         paper_journal.journal("socket", endpoint=event.endpoint, state=str(event.state), ts_event=event.ts_event)
@@ -122,11 +146,13 @@ class Recorder(DataActor):
             self.sockets[old[0]] = None  # until it is back
             self.reconnect_socket(ClientId(old[0][0]), old[0][1])
 
+    @guarded
     @paper_journal.mutation
     def on_instrument_status(self, status):
         release_before(status)
         paper_journal.journal("instrument_status", instrument_id=str(status.instrument_id), status=repr(status))
 
+    @guarded
     @paper_journal.mutation
     def on_bar(self, bar):
         release_before(bar)
@@ -140,6 +166,7 @@ class Recorder(DataActor):
         if not self.checked_account:
             self._check_account()
 
+    @guarded
     @paper_journal.mutation
     def on_mark_price(self, update):
         release_before(update)
@@ -154,6 +181,7 @@ class Recorder(DataActor):
         if due is None or update.ts_event <= due:
             self.settling[iid] = (update.ts_event, update.value)
 
+    @guarded
     @paper_journal.mutation
     def on_funding_rate(self, update):
         release_before(update)
@@ -238,6 +266,7 @@ class Recorder(DataActor):
     def _settling(self) -> bool:
         return self.settlements is not None and self.settlements.busy
 
+    @guarded
     def on_trade(self, trade):
         cast(settlement.Settlements, self.settlements).heard(str(trade.instrument_id), trade.ts_event, self.cache)
 
@@ -271,6 +300,7 @@ class Recorder(DataActor):
                 return True
         return False
 
+    @guarded
     def on_stop_timer(self, _event):
         session = paper_journal.SESSION
         paper_journal.record_kline_events()

@@ -130,13 +130,14 @@ class Loopback:
     def strategy_id(self) -> str:
         return strategy_ids(self.manifest)[SYMBOL]
 
-    def start(self, mode: str = "run", *, file_size_limit: int | None = None) -> None:
+    def start(self, mode: str = "run", *, file_size_limit: int | None = None, fail: str | None = None) -> None:
         """`file_size_limit`: RLIMIT_FSIZE for the runner, a full disk for every file it writes (Python ignores
-        SIGXFSZ, so a write past it fails with EFBIG)."""
+        SIGXFSZ, so a write past it fails with EFBIG). `fail`: the method that raises once `root / "fail"` exists (runner --fail)."""
         command = [sys.executable, "-m", "tests.live_loopback.runner", "--http", self.venue.http_origin,
                    "--ws", self.venue.ws_origin, "--environment", self.environment, *(["--memory-cache"] if MEMORY_CACHE else []),
                    "--spend", str(self.root / "spend"), "--clock", os.environ.get(CLOCK, ""),
-                   *([] if self.compare_seconds is None else ["--compare-seconds", str(self.compare_seconds)]), "--",
+                   *([] if self.compare_seconds is None else ["--compare-seconds", str(self.compare_seconds)]),
+                   *([] if fail is None else ["--fail", fail, str(self.root / "fail")]), "--",
                    "--manifest", str(self.root / "manifest.json"), "--credentials-file",
                    str(self.credentials_file), "--output", str(self.output), "--mode", mode]
         environment = {key: value for key, value in os.environ.items()

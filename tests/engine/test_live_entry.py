@@ -515,6 +515,20 @@ class NativeEntryTests(unittest.TestCase):
             live_lifecycle.Observer.observe(observer)
         self.assertTrue(tick.call_args.args[1])  # a position is open
 
+    def test_a_socket_state_the_runner_fails_to_take_up_ends_the_run_but_no_stop_under_way(self):
+        # #6934: a stop under way still has its closes to send, and the timer that sends them goes on.
+        self.session.node, event = Mock(), SimpleNamespace(client_id="BINANCE", endpoint="market", state=SocketState.DISCONNECTED)
+        observer = SimpleNamespace(session=self.session)
+        observer._socket_state = partial(live_lifecycle.Observer._socket_state, observer)
+        observer._failed = partial(live_lifecycle.Observer._failed, observer)
+        self.session.account_verified = True
+        for stopping in (True, False):
+            self.session.stopping = stopping
+            with patch.object(live_connection, "on_socket_state", side_effect=RuntimeError("boom")):
+                live_lifecycle.Observer.on_socket_state(observer, event)
+            self.assertEqual(self.session.node.handle().stop.called, not stopping)
+        self.assertEqual([row["reason"] for row in self.read_events("stopping")], ["observer_failure"])
+
     def test_an_entry_refused_at_dispatch_with_a_position_held_closes_it_on_the_stop_path(self):
         # 20261114-22: the refusal used to reach Observer.tick's own failure path, which stops the node at once with
         # the position open (`unresolved`, `observer_failure`).
