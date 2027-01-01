@@ -49,10 +49,13 @@ class Wording:
 
     def about(self, tool: registry_tools.Tool | None) -> Wording:
         """This rewrite for what `tool` says of itself or answers: `--symbols` is a runner argument of a tool that takes
-        `runner`, and an argument of another. A read-only tool takes no path."""
+        `runner`, and an argument of another. No tool takes a market or the
+        number of workers, and a read-only one no path."""
         found = copy.copy(self)
         found.runner = tool is not None and tool.runner
-        found.kept = registry_tools.PATHS if tool is not None and not tool.writes else frozenset()
+        found.kept = registry_tools.WITHHELD - {"--ledger"}
+        if tool is not None and not tool.writes:
+            found.kept |= registry_tools.PATHS
         return found
 
     # --- text
