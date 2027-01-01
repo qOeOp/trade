@@ -368,7 +368,8 @@ def kline_before(result: Mapping, group: Mapping) -> dict | None:
 def divergence(result: Mapping) -> str | None:
     """Why a comparison (comparison.json) shows the run deciding unlike its replay, or None: an order group that differs
     for no known cause, an order refused on one side alone, a look-ahead suspect or an equity minute that differs for no
-    known cause. A difference with a known cause (data, terms, a hold, unbooked funding, a consequence) is no divergence. Paper's in-run comparison
+    known cause. A difference with a known cause (data, terms, a hold, unbooked funding, a consequence) is no divergence, but
+    such an order in its group is. Paper's in-run comparison
     (paper.parity) and Live's Paper reconciliation (live.reconcile) judge by it."""
     summary = result.get("summary") or {}
     groups = [group for group in result.get("groups") or [] if group]
@@ -383,7 +384,7 @@ def divergence(result: Mapping) -> str | None:
             f"{klines[0]['bar_type']} closing at {klines[0]['bucket_end']})" if klines else "") + (
             f"; {len(follow)} of them in the quantity of an entry alone, after an explained difference of another contract "
             f"({follow[0]['cause']}, its group of {follow[0]['at']})" if follow else "")
-    refused = [group["at"] for group in groups if any(row.get("refused_alone") for row in group["orders"])]
+    refused = [group["at"] for group in groups if any(row.get("refused_alone") for row in group.get("orders", ()))]
     if refused:
         return f"{len(refused)} order group(s) with an order that one side alone had refused and neither filled (the first of {refused[0]})"
     if summary.get("look_ahead_suspects"):

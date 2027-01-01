@@ -596,7 +596,7 @@ class Attribution(unittest.TestCase):
         # An entry its gate denied is none.
         entry = bracket("p", close_of(1), close_of(1), "P")[:1]
         denied = [*entry, {"type": "OrderDenied", "client_order_id": "p-E", "instrument_id": BTC, "ts_event": close_of(1)}]
-        for gate, refused in (({"denied": ["p-E"]}, False), ({}, True)):
+        for gate, refused in (*(({kind: ["p-E"]}, False) for kind in ("denied", "withdrawn", "withheld")), ({"missing": ["p-E"], "klines": []}, False), ({}, True)):
             found = compared(denied, [{**entry[0], "client_order_id": "r-E"}], gate=gate)
             self.assertEqual(rerun.divergence(found) is not None, refused)
 
