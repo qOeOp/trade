@@ -11,7 +11,7 @@ from unittest import mock
 
 from nautilus_trader.model import OrderStatus
 
-from engine import live, live_connection, live_session
+from engine import live, live_absent, live_connection, live_records, live_session
 from engine.live_records import strategy_ids
 from tests.engine.test_live_gate import SYMBOL, manifest
 
@@ -60,12 +60,37 @@ class SubmissionTests(unittest.TestCase):
         self.assertEqual(self.query.call_count, 2)
         self.assertFalse(self.session.stopping)
 
+    def test_a_run_fails_for_silence_only_until_the_order_is_proven_absent_and_for_anything_else_for_good(self):
+        """#6771: exit status 0 gives the account free without a reconcile."""
+        fail = lambda: self.session.begin_stop("native_order_failure")  # noqa: E731
+        silence = lambda: self.session.begin_stop("submission_unresolved", silent={"O-1"})  # noqa: E731
+        for steps, proven, status in (((silence,), {"O-1"}, 0), ((silence,), {"O-2"}, 1), ((silence,), set(), 1),
+                                      ((silence, lambda: self.session.begin_stop("requested")), {"O-1"}, 0),
+                                      ((silence, fail), {"O-1"}, 1), ((fail, silence), {"O-1"}, 1),
+                                      ((lambda: self.session.begin_stop("protection_missing"),), {"O-1"}, 1),  # with O-1 lost before
+                                      ((lambda: self.session.begin_stop("requested"), silence), {"O-1"}, 1)):
+            with self.subTest(steps=steps, proven=proven):
+                self.session = live.Session(manifest("binding"), self.output, "run", account_verified=True)
+                for step in steps:
+                    step()
+                self.session.absent.orders = proven
+                self.assertEqual((live_absent.exit_status(self.session), self.session.marked_failed), (status, True))
+
+    def test_an_order_proven_absent_is_not_followed_until_binance_answers_it(self):
+        self.session.absent.orders = {"O-1"}
+        self.follow(1000.0)
+        self.assertEqual(self.session.submitted, {})
+        for venue_id, left in ((None, []), ("7", [self.order])):
+            self.order.venue_order_id = venue_id
+            with mock.patch.object(live_records, "unclosed", return_value=[self.order]):
+                self.assertEqual(live_records.pending_orders(None, absent={"O-1"}), left)
+
     def test_one_still_unsettled_after_the_bound_takes_the_stop_path_failed(self):
         self.follow(1000.0)
         self.follow(1000.0 + live_session.SUBMISSION_UNRESOLVED_SECONDS - 1)
         self.assertFalse(self.session.stopping)
         self.follow(1000.0 + live_session.SUBMISSION_UNRESOLVED_SECONDS)
-        self.assertTrue(self.session.stopping and self.session.failed)
+        self.assertTrue(self.session.stopping and self.session.marked_failed and live_absent.exit_status(self.session))
         [row] = self.events("submission_unresolved")
         self.assertEqual((row["client_order_id"], row["seconds"]), ("O-1", live_session.SUBMISSION_UNRESOLVED_SECONDS))
         self.follow(1000.0 + live_session.SUBMISSION_UNRESOLVED_SECONDS + 1)

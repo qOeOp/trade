@@ -355,7 +355,7 @@ def rewarm_pending(session, cache) -> bool:
     if not rewarm_due(session):
         return False
     return not owned(cache.positions_open, session.manifest) and not owned(
-        lambda strategy_id: pending_orders(cache, strategy_id), session.manifest)
+        lambda strategy_id: pending_orders(cache, strategy_id, session.absent.orders), session.manifest)
 
 
 def rewarm(session) -> None:
@@ -566,6 +566,16 @@ def missing_orders(session, cache, found: dict) -> None:
                 Strategy.query_order(session.owner(strategies[symbol]), order)
 
 
+def appeared(session, cache, found: dict) -> None:
+    """Ask Binance natively for an order proven absent (engine.live_absent) once it is listed after all, or the contract's position
+    differs: the answer books what was not heard of it, and its source then submits its stop."""
+    moved = {row["symbol"] for row in found.get("positions", ())} | found.get("in_flight", {}).keys() if session.absent.orders else ()
+    for symbol in moved:
+        for order in cache.orders_inflight(instrument_id=contract_id(symbol)):
+            if order.venue_order_id is None and str(order.client_order_id) in session.absent.orders:
+                Strategy.query_order(session.owner(order.strategy_id), order)
+
+
 def trades(session, symbol: str) -> bool:
     """Whether Binance still sends prices of the contract, as far as its lists and reads have shown."""
     state = session.connection
@@ -594,12 +604,13 @@ def judge(session, cache, snapshot: dict) -> None:
     live_settlement.prove(session, cache, snapshot)
     if live_settlement.booking(session) or session.settlement.young:
         return  # compared once the engine has booked the settlement
-    found = compare(snapshot, cache, session.manifest)
+    found = compare(snapshot, cache, session.manifest, session.absent.orders)
     live_observation.unread(session, time.monotonic() if "response" in found else None)
     if "response" not in found:
         session.matching = frozenset(str(row["orderId"]) for row in snapshot["orders"] if "orderId" in row)
     settle_stale(state, found)
     missing_orders(session, cache, found)
+    appeared(session, cache, found)
     live_refused.unlisted_stops(session, cache, snapshot, found)
     if not fed(session):
         found.setdefault("bars", []).append("no bar since the reconnect, nor a mark price of every contract")
@@ -673,7 +684,7 @@ def orphans(session, cache, read_ns: int) -> None:
     entries stay closed (the user, 2026-11-13)."""
     state = session.connection
     left = "bars_missing" in state.closed and not owned(cache.positions_open, session.manifest) and \
-        owned(lambda strategy_id: pending_orders(cache, strategy_id), session.manifest)
+        owned(lambda strategy_id: pending_orders(cache, strategy_id, session.absent.orders), session.manifest)
     if not left or not all(order.is_reduce_only for order in left):
         state.orphans_since = None
         state.notified.discard("orphans")
@@ -693,7 +704,7 @@ def renew(session, observer, now: float) -> None:
     if not old or session.pending_entries or time.gmtime().tm_sec not in RENEW_SECONDS:
         return
     cache = observer.cache
-    if cache.positions_open() or pending_orders(cache):
+    if cache.positions_open() or pending_orders(cache, absent=session.absent.orders):
         return
     client, endpoint = old[0].split(" ", 1)
     state.connected[old[0]] = now  # one attempt per day; the socket events that follow drive the check

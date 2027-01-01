@@ -48,12 +48,13 @@ class UnknownSubmitTests(unittest.TestCase):
             run.wait_exit()
             self.assertEqual((run.venue.position(SYMBOL, "LONG"), run.venue.open_algos()), (0, []))
 
-    def test_an_entry_that_never_reached_binance_ends_the_run_within_the_bound(self):
+    def test_an_entry_not_proven_absent_ends_the_run_within_the_bound(self):
         with Loopback() as run:
             run.start()
             run.ready()
             # Not placed; the answer says nothing either way. rc7 takes a 429 on an order the same way (ambiguous).
             run.venue.fail("POST", "/fapi/v1/order", 503, UNKNOWN)
+            run.venue.fail("GET", "/fapi/v1/allOrders", 503, UNKNOWN, times=10_000)  # one read short of the proof (#6771)
             run.venue.bar(SYMBOL, TERMS["price"], volume=2)
             run.wait_event("entries_closed", reason="unverified")  # the bar closes up to a minute from now
             row = run.wait_event("submission_unresolved", timeout=live_session.SUBMISSION_UNRESOLVED_SECONDS + 60)

@@ -1,4 +1,4 @@
-"""Live on the loopback venue when a stop finds an entry Binance never placed and never settled (#6707): the positions
+"""Live on the loopback venue when a stop finds an entry Binance never placed, which cannot be proven (#6707, #6771): the positions
 the run knows are closed all the same, one close each, and the run ends unresolved, naming the entry."""
 
 import time
@@ -6,6 +6,11 @@ import unittest
 
 from engine import live_session
 from tests.live_loopback.stop_case import BAD_GATEWAY, HELD, ORDER, OTHER, SOLD, StopCase, three
+
+
+def never_placed(venue, status, body) -> None:
+    venue.fail(*ORDER, status, body)
+    venue.fail("GET", "/fapi/v1/allOrders", 503, BAD_GATEWAY, times=10_000)  # one read short of the proof that it is not there
 
 
 class StopUnknownEntryTests(StopCase):
@@ -24,7 +29,7 @@ class StopUnknownEntryTests(StopCase):
     def test_the_positions_of_every_contract_are_closed_beside_an_entry_binance_never_placed(self):
         for status, body, target, brake in ((502, BAD_GATEWAY, OTHER, False), (429, None, HELD[0], True)):
             with self.subTest(status=status, target=target), three() as run:
-                entry = self.enter(run, target, lambda venue, found=(status, body): venue.fail(*ORDER, *found))
+                entry = self.enter(run, target, lambda venue, found=(status, body): never_placed(venue, *found))
                 if brake:
                     with run.venue.lock:
                         run.venue.wallet -= 200
@@ -38,7 +43,7 @@ class StopUnknownEntryTests(StopCase):
 
     def test_the_runs_own_bound_closes_them_too(self):
         with three() as run:
-            entry = self.enter(run, OTHER, lambda venue: venue.fail(*ORDER, 502, BAD_GATEWAY))
+            entry = self.enter(run, OTHER, lambda venue: never_placed(venue, 502, BAD_GATEWAY))
             run.wait_event("submission_unresolved", timeout=live_session.SUBMISSION_UNRESOLVED_SECONDS + 60)
             self.ended(run, entry, sold=SOLD)
 

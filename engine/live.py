@@ -38,13 +38,13 @@ from engine.config import RUNTIME_CONTRACT, is_leverage, read_regular_file
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_cache import LiveCache
 from engine.live_venue import MANIFEST_FORMAT, VENUES, BinanceReadOnly, flat, moment, read_credentials, require_clock, require_account_mode, require_admission, require_evidence, require_flat
-from engine.live_records import contract, journal, keep, pending_orders, unanswered, write_json
+from engine.live_records import contract, journal, keep, never_arrived, pending_orders, unanswered, write_json
 from engine.order_rules import MARKET_CAP, set_caps
 from engine.live_session import Session
 from engine.live_stop import BRAKE_MAX, ENDED_EVENTS, MODES
 from engine.live_source import source_for_run
 from engine.live_stop import begun_stop
-from engine import binance_ban, delisting, klines, live_brake, live_held, live_settlement
+from engine import binance_ban, delisting, klines, live_absent, live_brake, live_held, live_settlement
 from engine.live_lifecycle import source_outcome, unsettled
 from engine.live_node import build_node
 from engine.kline_events import KlineEvents, connect as kline_connect
@@ -194,9 +194,9 @@ def ban_refused_disconnect(session: Session, cache, said: str, observer: Binance
     disconnect failed: with a ban of the host still on, that deletion is refused as every request is, and a ban no
     product read has met yet shows in one read of the venue's time. The key left behind lapses within 60 minutes, or is
     given to the next start, which asks for one as every start does."""
-    if said != UNDISCONNECTED or session.failed:
+    if said != UNDISCONNECTED or session.marked_failed:
         return False
-    holds, pending = session.mode == "held" and not session.held_flat, pending_orders(cache)
+    holds, pending = session.mode == "held" and not session.held_flat, pending_orders(cache, absent=session.absent.orders)
     if holds:
         again = session.interrupting and all(order.is_reduce_only for order in pending)
     else:
@@ -284,6 +284,7 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
         elif not flat(snapshot) or unsettled_order:
             # Observe only until the account is flat and no order's outcome is unknown; the user is told.
             session.mode = "held"
+        session.absent.load(never_arrived(journal(args.output)), session.mode)
         session.armed_ns = json.loads(read_regular_file(args.output / "armed.json"))["observed_ns"]
         live_brake.resume(session, args.output)  # the first arming's cash floor and the highest equity since
         session.event("resuming", held=session.mode != "run", observation=observation)
@@ -356,7 +357,9 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
                 if ban_refused_disconnect(session, node.cache, str(exc), observer):
                     print("Binance's ban refused the deletion of the listen key", file=sys.stderr)
                 elif UNANSWERED in said and STORAGE not in said and UNDISCONNECTED not in said and (
-                        session.interrupting or session.held_flat or session.rewarming):
+                        session.interrupting or session.held_flat or session.rewarming
+                        or session.stopping and said.startswith(UNANSWERED) and said.endswith("]") and said.count("]") == 1
+                        and all(str(order.client_order_id) in session.absent.orders for order in node.cache.orders_inflight())):
                     # `live logs` shows the line; the next start asks for them (#6605). Of the text only this: it may hold a signed URL.
                     print(UNANSWERED + said.partition(UNANSWERED)[2].partition("]")[0] + "]", file=sys.stderr)
                 elif found is None or STORAGE in said or session.started is not None or not session.give_back(None):
@@ -369,7 +372,7 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
             session.settle_storage()
             # Late fills/cancels may arrive during native shutdown's residual-event grace.
             # Recheck the whole cache at the completed boundary, never a stale timer cut.
-            observed_flat = not (pending_orders(node.cache) or node.cache.positions_open())
+            observed_flat = not (pending_orders(node.cache, absent=session.absent.orders) or node.cache.positions_open())
             session.native_flat = observed_flat and (session.native_flat or args.mode == "reconcile") \
                 and not (session.persistence_failed or session.journal_failed or session.connection_failed
                          or session.interrupting or session.held_flat or session.rewarming)
@@ -412,21 +415,21 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
         require_flat(final_snapshot)
         if session.native_flat:
             session.event("clean_stop" if args.mode == "run" else "reconciled_flat",
-                          source_failed=session.failed, observation=observation)
+                          source_failed=session.marked_failed, observation=observation)
         else:
             session.event("venue_flat", strict=False, observation=observation, native_positions=True)
-        return 1 if session.failed else 0
+        return live_absent.exit_status(session) if session.native_flat else int(session.marked_failed)
     if session.venue_flat:
         # Binance held nothing while the native cache still held a position (engine.live_connection.venue_flat_exit):
         # the run is over with its venue_flat event, as after a reconciliation that finds the account flat.
-        return 1 if session.failed else 0
+        return 1 if session.marked_failed else 0
     # A finishing start reloads the refused orders of the start it follows, which failed the run, not this interruption.
     if (session.interrupting or session.held_flat or session.rewarming) and (
-            not session.failed or session.mode == "finish" and not session.ended):
+            not session.marked_failed or session.mode == "finish" and not session.ended):
         # Positions and their exchange stops stay; the control starts this run again (live.runs).
         start_ended(session)
         return INTERRUPTED
-    if session.mode in ("run", "finish") or session.mode == "held" and session.failed:
+    if session.mode in ("run", "finish") or session.mode == "held" and session.marked_failed:
         session.event("unresolved", mode=args.mode, **unsettled(session, observer))
         return 1
     final_snapshot = observer.snapshot(manifest["symbols"])

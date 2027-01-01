@@ -20,6 +20,7 @@ import time
 # loopback module not named here still starts before every other module. The "Slowest modules" table at the end of a
 # run shows when this list needs changing.
 FIRST = (
+    "tests.live_loopback.test_never_arrived",
     "tests.live_loopback.test_stop_late_fill",
     "tests.live_loopback.test_unneeded_close",
     "tests.live_loopback.test_unheard_stops",
@@ -73,6 +74,7 @@ SKIPPED_ELSEWHERE = {
     "tests.live_loopback.test_interrupted_entry": "runtime-image.yml (the execution image's Redis)",
     "tests.live_loopback.test_interrupted_unanswered": "runtime-image.yml (the execution image's Redis)",
     "tests.live_loopback.test_late_storage": "runtime-image.yml (the execution image's Redis)",
+    "tests.live_loopback.test_never_arrived": "runtime-image.yml (the execution image's Redis)",
     "tests.live_loopback.test_paper_lost_kline": "runtime-image.yml (the execution image's Redis)",
     "tests.live_loopback.test_paper_settlement": "runtime-image.yml (the execution image's Redis)",
     "tests.live_loopback.test_settlement_down": "runtime-image.yml (the execution image's Redis)",

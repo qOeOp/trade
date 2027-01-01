@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from decimal import Decimal
+from contextlib import suppress
 import json
 import os
 from pathlib import Path
@@ -16,7 +17,8 @@ from nautilus_trader.trading import Strategy
 from engine import protection, strategy as strategy_runtime
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_brake import Brake
-from engine import live_connection, live_refused
+from engine import live_absent, live_connection, live_refused
+from engine.live_absent import Absent
 from engine.live_connection import Connection
 from engine.live_stop import ENDED_EVENTS, UNFAILED
 from engine.live_evidence import Evidence
@@ -59,7 +61,7 @@ PROTECTION_NS = protection.ALLOWANCE_NS + protection.LIVE_DETECTION_NS
 # 30 s is spent). From SUBMISSION_QUERY_SECONDS on the run asks the venue for it natively (Strategy.query_order) every
 # SUBMISSION_QUERY_SECONDS, which settles an order Binance holds or filled, and entries close until it is settled and
 # the venue agrees (engine.live_connection, "unverified"); one still SUBMITTED after
-# SUBMISSION_UNRESOLVED_SECONDS takes the STOP path, failed: nothing the run can read says whether it reached Binance.
+# SUBMISSION_UNRESOLVED_SECONDS takes the STOP path, failed, but for an entry proven absent by then (engine.live_absent).
 SUBMISSION_QUERY_SECONDS = 10
 SUBMISSION_UNRESOLVED_SECONDS = 120
 MARK_SECONDS = 60  # With a position open and no mark for this long, the run stops (design §3.2.4).
@@ -158,6 +160,7 @@ class Session:
     unsettled: list[str] = field(default_factory=list)  # the entries still without an end when the stop's time ran out
     # Order Binance has not answered -> [since, last query]; None before this start first looks (follow_submissions).
     submitted: dict[str, list[float]] | None = None
+    absent: Absent = field(default_factory=Absent)  # the unanswered orders proven not to be at Binance (engine.live_absent)
     marks: dict[str, tuple[float, Any]] = field(default_factory=dict)  # contract -> when its latest mark arrived, its value
     exposed_since: dict[str, float] = field(default_factory=dict)  # contract -> since when the run holds a position on it
     warmup_catalog: Path | None = None  # the run's temporary Catalog of warm-up bars (engine.history)
@@ -208,8 +211,16 @@ class Session:
                 raise Refusal("LIVE_JOURNAL_UNAVAILABLE", "the private journal cannot persist lifecycle evidence") from None
             return False
 
-    def begin_stop(self, reason: str, *, source_reason: str | None = None) -> None:
-        self.failed = self.failed or reason not in UNFAILED  # also when a stop has begun already
+    @property
+    def marked_failed(self) -> bool:
+        """What the run's records say: also when nothing but an order's silence failed it (Absent.cause)."""
+        return self.failed or bool(self.absent.cause)
+
+    def begin_stop(self, reason: str, *, source_reason: str | None = None, silent: set[str] | None = None) -> None:
+        if silent and not self.stopping:
+            self.absent.cause = silent  # a failure unless they are proven absent (live_absent.exit_status)
+        else:
+            self.failed = self.failed or reason not in UNFAILED  # also when a stop has begun already
         if not self.stopping:
             self.stopping, self.stop_at = True, time.monotonic()
             self.event("stopping", reason=reason, source_reason=source_reason, strict=False)
@@ -285,7 +296,7 @@ class Session:
     def stop_verifies(self) -> bool:
         """Whether a run's stop seen before its connected start is verified waits for that read and ends through the
         STOP path, as one seen after it (#4136): an operator's STOP or the lapsed duration ends a flat run clean."""
-        return self.mode == "run" and self.stopping and not (self.interrupting or self.failed)
+        return self.mode == "run" and self.stopping and not (self.interrupting or self.marked_failed)
 
     def finish_stop(self) -> None:
         """Once its account is verified, a start that finishes an earlier start's stop takes the STOP path for it."""
@@ -346,7 +357,13 @@ class Session:
         late = sorted(unplaced.union(self.gaps.update(round(now * 1_000_000_000), uncovered)))
         if late:
             self.event("protection_missing", strict=False, positions=late)
-            self.begin_stop("protection_missing")
+            # Nothing but silence: each of them has a stop or market close that Binance never answered.
+            silent: list[set[str]] = [set()]
+            with suppress(Exception):  # the stop begins all the same, as a failure
+                silent = [{str(order.client_order_id) for order in protection.orders_of(cache, position.id) if order.is_reduce_only
+                           and order.status == OrderStatus.SUBMITTED and order.order_type.name in (*protection.STOP_TYPES, "MARKET")}
+                          for position in owned(cache.positions_open, self.manifest) if str(position.id) in late]
+            self.begin_stop("protection_missing", silent=set().union(*silent) if all(silent) else None)
 
     def check_excess(self, cache, now: float) -> None:
         """Journal once each position whose resting stops hold more than it (none of it left included) while another
@@ -377,15 +394,17 @@ class Session:
         every second for as long as the run lasts. A held start only asks (#5248): it admits no entry, so it closes no
         gate, and the bound is left to the start that trades again, as before."""
         found = {str(order.client_order_id): order for order in owned(cache.orders_inflight, self.manifest)
-                 if order.venue_order_id is None}  # SUBMITTED, or its cancel was asked for since
+                 if order.venue_order_id is None and str(order.client_order_id) not in self.absent.orders}  # SUBMITTED, or its cancel was asked for since
         # One this start inherited is asked for, and closes entries, at once: what became of it comes first (#6605).
         asked = now if self.submitted is not None else now - SUBMISSION_QUERY_SECONDS
         self.submitted = {cid: (self.submitted or {}).get(cid, [now, asked]) for cid in found}
         for cid, times in self.submitted.items():
             since, asked = times
             if self.mode != "held" and now - since >= SUBMISSION_UNRESOLVED_SECONDS and not self.stopping:
+                if live_absent.lost_alone(self, found[cid]):
+                    continue
                 self.event("submission_unresolved", strict=False, client_order_id=cid, seconds=int(now - since))
-                self.begin_stop("submission_unresolved")
+                self.begin_stop("submission_unresolved", silent={cid})
             if now - asked >= SUBMISSION_QUERY_SECONDS:
                 times[1] = now
                 order = found[cid]
@@ -492,7 +511,7 @@ class Session:
         if source is None:
             return
         cache = native_cache(source)
-        for order in owned(lambda strategy_id: pending_orders(cache, strategy_id), self.manifest):
+        for order in owned(lambda strategy_id: pending_orders(cache, strategy_id, self.absent.orders), self.manifest):
             if order.is_reduce_only:
                 continue
             cid = str(order.client_order_id)

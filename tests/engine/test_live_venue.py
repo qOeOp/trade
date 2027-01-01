@@ -454,6 +454,22 @@ class ReadOnlyVenueTest(unittest.TestCase):
                      "https://evil.invalid/fapi/v2/account"]:
             self.assertEqual(refused(client.get, path, error=Refusal).code, "LIVE_READ_PATH")
 
+    def test_only_binances_own_answer_says_that_an_order_does_not_exist(self):
+        client, sent = BinanceReadOnly(Credentials("hidden-key", "hidden-secret")), []
+        for status, body, expected in ((400, b'{"code":-2013}', True), (400, b'{"code":-1121}', None), (400, b"<html>", None), (404, b'{"code":-2013}', None)):
+            def response(request, timeout, status=status, body=body):
+                sent.append(request.get_method())
+                if "/fapi/v1/order?" in request.full_url:
+                    raise urllib.error.HTTPError(request.full_url, status, "", {}, io.BytesIO(body))
+                return Answer({"serverTime": 123} if request.full_url.endswith("/time") else [])
+
+            with self.subTest(body), patch.object(client.opener, "open", side_effect=response):
+                if expected is None:
+                    self.assertEqual(refused(client.holds_none, "BTCUSDT", "x", False, 10**12, error=Refusal).code, "LIVE_ACCOUNT_UNAVAILABLE")
+                else:
+                    self.assertIs(client.holds_none("BTCUSDT", "x", False, 10**12), expected)
+        self.assertEqual(set(sent), {"GET"})
+
     def test_signed_get_error_never_contains_url_signature_or_credentials(self):
         client = BinanceReadOnly(Credentials("hidden-key", "hidden-secret"))
         seen = []
