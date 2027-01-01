@@ -117,9 +117,16 @@ ELSEWHERE = {"code": "RESEARCH_ON_WORKSTATION", "message": "this host serves Pap
 DEV = "/"  # with --dev-assets: what is not the page or under /api/ goes to the Vite dev server
 SYMBOL = re.compile(r"[^\W_]+\Z")  # engine.config.SYMBOL: a contract as the market holds it, a non-ASCII coin included
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")  # a UTC day
-# A request to Live, this computer's or a remote machine's, in whatever form its target was sent.
-LIVE_PATH = re.compile(r"[^/?#]*(?://[^/?#]*)?/api/(?:exec/(?:remote/[^/]*/)?)?live(?:[/?#]|\Z)")
 STALE = timedelta(hours=26)  # market.health.STALE: a status older than this is a stuck command
+
+
+def _live(target: str) -> bool:
+    """Whether a request's target is Live, this computer's or a remote machine's, in whatever form it was sent
+    (`http://host/api/live` too, which no route takes)."""
+    before, _, route = target.partition("?")[0].partition("#")[0].partition("/api/")
+    names = route.split("/", 4)
+    return "/" not in before.replace("//", "", 1) and (
+        names[0] == "live" or names[:2] == ["exec", "live"] or names[:2] == ["exec", "remote"] and names[3:4] == ["live"])
 
 
 def _market_day(at: str) -> bool:
@@ -560,7 +567,7 @@ def handler(hub: Hub, hosts: frozenset[str], options: Options) -> type[BaseHTTPR
             # contain malformed input; never put them in access logs, nor a request line that could not be read.
             if not self.command:
                 self.log_message("unreadable request line %s", int(code))
-            elif int(code) >= 400 and not LIVE_PATH.match(self.path) and (code, self.command, self.path) != (502, "GET", SETUP):
+            elif int(code) >= 400 and not _live(self.path) and (code, self.command, self.path) != (502, "GET", SETUP):
                 super().log_request(code, size)
 
         def log_error(self, format: str, *args) -> None:
