@@ -555,12 +555,14 @@ def _restarts(native, lifecycle):
     if native is None or lifecycle is None:
         return None
     finishing = {index for index, row in enumerate(native) if row.get("event") == "resuming" and begun_stop(native[:index]) is not None}
-    found, reported = False, set()  # the ends of starts whose source had reported a finding of its own (engine.live_lifecycle)
+    # The row that tells of a start whose source reported a finding of its own (engine.live_lifecycle): its end, or the next start when killed before it.
+    found, reported = False, set()
     for index, row in enumerate(native):
-        if row.get("event") in ("preflight", "source_findings"):
-            found = row["event"] == "source_findings" and (_count(row, "finding_count") > _count(row, "entry_gate_findings"))
-        elif row.get("event") in ("interrupted", "rewarming") and found:
+        if row.get("event") == "source_findings":
+            found = _count(row, "finding_count") > _count(row, "entry_gate_findings")
+        elif found and row.get("event") in ("interrupted", "rewarming", "resuming") and index not in finishing:
             reported.add(index)
+            found = False
     ended = _unbooked(native)
     rows = [{"event": "finishing" if index in finishing else row["event"], "observed_ns": str(row["observed_ns"]),
              "held": row.get("held") if isinstance(row.get("held"), bool) else None, "retry": row.get("retry") is True,
