@@ -48,7 +48,7 @@ from engine.live_errors import LiveRefusal as Refusal
 from engine.config import symbol_of
 from engine.live_records import contract as contract_id, journal, keep, owned, pending_orders, strategy_ids
 from engine.live_venue import require_account_mode, require_clock, require_flat, require_own_symbol, venue_legs
-from engine.live_observation import GTD_SENT_NS
+from engine.live_observation import GTD_SENT_NS, expired, in_time
 from engine.order_rules import native_cache, unclosed
 from engine.realtime import RENEW_AFTER_SECONDS, RENEW_SECONDS
 
@@ -274,18 +274,6 @@ def hold_queued(session) -> None:
         live_observation.drop_observation(session)
     for pending in session.pending_entries:
         hold(session, pending)
-
-
-def in_time(order, behind_ms: int = 0) -> bool:
-    """A GTD order can still be sent: it reaches Binance with more than its minimum left, by Binance's clock,
-    which this one is at most `behind_ms` behind."""
-    return order.time_in_force != TimeInForce.GTD or order.expire_time_ns - time.time_ns() - behind_ms * 1_000_000 > GTD_SENT_NS
-
-
-def expired(pending) -> bool:
-    """A held entry's limit has passed, or a GTD one, held or not, waited until it can be sent no more (#6750): it is
-    denied alone."""
-    return pending.deadline_ns is not None and time.time_ns() > pending.deadline_ns or not in_time(pending.order)
 
 
 def require_send_time(pending) -> None:

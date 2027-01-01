@@ -1,0 +1,1 @@
+- Fixed — Paper: in a run resumed while Binance had paused a contract, an order not sent on it says so instead of "Binance delisted the contract", and a position there that its stops do not cover is journalled as a protection gap. A contract Binance delisted is skipped as before (#6790).

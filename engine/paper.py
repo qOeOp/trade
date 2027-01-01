@@ -416,6 +416,7 @@ def _run(args) -> bool:
                                                   release=release_before)
         session.account, session.preread, session.stopped = PaperAccount(args.output, backend), preread, paper_journal.STOP.is_set
         session.ended, session.settled = frozenset(ended), settlement.settled(args.output) if saved else frozenset()
+        session.paused = frozenset(iid for iid, at in ended.items() if at is None)
         checkpoint.dirty(args.output)
         warm_at = session.warm_at  # a recovery that back-fills an aggregation may move it (Session.crossed)
         if saved:

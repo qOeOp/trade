@@ -345,7 +345,7 @@ class GateTests(unittest.TestCase):
     def test_a_late_answer_of_the_native_cache_holds_entries_without_a_deadline_and_reopens_at_once(self):
         pending, now = self.pending(time.time_ns(), bar_type=BAR), time.monotonic()
         self.session.pending_entries.append(pending)
-        self.assertFalse(self.late(self.session))
+        self.assertTrue(self.late(self.session), "late is no failure")
         self.assertEqual((live_connection.reasons(self.session), pending.held, pending.deadline_ns),
                          ({"persistence_late"}, True, None))
         self.assertFalse(live_connection.held_bar(self.session, SimpleNamespace(bar_type=BAR)))  # the next bar goes on

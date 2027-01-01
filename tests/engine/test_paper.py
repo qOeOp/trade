@@ -26,7 +26,7 @@ from nautilus_trader.model import (BarType, CustomData, FundingRateUpdate, Instr
 from nautilus_trader.trading import Strategy
 
 from engine import (flow, history, klines, order_rules, paper, paper_journal, paper_recorder,
-                    paper_session, paper_source, realtime, warmup_read, warmup_venue)
+                    paper_session, paper_source, protection, realtime, warmup_read, warmup_venue)
 from engine.paper_account import PaperAccount
 from engine.paper_redis import CacheUnavailable
 from engine.cadence import Cadence
@@ -1250,8 +1250,8 @@ class StartedTests(unittest.TestCase):
                     self.assertRaises(StopIteration):
                 paper._run(args)
         session = plan.call_args.kwargs["fetch"].keywords["session"]
-        self.assertEqual((plan.call_args.args[0], session.ended, session.fallen),
-                         (["AAAUSDT", "BBBUSDT"], {iid}, None))
+        self.assertEqual((plan.call_args.args[0], session.ended, session.paused, session.fallen),
+                         (["AAAUSDT", "BBBUSDT"], {iid}, {iid}, None))
 
     def test_a_resumed_run_keeps_the_pauses_summary_until_its_node_runs(self):
         """#6583: a run killed later writes none, and its seal took the pause's end for its own; a resume refused before
@@ -1785,11 +1785,27 @@ class EntryTermsTests(unittest.TestCase):
         get.assert_not_called()
         self.assertIs(self.sent.call_args.args[0], order)
 
+    def test_only_a_delisted_contract_s_position_goes_without_the_protection_check(self):
+        session, position = paper_journal.SESSION, SimpleNamespace(instrument_id=IID, id="P-1")
+        recorder = SimpleNamespace(cache=SimpleNamespace(positions_open=lambda: [position]), clock=mock.Mock(), _cancel=mock.Mock(),
+                                   cadence={}, gaps=mock.Mock(**{"update.side_effect": lambda now, filled: [*filled], "since": {"P-1": 1}}))
+        session.ended = session.paused = frozenset({str(IID)})
+        with mock.patch.multiple(paper_recorder, signed=lambda _: Decimal(1)), \
+                mock.patch.multiple(protection, of_position=mock.Mock(), stop_quantity=lambda *_: Decimal(0), filling=mock.Mock()):
+            paper_recorder.Recorder._protection(recorder)
+            self.assertEqual([call.args[0] for call in self.journal.call_args_list], ["protection_gap"], "paused: still held")
+            paper_recorder.Recorder._delisted(recorder, {str(IID): 5})
+            self.assertEqual((session.ended, session.paused), ({str(IID)}, frozenset()))
+            paper_recorder.Recorder._protection(recorder)
+        self.assertEqual([call.args[0] for call in self.journal.call_args_list], ["protection_gap", "delisted"])
+
     def test_no_order_of_a_source_goes_out_on_a_contract_binance_delisted(self):
         """#6390: a replay's engine takes none after a settlement either; the Sandbox would fill it at the last price."""
-        with mock.patch.object(paper_journal.SESSION, "ended", frozenset({str(IID)})):
+        for paused, said in ((frozenset(), "Binance delisted"), (frozenset({str(IID)}), "Binance had paused")):
             for reduce_only in (False, True):
-                with self.subTest(reduce_only=reduce_only):
+                with self.subTest(reduce_only=reduce_only, paused=paused), \
+                        mock.patch.object(paper_journal.SESSION, "ended", frozenset({str(IID)})), \
+                        mock.patch.object(paper_journal.SESSION, "paused", paused):
                     self.journal.reset_mock()
                     _, get = self.submit(self.exchange("0.10"), reduce_only=reduce_only)
                     get.assert_not_called()
@@ -1797,6 +1813,7 @@ class EntryTermsTests(unittest.TestCase):
                     [call] = self.journal.call_args_list
                     self.assertEqual((call.args, call.kwargs["code"], call.kwargs["client_order_id"]),
                                      (("entry_not_sent",), "PAPER_INSTRUMENT", "O-1"))
+                    self.assertTrue(call.kwargs["reason"].startswith(said))
         self.assertEqual(paper_journal.STOP_REASON, [])
 
     def test_a_contract_answer_without_its_status_refuses_the_entry(self):

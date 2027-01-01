@@ -230,8 +230,8 @@ class Session:
         live_connection.hold_queued(self)  # a start's own read is dropped too: it would grow stale meanwhile, and is asked again
 
     def check_storage(self) -> bool:
-        """Whether the journal and the native cache keep what is written now. An answer that is late (persistence_late)
-        holds entries until it comes; a failure ends the run."""
+        """False once the journal or the native cache failed to keep what is written, which ends the run. An answer that
+        is late is no failure: it holds entries until it comes (persistence_late)."""
         if self.persistence_failed or self.journal_failed:
             self.persistence_late = False  # nothing asks for the answer any more
             return False
@@ -240,7 +240,7 @@ class Session:
             if late != self.persistence_late:
                 self.persistence_late = late
                 self._on_persistence()
-            return not late
+            return True
         except (Refusal, OSError):
             self.persistence_failed, self.native_flat = True, False
             self.persistence_late = False
@@ -250,7 +250,7 @@ class Session:
 
     def settle_storage(self) -> bool:
         """check_storage once a late answer has come: for a claim that rests on what the native cache kept."""
-        while not self.check_storage() and self.persistence_late:
+        while self.check_storage() and self.persistence_late:
             time.sleep(0.05)
         return not (self.persistence_failed or self.journal_failed)
 
@@ -453,7 +453,7 @@ class Session:
         nothing of it was admitted, so the control starts the run again, within its hourly limit. Whether this start
         ends as one; a first start, failed storage, or a stop or failure that came first keeps ending the run. Without a
         `reason` its node never started and takes no command: its inherited entries are the next start's to cancel."""
-        if self.armed_ns is None or not self.check_storage() and not self.persistence_late:
+        if self.armed_ns is None or not self.check_storage():
             return False  # a late answer is waited for once the node has stopped (engine.live)
         if not self.observe_stop_intent():
             live_connection.discard_observation(self)
