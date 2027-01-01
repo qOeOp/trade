@@ -245,7 +245,7 @@ until two comparisons in a row miss it at Binance: that opens the gap if Binance
 than the run's other stops cover, and the run asks Binance for the order. The answer also books what the stop
 filled (without its commission, which that answer does not carry).
 
-**Drawdown brake** (`engine/live_brake.py`, design §3.5). Every 15 seconds the runner reads the account; equity is the USDT
+**Drawdown brake** (`engine/live_brake.py`, design §3.5). Every 15 seconds, and 5 after a failed read (in its turn after a 403, a 418, a 429 or a `Retry-After`), the runner reads the account; equity is the USDT
 wallet plus its unrealized result, so fees and funding count. Once it is 15% (or the tighter share the run was prepared with)
 below the run's highest equity, which a start again carries on, the run takes the STOP path (`drawdown`), is not a failure, and
 never trades again. With a position open, no equity read for 60 seconds (`drawdown_unverified`) or no mark price of its

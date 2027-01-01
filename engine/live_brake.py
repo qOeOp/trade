@@ -16,13 +16,15 @@ from decimal import ROUND_DOWN, Decimal
 import json
 from pathlib import Path
 
-from engine import live_observation
+from engine import binance_ban, live_observation
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_records import journal, keep
+from engine.live_venue import VENUES
 from engine.config import read_regular_file
 
 BUDGET_SHARE = Decimal("0.85")
 READ_SECONDS = 15
+READ_AGAIN_SECONDS = 5  # after a failed read, so the time left to the next turn adds less to an outage (#6929)
 UNREAD_SECONDS = 60  # with a position open and no equity read for this long, the brake cannot be applied
 
 
@@ -106,8 +108,8 @@ def observe(session, snapshot: dict, now: float) -> None:
 
 
 def tick(session, exposed: bool, now: float) -> None:
-    """Read the account every READ_SECONDS. With a position open and no equity for UNREAD_SECONDS the brake cannot be
-    applied, which counts as reaching it and fails the run."""
+    """Read the account every READ_SECONDS, and READ_AGAIN_SECONDS after a read failed, unless Binance asked for fewer requests
+    meanwhile. With a position open and no equity for UNREAD_SECONDS the brake cannot be applied, which counts as reaching it and fails the run."""
     brake = session.brake
     if brake.last_seen is None:
         brake.last_seen = now
@@ -123,6 +125,8 @@ def tick(session, exposed: bool, now: float) -> None:
                 observe(session, snapshot, now)
         except Exception:  # an unread or incomplete account: only this read is lost, UNREAD_SECONDS bounds it
             brake.observation = None
+            if not binance_ban.limited(VENUES[session.manifest["config"]["environment"]]["rest"], brake.last_read):
+                brake.last_read = min(brake.last_read, now - READ_SECONDS + READ_AGAIN_SECONDS)  # never after its turn
     if exposed and now - brake.last_seen >= UNREAD_SECONDS and not session.stopping:
         session.failed = True
         session.event("drawdown_unverified", strict=False, unread_seconds=int(now - brake.last_seen))

@@ -15,11 +15,15 @@ import urllib.parse
 UNSTATED_SECONDS = {418: 120, 429: 1}  # without a usable Retry-After: Binance's shortest ban; one second
 
 _ends: dict[str, float] = {}  # host -> time.monotonic() at which it may be read again
+_limited: dict[str, float] = {}  # host -> time.monotonic() of its last answer that asked for fewer requests
 _lock = threading.Lock()
 
 
 def record(url: str, status: int, retry_after: str | None) -> None:
     """Keep the end a 418 or 429 answer of `url`'s host gives; any other answer gives none."""
+    if status in (403, 418, 429) or retry_after is not None:  # 403: its firewall's limit
+        with _lock:
+            _limited[urllib.parse.urlsplit(url).netloc] = time.monotonic()
     if status not in (418, 429):
         return
     try:
@@ -38,3 +42,11 @@ def left(url: str) -> float:
     with _lock:
         end = _ends.get(urllib.parse.urlsplit(url).netloc)
     return max(0.0, end - time.monotonic()) if end is not None else 0.0
+
+
+def limited(url: str, since: float) -> bool:
+    """Whether `url`'s host has asked for fewer requests (a 403, 418, 429 or a Retry-After) from `since` (time.monotonic()) on, or
+    may not be read now: a failed read is then not sent again sooner than in its turn."""
+    with _lock:
+        last = _limited.get(urllib.parse.urlsplit(url).netloc)
+    return last is not None and last >= since or left(url) > 0
