@@ -36,10 +36,21 @@ STOP_READ_SECONDS = 10
 # The connected read failed or did not end in time: it says nothing about the account.
 UNREAD = frozenset({"LIVE_ACCOUNT_UNAVAILABLE", "LIVE_OBSERVATION_STALE"})
 
+def reported(session: Session) -> bool:
+    """Whether the source of any start of this run reported a finding of its own (source_outcome's rows)."""
+    try:
+        rows = journal(session.output)
+    except (OSError, ValueError):
+        return True  # a damaged journal shows none of them: not taken for a run without
+    return any(row.get("event") == "source_findings" and row.get("finding_count", 0) > row.get("entry_gate_findings", 0)
+               for row in rows)
+
+
 def source_outcome(session: Session, cache) -> None:
     """Keep native failures authoritative and label the source's own declared findings. A finding an instance added
     while it handled the entry gate's own denial (engine.live_source) is journalled with the rest and does not fail
-    the start: the denial was the product's, and the run goes on after it."""
+    the start: the denial was the product's, and the run goes on after it. Any other fails the run when it ends, not a
+    start the control starts again after (the owner, 2027-01-01; #6788): that left its positions without a strategy."""
     if session.mode not in ("run", "finish"):
         return  # Old source failures do not invalidate a later successful flat reconciliation.
     # An entry the entry gate denied in any start (engine.live_connection.deny) is no native failure, nor is a close
@@ -49,7 +60,9 @@ def source_outcome(session: Session, cache) -> None:
         order.status in (OrderStatus.REJECTED, OrderStatus.DENIED) and str(order.client_order_id) not in excused
         for order in cache.orders())
     session.failed = session.failed or denied
+    again = session.interrupting or session.rewarming
     if not session.sources:
+        session.failed = session.failed or not again and reported(session)
         return
     try:
         found, gated_count = [], 0
@@ -60,10 +73,10 @@ def source_outcome(session: Session, cache) -> None:
             found += part
             # Of this instance's findings, as many of each text as it added while handling the gate's denials.
             gated_count += sum((Counter(part) & session.gate_findings.get(str(source.strategy_id), Counter())).values())
-        session.failed = session.failed or len(found) > gated_count
         session.event("source_findings", strict=False, evidence="source_self_report",
                       denied_or_rejected_native_orders=denied, findings=[value[:1000] for value in found[:100]],
                       finding_count=len(found), entry_gate_findings=gated_count)
+        session.failed = session.failed or not again and reported(session)  # this start's row included
     except Exception as exc:
         session.failed = True
         session.event("source_findings", strict=False, evidence="source_self_report",

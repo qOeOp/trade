@@ -545,6 +545,29 @@ class LiveTests(unittest.TestCase):
         live.source_outcome(session, cache)
         self.assertTrue(session.failed)
 
+    def test_a_finding_fails_the_run_when_it_ends_and_no_start_that_is_started_again(self):
+        """#6788: an interruption or a new warm-up leaves the run to start again; whatever start ends it, a stop that
+        finishes without a source included, answers for the findings of them all."""
+        cache = native_cache_mock()
+        cache.orders.return_value = []
+
+        def outcome(found, mode="run", **state):
+            session = live.Session(self.manifest, self.output, mode, account_verified=True)
+            session.sources = {} if found is None else {"BTCUSDT": mock.Mock(**{"replay_integrity_findings.return_value": found})}
+            for name, value in state.items():
+                setattr(session, name, value)
+            live.source_outcome(session, cache)
+            return session.failed
+
+        self.assertFalse(outcome([]))
+        self.assertFalse(outcome(["cancel rejected"], interrupting=True))
+        self.assertFalse(outcome([], rewarming=True))
+        self.assertTrue(outcome([]))  # the source built anew does not know it
+        self.assertTrue(outcome(None, "finish"))
+        self.assertFalse(outcome(None, "finish", interrupting=True))
+        cache.orders.return_value = [SimpleNamespace(status=OrderStatus.REJECTED, client_order_id="O-1")]
+        self.assertTrue(outcome([], interrupting=True))  # a native rejection still ends it
+
     def test_findings_made_while_handling_the_gates_own_denial_do_not_fail_the_start(self):
         """20261114-28: only as many of each text as the instance added during the gate's denials are set aside."""
         from collections import Counter
@@ -1109,6 +1132,12 @@ class LiveTests(unittest.TestCase):
                     status = live.execute(args)
                 self.assertEqual((status, self.events()[-1]["event"]), expected)
                 (self.output / "events.jsonl").write_text(events)
+        with (self.output / "events.jsonl").open("a") as stream:  # an earlier start's source reported a finding (#6788)
+            stream.write(json.dumps({"event": "source_findings", "finding_count": 1, "entry_gate_findings": 0}) + "\n")
+        with mock.patch.object(live.BinanceReadOnly, "snapshot", return_value=self.held_snapshot()), \
+                mock.patch.object(live, "LiveCache"), \
+                mock.patch.object(live, "build_node", side_effect=ends(lambda session: session.begin_stop("requested"))):
+            self.assertEqual((live.execute(args), self.events()[-1]["event"]), (1, "reconcile_stopped"))
 
     def test_a_run_that_ended_venue_flat_exits_zero_unless_it_failed(self):
         args = self.armed_run()
