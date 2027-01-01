@@ -1141,6 +1141,38 @@ class NativeEntryTests(unittest.TestCase):
         self.advance("99.00", "100.00")
         self.assertEqual((self.status(small), self.status(whole)), (OrderStatus.CANCELED, OrderStatus.ACCEPTED))
 
+    def test_an_early_stop_is_denied_alone_while_the_run_stops_too(self):
+        position, make = self.replaced_stop()
+        for stop in ({}, {"interrupting": True}):
+            with self.subTest(**stop), patch.multiple(self.session, stopping=True, **stop):
+                self.source.submit_order(order := make(), position_id=position.id)
+                self.assertEqual(self.status(order), OrderStatus.DENIED)
+        self.assertFalse(self.session.failed or live.strategy_runtime.FAILURES)
+
+    def test_any_other_wrong_stop_is_refused_as_before_while_the_run_stops(self):
+        position, _ = self.replaced_stop()
+        self.session.stopping = True
+        wrong = self.source.order_factory.stop_market(self.iid, OrderSide.SELL, Quantity.from_str("0.500"), Price.from_str("90.00"),
+                                                      reduce_only=True, trigger_type=TriggerType.MARK_PRICE)
+        self.assertEqual(refused(lambda: self.source.submit_order(wrong, position_id=position.id), error=Refusal).code, "ORDER_RULE")
+        self.advance("99.00", "100.00")  # the cancel is answered
+        self.stop("0.300")
+        over = self.source.order_factory.stop_market(self.iid, OrderSide.SELL, Quantity.from_str("0.500"), Price.from_str("90.00"), reduce_only=True)
+        self.assertEqual(refused(lambda: self.source.submit_order(over, position_id=position.id), error=Refusal).code, "ORDER_RULE")
+        self.assertEqual(self.read_events("stop_denied"), [])
+
+    def test_the_closes_of_a_run_that_stops_do_not_wait_for_a_kept_cancel(self):
+        position, small = self.kept_cancel()
+        self.session.begin_stop("requested")
+        self.source.close_position(position, reduce_only=True)  # as engine.live_lifecycle closes
+        self.advance("99.00", "100.00")
+        self.assertTrue(self.engine.cache.position(position.id).is_closed)
+        Strategy.cancel_order(self.source, small.client_order_id)  # as the stop cancels what is left
+        for _ in range(4):
+            self.advance("99.00", "100.00")
+        self.assertTrue(self.engine.cache.position(position.id).is_closed and self.engine.cache.order(small.client_order_id).is_closed)
+        self.assertFalse(self.session.failed)
+
     def test_an_early_stop_with_any_other_breach_ends_the_run(self):
         position, _ = self.replaced_stop()
         def stop(side=OrderSide.SELL, **more):
