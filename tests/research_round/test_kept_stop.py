@@ -79,6 +79,22 @@ class KeptStopReplayTests(unittest.TestCase):
                 self.assertIn(("LIMIT", "CANCELED"), {order[:2] for order in orders})
                 self.assertLessEqual(len(orders), 1 + 2 * len(RISING))
 
+    def test_where_the_entry_fills_at_once_it_trades_as_a_source_that_sends_one_stop(self):
+        class Once(Keeper):
+            def keep_stop(self, position_id):
+                if position_id is not None and not self.stop_replaced:
+                    self.stop_replaced[position_id] = True
+                    self.submit_stop(self.cache.position(position_id))
+
+        entry = on_second_bar(lambda factory: factory.market(INSTRUMENT_ID, OrderSide.BUY, Quantity.from_str("1.000")))
+        crash = {5: ("101.00", "101.00", "89.00", "89.50")}
+        for prices in ({}, crash):
+            with self.subTest(prices=prices):
+                kept, once = (replay(entry, script=type("Probe", (script,), {"on_stop": lambda source: None}),
+                                     volume=RISING, prices=prices)[:2] for script in (Keeper, Once))
+                self.assertEqual(kept, once)
+                self.assertEqual(len(kept[0]), 1 + bool(prices))
+
     def test_after_a_partial_exit_the_stop_is_cut_only_beside_another_position_on_its_side(self):
         for beside in (False, True):
             def act(source, count):
