@@ -14,6 +14,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 from unittest import mock
 
@@ -180,6 +181,32 @@ class ReplayClosureTests(unittest.TestCase):
         job = (ROOT / ".github/workflows/ide-image.yml").read_text().split("\n  fresh-install:\n", 1)[1]
         selectors = re.findall(r"python3 (\.github/scripts/\S+\.py)", job.split("\n  gate:\n", 1)[0])
         self.assertEqual(set(selectors), {".github/scripts/replay-changed.py"})
+        self.assertIn("    needs: [changes, pair, image]\n", job)
+        self.assertIn("PAIR: ${{ needs.pair.outputs.replay }}\n", job)
+
+    def test_fresh_install_runs_a_paired_build_on_its_pair_without_waiting(self):
+        """#6976: a push it compared with the push before it, not with the last replay build, as `pair` does."""
+        job = (ROOT / ".github/workflows/ide-image.yml").read_text().split("\n  fresh-install:\n", 1)[1]
+        script = textwrap.dedent(job.split("      - name: Name this build's images", 1)[1].split("        run: |\n", 1)[1]
+                                 .split("\n      - uses:", 1)[0])
+        pair = "ghcr.io/o/trade-runtime@sha256:" + "a" * 64
+        with tempfile.TemporaryDirectory() as temp:
+            stand_ins = {"git": "echo rev", "sleep": "echo waited >&2; exit 1",
+                         "python3": 'case "$*" in *--current*) echo ghcr.io/o/trade-runtime:main;; '
+                                    '*) echo changed=true > "$GITHUB_OUTPUT";; esac',
+                         "docker": f'echo "$*" >> {temp}/asked\n[ "$4" = --raw ] && echo \'{{"manifests": [{{"platform": '
+                                   '{"architecture": "amd64"}, "digest": "sha256:amd"}]}\' || echo \'{"digest": "sha256:it"}\''}
+            for name, body in stand_ins.items():
+                (path := Path(temp) / name).write_text(f"#!/bin/bash\n{body}\n")
+                path.chmod(0o755)
+            done = subprocess.run(["bash", "-e", "-c", script], capture_output=True, text=True, timeout=30, env={
+                "PATH": f"{temp}:{os.environ['PATH']}", "OWNER": "O", "EVENT": "push", "BEFORE": "1", "PR_BASE": "", "PAIR": pair,
+                "RUNNER_TEMP": temp, "GITHUB_OUTPUT": f"{temp}/out"})
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("runtime=ghcr.io/o/trade-runtime@sha256:amd\n", (Path(temp) / "out").read_text())
+            asked = (Path(temp) / "asked").read_text()
+        self.assertIn(f"--raw {pair}\n", asked)
+        self.assertNotIn("trade-runtime:sha-", asked)
 
     def test_pyproject_holds_only_the_project_and_its_dependencies(self):
         # pyproject.toml is copied into the replay image, so a change to it selects a replay build unless only its
