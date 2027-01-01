@@ -139,7 +139,7 @@ class BrakeTests(unittest.TestCase):
                 def refuse(request, timeout, status=status, headers=headers):
                     raise urllib.error.HTTPError(request.full_url, status, "x", headers, io.BytesIO(b""))
                 self.session.account_reader.opener.open = refuse
-                start = time.monotonic()
+                start = float(int(time.monotonic()))  # a fraction can round fifteen seconds down
                 live_brake.tick(self.session, True, start)
                 self.session.brake.observation.result.exception(timeout=5)
                 live_brake.tick(self.session, True, start + 1)
