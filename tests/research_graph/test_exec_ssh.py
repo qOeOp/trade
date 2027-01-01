@@ -153,9 +153,11 @@ class ListenerTests(Sockets):
         configuration = self.directory / "full" / "configuration.json"
         for path, written in (("/api/live/runs/example/start", None), ("/api/live/credentials", None), ("/api/live/notify", None),
                               ("/api/live/runs/example/stop", "{"), ("/api/live/runs/example/stop", "[]"),
-                              ("/api/live/runs/example/stop", "{}")):
+                              ("/api/live/runs/example/stop", "{}"), ("/api/live/runs/example/stop", "")):
             with self.subTest(path=path, written=written):
-                if written is not None:
+                if written == "":
+                    configuration.unlink()
+                elif written is not None:
                     configuration.write_text(written)
                 status, body = self.call("POST", path, b'{"request_id":"abcdefgh"}')
                 self.assertEqual((status, body["error"]["code"]), (403, "EXEC_LIVE_READ_ONLY"))
@@ -163,12 +165,25 @@ class ListenerTests(Sockets):
 
     def test_a_stop_reaches_an_execution_only_control_that_cannot_list_its_runs(self):
         """#6985: a listing waits for the account lock; the stop is sent without one."""
-        live, path = control(self.directory / "busy", live_configuration.EXECUTION), self.directory / "stop.sock"
-        seen = answering(self, live, {"/api/live": (503, {"ok": False, "error": {"code": "LIVE_RECORD_UNAVAILABLE", "message": "x"}}),
-                                      "/api/live/runs/r/stop": (200, {"ok": True, "data": {}})})
-        listen(self, path, live)
-        self.assertEqual(call(self, path, "POST", "/api/live/runs/r/stop", b'{"request_id":"abcdefgh"}')[0], 200)
-        self.assertEqual(seen, [("POST", "/api/live/runs/r/stop", {"request_id": "abcdefgh"})])
+        stopped = threading.Event()
+        self.addCleanup(stopped.set)
+        for name, late in (("refused", False), ("late", True)):  # answers 503 at once; only once the stop has come
+            live, path, seen = control(self.directory / name, live_configuration.EXECUTION), self.directory / f"{name}.sock", []
+
+            def answer(method, route, body, _headers, seen=seen, late=late):
+                seen.append((method, route, json.loads(body) if body else None))
+                if method == "POST":
+                    stopped.set()
+                    return 200, {"ok": True, "data": {}}
+                if late:
+                    stopped.wait(5)
+                return 503, {"ok": False, "error": {"code": "LIVE_RECORD_UNAVAILABLE", "message": "x"}}
+            http_service(self.addCleanup, answer, live)
+            listen(self, path, live)
+            stopped.clear()
+            with self.subTest(name):
+                self.assertEqual(call(self, path, "POST", "/api/live/runs/r/stop", b'{"request_id":"abcdefgh"}')[0], 200)
+                self.assertEqual(seen, [("POST", "/api/live/runs/r/stop", {"request_id": "abcdefgh"})])
         self.assertEqual(exec_listener.EXECUTION, live_configuration.EXECUTION)
 
     def test_live_actions_are_forwarded_beside_an_execution_only_control(self):
