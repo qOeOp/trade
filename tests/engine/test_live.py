@@ -1844,6 +1844,37 @@ class LiveTests(unittest.TestCase):
         source.cancel_order.assert_not_called()
         self.assertEqual(live_absent.exit_status(session), 0)
 
+    def test_a_lost_stop_proven_absent_after_the_grace_ends_the_run_clean(self):
+        """#6771: sent at 0, the position closed since; the grace is over at 55, the second round at 90 proves it."""
+        session = live.Session(self.manifest, self.output, "run", account_verified=True)
+        source, began, cid = mock.Mock(), live.time.monotonic(), "01a2cecd-2a2a-7257-9a50-fad7e281024c"
+        session.sources, session.node = {"BTCUSDT": source}, mock.Mock()
+        stop = SimpleNamespace(is_reduce_only=True, is_closed=False, client_order_id=cid, side="SELL", instrument_id="BTCUSDT-PERP.BINANCE",
+                               status=OrderStatus.SUBMITTED, order_type=OrderType.STOP_MARKET, strategy_id=self.instance, venue_order_id=None,
+                               ts_submitted=0, ts_init=0)
+        cache = native_cache_mock()
+        cache.positions_open.return_value, cache.order = [], lambda _: stop
+        cache.orders.return_value = cache.orders_inflight.return_value = [stop]
+        observer = SimpleNamespace(session=session, last_query=began + 1000, cache=cache, query_account=mock.Mock())
+
+        def observe(_reader, _symbols, orders):
+            (future := Future()).set_result((live.time.monotonic(), {"orders": [], "algo_orders": [], "positions": []}, [True] * len(orders)))
+            return future
+
+        with mock.patch.object(live_absent, "observe", side_effect=observe), mock.patch.object(live_session, "Strategy"), \
+                mock.patch.object(live_absent, "require_clock"), mock.patch.object(live_absent.live_connection, "position_differences", return_value=[]), \
+                mock.patch.object(live_lifecycle.live_brake, "tick"), mock.patch.object(live_connection, "tick"), \
+                mock.patch.object(live.time, "time_ns") as wall, mock.patch.object(live.time, "monotonic") as monotonic:
+            for second in range(95):
+                wall.return_value, monotonic.return_value = second * 10**9, began + second
+                if second == 25:
+                    session.begin_stop("protection_missing", silent={cid})
+                live_lifecycle.Observer.observe(observer)
+                if session.native_flat:
+                    break
+        self.assertEqual((second, session.native_flat, session.failed, live_absent.exit_status(session)), (91, True, False, 0))
+        self.assertNotIn('"unresolved"', (self.output / "events.jsonl").read_text())
+
     def test_stop_gives_a_cancel_the_source_already_sent_one_interval(self):
         session = live.Session(self.manifest, self.output, "run", account_verified=True)
         session.begin_stop("requested")

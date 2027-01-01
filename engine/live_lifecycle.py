@@ -330,7 +330,8 @@ class Observer(Strategy):
             elif not pending:
                 session.native_flat = not (session.persistence_failed or session.journal_failed)
                 session.node.handle().stop()
-        if session.stop_at is not None and now - session.stop_at > STOP_GRACE_SECONDS and (
+        ended = session.native_flat or session.stop_venue_flat  # in this tick, which an order's proof can be after the grace
+        if session.stop_at is not None and now - session.stop_at > STOP_GRACE_SECONDS and not ended and (
                 left or not live_absent.awaited(session, self.cache, pending)):
             session.failed, session.unsettled = True, [str(order.client_order_id) for order in entries]
             session.event("unresolved", reason="native_exit_timeout" if left or not entries else "entry_unsettled", strict=False,
