@@ -126,7 +126,8 @@ class Compare(unittest.TestCase):
                  {"type": "OrderSubmitted", "client_order_id": "P1", "ts_event": close_of(3)}, filled("P1", close_of(3), "107.0", "1")]
         paused = {**{key: value for key, value in unread.items() if key != "code"}, "reason": "the run is stopping"}  # #6839
         halted = {**unread, "code": "PAPER_INSTRUMENT"}  # #6814: the contract's own state, also when Paper alone decided
-        for noted, events, theirs, cause in (([unread], ended, replay, "entry_gate"), ([unread], again, replay, "entry_gate"),
+        finer = {**unread, "code": "TERMS_CHANGED"}  # #6933: as the contract's own state
+        for noted, events, theirs, cause in (([unread], ended, replay, "entry_gate"), ([finer], ended, replay, "entry_gate"), ([finer], ended, [], "entry_gate"), ([unread], again, replay, "entry_gate"),
                                              ([halted], ended, replay, "entry_gate"), ([halted], ended, [], "entry_gate"),
                                              ([paused], ended, replay, "entry_gate"), ([paused], ended, [], "unexplained"),
                                              ([unread], ended, [], "unexplained"), ([], ended, replay, "unexplained")):

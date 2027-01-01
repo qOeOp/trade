@@ -78,6 +78,7 @@ SKIPPED_ELSEWHERE = {
     "tests.live_loopback.test_never_arrived": "runtime-image.yml (the execution image's Redis)",
     "tests.live_loopback.test_paper_lost_kline": "runtime-image.yml (the execution image's Redis)",
     "tests.live_loopback.test_paper_settlement": "runtime-image.yml (the execution image's Redis)",
+    "tests.live_loopback.test_paper_terms": "runtime-image.yml (the execution image's Redis)",
     "tests.live_loopback.test_settlement_down": "runtime-image.yml (the execution image's Redis)",
     "tests.live_loopback.test_terms": "runtime-image.yml (the execution image's Redis)",
     "tests.live_loopback.test_unsent_cancel": "runtime-image.yml (the execution image's Redis)",
