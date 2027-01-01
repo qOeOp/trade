@@ -85,7 +85,7 @@ class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delisti
 
     def submit_order(self, order, position_id=None, client_id=None, params=None):
         commands.require_connection(self._live)
-        if not order.is_reduce_only and not self._live.check_storage() and not self._live.persistence_late:
+        if not order.is_reduce_only and not self._live.check_storage():
             raise Refusal("LIVE_ENTRY_STOPPED", "new entries require healthy private persistence")
         symbol = self._live_symbol
         if self._live.observe_stop_intent() and not order.is_reduce_only:
@@ -442,8 +442,9 @@ def live_source(loaded: LoadedStrategy, session: Session, *, source_module: str 
     callbacks["_runner_breach"] = _live_breach
     # The runner warms the source before its on_start (engine.history.Warming).
     callbacks = strategy_runtime.deferred_start(callbacks)
-    combined = type("LiveSource_" + loaded.content_hash,
-                    (strategy_runtime.Subscriptions, _LiveConfigured, OrderRules, loaded.strategy_class), callbacks)
+    combined = boundary.outermost(type(
+        "LiveSource_" + loaded.content_hash,
+        (strategy_runtime.Subscriptions, _LiveConfigured, OrderRules, loaded.strategy_class), callbacks))
     symbols = live_settlement.traded(session)
     warmup_read.preread_source(loaded, [str(contract(symbol)) for symbol in symbols],  # T follows it
                                session.manifest["config"].get("proxy_url"), VENUES[session.manifest["config"]["environment"]]["rest"])

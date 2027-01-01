@@ -29,6 +29,7 @@ await components.link(loader({ stubs: {
   "state/paper": { usePaperRuns: () => null, useListingAt: () => null, usePaperService: () => paperService, activeRun: () => undefined, startPaper: async () => false, useStarting: () => false,
     useStartBlocked: () => startBlocked },
   "state/shell": { showRunsPage: () => {} },
+  "state/phone": { usePhone: () => false },
   "state/atom": { useAtom: () => ({}) },
   "state/timeZone": { useTimeZone: () => "UTC" },
   "state/stage": { choices: {}, choiceOf: () => ({}), chooseRun: () => {} },

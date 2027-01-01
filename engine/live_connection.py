@@ -51,7 +51,7 @@ from engine.live_errors import LiveRefusal as Refusal
 from engine.config import symbol_of
 from engine.live_records import contract as contract_id, journal, keep, owned, pending_orders, strategy_ids
 from engine.live_venue import require_flat
-from engine.live_observation import GTD_SENT_NS
+from engine.live_observation import GTD_SENT_NS, expired, in_time
 from engine.order_rules import native_cache, unclosed
 from engine.realtime import RENEW_AFTER_SECONDS, RENEW_SECONDS
 
@@ -96,6 +96,8 @@ class Connection:
     phantom_ns: int | None = None  # monotonic_ns of the first read that found Binance flat, the cache not (phantom), since a failed one or an outage
     phantom_reads: int = 0  # how many found it, failed ones between them or not
     held_cover: dict | None = None  # a held start's latest journalled verdict on its positions' stops (held_verdict)
+    held_failures: int = 0  # a held start's failed account reads in a row (held_failed)
+    unread_since: float | None = None  # when the comparison's reads began to fail (unread); a held start's: when that was last told
     stale_orders: dict[str, list[list[str]]] = field(default_factory=dict)  # compare's, of the latest complete read
     native_only: dict[str, list[str]] = field(default_factory=dict)  # compare's, of the latest complete read
     unlisted: dict[str, int] = field(default_factory=dict)  # a SUBMITTED stop -> monotonic_ns of the first read in a row without it
@@ -279,18 +281,6 @@ def hold_queued(session) -> None:
         hold(session, pending)
 
 
-def in_time(order, behind_ms: int = 0) -> bool:
-    """A GTD order can still be sent: it reaches Binance with more than its minimum left, by Binance's clock,
-    which this one is at most `behind_ms` behind."""
-    return order.time_in_force != TimeInForce.GTD or order.expire_time_ns - time.time_ns() - behind_ms * 1_000_000 > GTD_SENT_NS
-
-
-def expired(pending) -> bool:
-    """A held entry's limit has passed, or a GTD one, held or not, waited until it can be sent no more (#6750): it is
-    denied alone."""
-    return pending.deadline_ns is not None and time.time_ns() > pending.deadline_ns or not in_time(pending.order)
-
-
 def require_send_time(pending) -> None:
     """Every entry is sent with time left on a GTD order, and a held one by its deadline. A GTD entry asks at send only
     Binance's own minimum and a second for the way: rule 5's SEND_MARGIN_NS is the margin its account check spends (#4212)."""
@@ -457,12 +447,14 @@ def tick(session, observer, now: float) -> None:
         except Refusal as exc:
             state.observation, state.agreed, state.phantom_ns = None, None, None  # native reconciliation's reads failed too
             session.event("comparison", strict=False, agreed=False, found={"observation": [exc.code]})
+            live_observation.unread(session, now)
             return
         if snapshot is not None:
             state.observation = None
             judge(session, observer.cache, snapshot)
         return
     if state.disconnected:
+        state.unread_since = None  # no read is asked: `connection_lost` tells it
         return  # the check starts when every socket is back
     if state.last_compare is None:
         state.last_compare = now  # the start's own account check just agreed; the periodic one follows
@@ -599,6 +591,7 @@ def judge(session, cache, snapshot: dict) -> None:
     if live_settlement.booking(session) or session.settlement.young:
         return  # compared once the engine has booked the settlement
     found = compare(snapshot, cache, session.manifest)
+    live_observation.unread(session, time.monotonic() if "response" in found else None)
     if "response" not in found:
         session.matching = frozenset(str(row["orderId"]) for row in snapshot["orders"] if "orderId" in row)
     settle_stale(state, found)

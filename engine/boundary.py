@@ -31,6 +31,7 @@ from engine import flow, strategy as strategy_runtime, warmup
 from engine.config import MINUTE_NS
 from engine.order_rules import native_cache
 
+STATE = "_runner_closes"  # where a source keeps its state (`_state`)
 PASSING = [False]  # a Paper recovery's back-fill: every callback runs as it comes
 
 
@@ -49,8 +50,8 @@ def _state(source) -> dict:
     seen; of the klines' trades and taker buys (`flows`), per bar type the latest that waits for its kline (close, data,
     deliver), and the latest close handed with or without them (`paired`); `until`: when a late kline goes without them;
     `lost`: missed."""
-    return source.__dict__.setdefault("_boundary", {"came": {}, "bars": {}, "events": [], "alerts": set(), "handed": -1,
-                                                    "seen": -1, "flows": {}, "paired": {}, "until": {}, "lost": {}})
+    return source.__dict__.setdefault(STATE, {"came": {}, "bars": {}, "events": [], "alerts": set(), "handed": -1,
+                                       "seen": -1, "flows": {}, "paired": {}, "until": {}, "lost": {}})
 
 
 @functools.cache
@@ -71,7 +72,7 @@ def subscribed(source, bar_type, now: int) -> None:
 
 def pending(source) -> bool:
     """Whether a bar or event waits (a Paper cut and pause wait for it)."""
-    found = source.__dict__.get("_boundary")
+    found = source.__dict__.get(STATE)
     return bool(found and (found["bars"] or found["events"]))
 
 
@@ -237,7 +238,7 @@ def _alert(source, state: dict, at: int) -> None:
     def due(event) -> None:
         state["alerts"].discard(at)
         _settle(source, state, at, event)
-    Strategy.clock.__get__(source, type(source)).set_time_alert_ns(f"boundary-{at}", at, due)
+    RunnerClock(Strategy.clock.__get__(source, type(source)), source).set_time_alert_ns(f"boundary-{at}", at, due)
 
 
 def _hand(source, calls: list[tuple[Callable, bool]], trigger) -> None:
@@ -281,4 +282,40 @@ def timer(source, callback):
     def ordered(event_value, *args, **kwargs):
         return event(source, event_value.ts_event, lambda: callback(event_value, *args, **kwargs), held=False,
                      trigger=event_value)
-    return ordered
+    return receipted("timer", ordered, source)
+
+
+# Nautilus writes an exception out of a callback to its log and goes on, so one the runner's own code raises around a source
+# would end the source's bars and nothing else (#6910): the outermost of what Paper and Live put around it records it.
+
+def receipted(stage: str, call: Callable, source=None) -> Callable:
+    """`call`, whose exception leaves a receipt (engine.strategy.execution_failure) unless what it ran left one, and so counts as
+    one of the source's own: it stops a Live run, and fails a Paper run's result. `source`: whose call it is, without it the first argument."""
+    def receipts() -> int:
+        return sum(receipt["count"] for receipt in strategy_runtime.FAILURES)
+
+    @functools.wraps(call)
+    def recorded(*args, **kwargs):
+        before = receipts()
+        try:
+            return call(*args, **kwargs)
+        except Exception as exc:
+            if receipts() == before:
+                strategy_runtime.execution_failure(stage, exc, args[0] if source is None else source)
+            raise
+    return recorded
+
+
+class RunnerClock(strategy_runtime.GuardedClock):
+    """A source's native clock for the runner's own timers on it, each `receipted`."""
+
+    def _guard(self, api: str, callback):
+        return receipted(f"{api}:{getattr(callback, '__name__', 'callback')}", callback, self._instance)
+
+
+def outermost(combined: type, *more: str) -> type:
+    """Paper's or Live's class around a source, each native callback it defines and `more` of its own `receipted`."""
+    for name in (*(name for name in dir(Strategy) if name.startswith("on_")), *more):
+        if (found := getattr(combined, name, None)) is not None and found is not getattr(Strategy, name, None):
+            setattr(combined, name, receipted(name, found))
+    return combined

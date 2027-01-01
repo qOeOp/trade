@@ -3,6 +3,7 @@ import { Icon } from "../../icons/Icon";
 import { spanText, type LaunchColumn } from "../../model/liveLaunch";
 import type { LaunchRow, Mark } from "../../model/liveTrading";
 import { LiveDurationField } from "./LiveDurationField";
+import { Contracts } from "../../ui/Contracts";
 import { Spinner } from "../../ui/primitives";
 import { MISSING } from "../../lib/format";
 
@@ -25,7 +26,7 @@ const SAID: Record<Mark, string> = { pass: "met", fail: "not met", wait: "not an
 function Row({ row, closed, edit, busy, action }: { row: LaunchRow; closed: boolean; edit?: (id: string, value: string) => void; busy: boolean; action?: ReactNode }) {
   const open = row.editable && !closed && edit;
   const tone = closed ? "text-fg-faint" : row.value === null ? "text-fg-faint" : "text-fg-muted";
-  const invalid = row.mark === "fail";
+  const invalid = row.mark === "fail", listed = row.contracts ? (row.value ?? "").split(/[\s,]+/).filter(Boolean) : [];
   const shown = row.span && row.value !== null ? spanText(row.value) ?? row.value : row.value;
   return <li className="flex gap-2 border-b border-line py-2 last:border-b-0">
     <span className="flex h-(--form-h) shrink-0 items-center" title={SAID[row.mark]}>
@@ -36,13 +37,17 @@ function Row({ row, closed, edit, busy, action }: { row: LaunchRow; closed: bool
       <div className="flex min-h-(--form-h) flex-wrap items-center justify-between gap-x-3">
         <span className={closed ? "text-fg-faint" : "text-fg"}>{row.label}</span>
         {open && row.span ? <LiveDurationField label={row.label} value={row.value ?? ""} invalid={invalid} onValue={(value) => edit(row.id, value)} />
+          : row.contracts && (open || row.value) ? <Contracts symbols={listed} from={row.contracts.from} invalid={invalid} edit={open ? {
+            offered: row.contracts.offered, onChange: (symbols) => edit(row.id, symbols.join(", ")),
+            lists: row.contracts.offered.length ? [{ label: row.contracts.list, active: row.value === row.contracts.offered.join(", "), onPick: () => edit(row.id, row.contracts!.offered.join(", ")) }] : [],
+          } : undefined} />
           : open ? <label className="flex items-baseline whitespace-pre">
             <span className="sr-only">{row.label}</span>
             {/* No box: the value sits in the row like the greyed ones, on a blue underline that thickens while editing,
                 as wide as its digits (two at least, as the duration's fields). */}
-            <input value={row.value ?? ""} inputMode={row.text ? "text" : "numeric"} autoCapitalize={row.text ? "characters" : undefined} spellCheck={false}
+            <input value={row.value ?? ""} inputMode="numeric" spellCheck={false}
               aria-invalid={invalid} onChange={(event) => edit(row.id, event.target.value)} style={{ width: `${Math.max(2, (row.value ?? "").length)}ch` }}
-              className={`max-w-full border-0 border-b border-link bg-transparent px-0 pb-px text-right text-fg outline-none hover:bg-hover focus:border-b-2 focus:pb-0 aria-invalid:border-fail ${row.text ? "" : "tabular-nums"}`} />
+              className={`max-w-full border-0 border-b border-link bg-transparent px-0 pb-px text-right text-fg outline-none hover:bg-hover focus:border-b-2 focus:pb-0 aria-invalid:border-fail tabular-nums`} />
             {row.unit && <span className="text-fg-faint"> {row.unit}</span>}
           </label>
           : <span className={`min-w-0 text-right tabular-nums wrap-anywhere ${tone} ${row.mono ? "font-mono" : ""}`}>

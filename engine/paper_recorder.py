@@ -133,7 +133,7 @@ class Recorder(DataActor):
         iid = str(bar.bar_type.instrument_id)
         missing = bar_gap(self.last_bar.get(iid), bar.ts_event)
         if missing:
-            paper_journal.journal("data_gap", instrument_id=iid, missing_bars=missing, after_ts=self.last_bar[iid],
+            paper_journal.market("data_gap", instrument_id=iid, missing_bars=missing, after_ts=self.last_bar[iid],
                     before_ts=bar.ts_event)
         self.last_bar[iid] = bar.ts_event
         paper_journal.MARKET.bar(bar)
@@ -170,7 +170,7 @@ class Recorder(DataActor):
             record = {"instrument_id": iid, "settlement_ns": settled.ts_event, "stream_rate": str(settled.rate),
                       "mark": str(mark[1]) if mark else None, "mark_ts": mark[0] if mark else None,
                       "positions": positions}
-            paper_journal.journal("funding_settlement", **record)
+            paper_journal.market("funding_settlement", **record)
 
     def _check_terms(self) -> None:
         """TERMS_CHANGED: each loaded contract has the market's terms and the rates its leverage is set from."""
@@ -223,7 +223,7 @@ class Recorder(DataActor):
         than the allowance is journalled once per gap."""
         uncovered, filled = {}, {}
         for position in self.cache.positions_open():
-            if str(position.instrument_id) in paper_journal.SESSION.ended:
+            if str(position.instrument_id) in paper_journal.SESSION.ended - paper_journal.SESSION.paused:
                 continue  # delisted: no order protects it any more
             held, orders = signed(position), protection.of_position(self.cache, position)
             stops = protection.stop_quantity(held, orders)
@@ -245,7 +245,7 @@ class Recorder(DataActor):
         """Binance delisted these contracts at these times: their open orders end, their sources send no more
         (engine.paper_source) and no kline or funding settlement of them is waited for."""
         session = paper_journal.SESSION
-        session.ended |= found.keys()
+        session.ended, session.paused = session.ended | found.keys(), session.paused - found.keys()
         for iid, stopped_ns in found.items():
             self._cancel(iid)
             paper_journal.journal("delisted", instrument_id=iid, termination_ns=stopped_ns)
@@ -274,6 +274,7 @@ class Recorder(DataActor):
     def on_stop_timer(self, _event):
         session = paper_journal.SESSION
         paper_journal.record_kline_events()
+        paper_journal.flush()
         self._protection()
         if not paper_journal.STOP.is_set():
             try:
@@ -305,7 +306,7 @@ class Recorder(DataActor):
                                     pausing=session.supported and session.ready and paper_journal.pausing(),
                                     missing=lambda: paper_klines.missing(time.time_ns()))
         if self.delisting and self.settlements and session.ready and not paper_journal.STOP.is_set():
-            rows = self.delisting.tick(lambda source, status: source._status_handed(status), self.settlements.every())
+            rows = self.delisting.tick(lambda source, status: source._paper_status(status), self.settlements.every())
             if rows is not None:
                 paper_klines.listed(rows, time.time_ns())
                 self._delisted(self.settlements.observe(rows))

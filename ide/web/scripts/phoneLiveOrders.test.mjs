@@ -27,7 +27,7 @@ function load(r, actions = {}) {
   return loader({ stubs: {
     "state/liveTrading": { useLiveTrading: () => ({ view, actions, places: [{ machine: null, view, actions }] }) },
     "state/timeZone": { useTimeZone: () => "UTC" },
-    "state/phone": { closeRun() {}, openRun() {} },
+    "state/phone": { closeRun() {}, openRun() {}, usePhone: () => true },
     "widgets/runs/RunTile": { health: () => ({ text: "Running", tone: "pass" }) },
     "ui/hooks/useNow": { useNow: () => T },
     "icons/Icon": { Icon: () => null },
@@ -68,6 +68,12 @@ test("Request stop is offered while the run runs or its state is unknown, not on
 test("the card says ended only of a run that ended, not of an interrupted one the control starts again", async () => {
   for (const [hostState, ended] of [["interrupted", false], ["clean_stopped", true]])
     assert.match(await card({ ...run([]), hostState, running: false, ended }), ended ? /· ended / : /· observed .* ago/);
+});
+
+test("a position is left open at Binance only where the run is known to have no runner", async () => {
+  for (const [hostState, running, left] of [["running", true, false], [null, false, false], ["interrupted", false, true], ["unresolved", false, true]])
+    for (const draw of [page, card])
+      assert.equal(/left open at Binance/.test(await draw({ ...run([STOP]), hostState, running })), left, `${hostState} ${draw.name}`);
 });
 
 test("Open orders keeps the entry orders beside the stop", async () => {

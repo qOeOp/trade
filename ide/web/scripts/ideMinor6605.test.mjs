@@ -17,7 +17,7 @@ async function phonePage(stream) {
   const { namespace } = loader({ stubs: {
     "state/paper": { useListingAt: () => ({ runs: [run] }), usePaperService: () => "present", ...runServices(() => "present") },
     "state/machines": { machines: null, awayText: none }, "state/atom": { useAtom: none }, "state/researchLines": { useResearchLines: () => ({ lines: [] }) },
-    "state/timeZone": { useTimeZone: () => "UTC" }, "state/paperStream": { follow() {}, useStream: () => stream }, "state/phone": { closeRun() {} },
+    "state/timeZone": { useTimeZone: () => "UTC" }, "state/paperStream": { follow() {}, useStream: () => stream }, "state/phone": { closeRun() {}, usePhone: () => true },
     "ui/hooks/useNow": { useNow: () => 3000 }, "shell/phone/PhoneTop": { PhoneTop: none }, "icons/Icon": { Icon: none },
     "ui/PhoneBar": { PhonePage: ({ children }) => createElement("div", null, children) }, "widgets/runs/RunTile": { health: () => ({ text: "", tone: "pass" }) },
     "widgets/detail/ReadingsBoard": { Board: ({ f }) => { facts = f; return null; } }, "widgets/phone/EquityLine": { EquityLine: none },

@@ -15,7 +15,9 @@ export const ENVIRONMENT_NAMES: Record<LiveEnvironment, string> = { live: "Live"
 export type Mark = "pass" | "fail" | "wait" | "shown";
 export type LaunchRow = {
   id: string; label: string; value: string | null; unit?: string | null; mono?: boolean;
-  span?: boolean; text?: boolean; // the value is whole seconds, drawn in SPAN_UNITS; typed as words (contracts), not a number
+  span?: boolean; // the value is whole seconds, drawn in SPAN_UNITS
+  // The value is a list of contracts: where it comes from, and the list it started from with its name.
+  contracts?: { from: string | null; offered: readonly string[]; list: string };
   source: string; // where the value comes from, as the page says it; empty for a value the user types here
   editable: boolean; mark: Mark;
   required: boolean; // whether starting needs this row to have a value and pass; one that is not (a reading) is shown only

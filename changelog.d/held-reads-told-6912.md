@@ -1,0 +1,1 @@
+- Live: account reads that keep failing are told in Telegram, and once more when they work again: three in a row of a run that started again and only holds its positions (also on the Live page), ten minutes of a trading run's regular check (#6912).

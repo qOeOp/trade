@@ -35,7 +35,7 @@ async function page(positions, lines, listed = run(positions)) {
     "state/researchLines": { useResearchLines: () => ({ lines: [] }) },
     "state/timeZone": { useTimeZone: () => "UTC" },
     "state/paperStream": { follow() {}, useStream: () => stream },
-    "state/phone": { closeRun() {} },
+    "state/phone": { closeRun() {}, usePhone: () => true },
     "ui/hooks/useNow": { useNow: () => NOW },
     "shell/phone/PhoneTop": { PhoneTop: () => null },
     "icons/Icon": { Icon: () => null },
