@@ -1852,7 +1852,8 @@ class LiveTests(unittest.TestCase):
         """#6771: the reads for it fail here, so the earlier proof holds after RECHECK_SECONDS."""
         session = live.Session(self.manifest, self.output, "run", account_verified=True)
         session.begin_stop("requested")
-        source, began = mock.Mock(), session.stop_at
+        source = mock.Mock()
+        session.stop_at = began = float(int(session.stop_at))  # whole seconds: no rounding moves the end
         session.sources, session.node = {"BTCUSDT": source}, mock.Mock()
         entry = SimpleNamespace(is_reduce_only=False, is_closed=False, client_order_id="01a2cecd-2a2a-7257-9a50-fad7e281024c", side="BUY",
                                 instrument_id="BTCUSDT-PERP.BINANCE", status=OrderStatus.SUBMITTED, order_type=OrderType.LIMIT,
