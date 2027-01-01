@@ -50,7 +50,7 @@ ITEM = re.compile(r"^- \*\*([a-z]+)\*\* \[([a-z -]+)\]:", re.MULTILINE)
 ANY = "any"
 ROOT = "."  # no path of a tree has this name
 SPLIT, ALONE = 0.1, 0.01  # shares of the tree's lines: above the first an object splits, above the second a part stands alone
-THEMES = ("harm", "slim", "find", "friction")
+THEMES = ("harm", "slim", "architecture", "find", "friction")
 NOT_PRODUCT = ("tests/", "docs/", "changelog.d/", ".agents/evals/")
 TEST = re.compile(r"(^|/)tests/|[._]test[.-]")  # also a test file beside its code: x.test.mjs, x_test.go
 REPEATS = 3
@@ -809,7 +809,7 @@ def mechanisms(files: dict[str, str]) -> dict[str, list[dict]]:
                 re.findall(r"[\w$]+", COMMENT[path.endswith(".py")].sub(lambda found: found[1] or "", text)
                                   if CODE.search(path) else text))
     streams = {path: tokens(text) for path, text in code.items()}
-    units, dead, enumerated = [], [], defaultdict(set)
+    units, dead, enumerated, branched = [], [], defaultdict(set), []
     for path, text in code.items():
         language = path.endswith(".py")
         for name, first, end, decorated in definitions(path, text):
@@ -831,15 +831,21 @@ def mechanisms(files: dict[str, str]) -> dict[str, list[dict]]:
                 values = []
         with suppress(SyntaxError):
             for node in ast.walk(ast.parse(text)) if language else []:
-                inside, compared = [*ast.iter_child_nodes(node)], set()
+                inside, compared, branches = [*ast.iter_child_nodes(node)], set(), 0
                 while inside and isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
                     inner = inside.pop()  # its own body: a nested definition counts for itself
                     if not isinstance(inner, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
                         inside += ast.iter_child_nodes(inner)
+                        if isinstance(inner, ast.If | ast.ExceptHandler | ast.match_case):
+                            branches += 1
                         compared |= {one.value for one in getattr(inner, "comparators", [])
                                      if isinstance(one, ast.Constant) and isinstance(one.value, str)}
-                if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and len(compared) >= 3:
-                    enumerated[True, frozenset(compared)].add(f"{path}:{node.lineno}")
+                if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                    if len(compared) >= 3:
+                        enumerated[True, frozenset(compared)].add(f"{path}:{node.lineno}")
+                    if branches >= 12 and node.end_lineno is not None:
+                        branched.append({"where": [f"{path}:{node.lineno}-{node.end_lineno} {node.name}"],
+                                         "lines": node.end_lineno - node.lineno + 1, "branches": branches})
     # The same run of tokens, names and values aside, at another place: kept by the places it joins.
     opening: dict[bytes, tuple[str, int]] = {}
     copied: dict[tuple[str, ...], list[int]] = defaultdict(list)
@@ -891,14 +897,15 @@ def mechanisms(files: dict[str, str]) -> dict[str, list[dict]]:
         "similar": [{"where": [unit[1] for unit in held], "lines": sum(sorted(unit[2] for unit in held)[:-1])}
                     for held in similar.values() if len(held) > 1],
         "enumerated": [{"where": sorted(places), "lines": None, "values": sorted(values)}
-                       for (_, values), places in enumerated.items() if len(places) > 1]}
+                       for (_, values), places in enumerated.items() if len(places) > 1],
+        "branched": branched}
 
 
 def slim(args: argparse.Namespace) -> None:
     rev = commit(args.tree)
     found = mechanisms({path: text.decode(errors="replace") for path, text in blobs(rev).items()
                         if text is not None and b"\0" not in text})
-    print(json.dumps({"tree": rev, **{signal: sorted(rows, key=lambda row: (-(row["lines"] or len(row["where"])),
+    print(json.dumps({"tree": rev, **{signal: sorted(rows, key=lambda row: (-(row.get("branches") or row["lines"] or len(row["where"])),
                                                                             row["where"]))[:args.top]
                                       for signal, rows in found.items()}}, indent=1))
 
@@ -1582,8 +1589,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     zero = commands.add_parser("scan", help=said, description=said)
     zero.add_argument("--days", type=int, default=14)
     zero.set_defaults(function=scan)
-    lean = commands.add_parser("slim", help="list whole mechanisms a slimming audit starts from: definitions nothing "
-                                            "names, copies, similar definitions and enumerations written again")
+    lean = commands.add_parser("slim", help="list whole mechanisms a slimming or architecture audit starts from: "
+                                            "definitions nothing names, copies, similar definitions, enumerations "
+                                            "written again, and heavily branched functions")
     lean.add_argument("--top", type=int, default=20, help="candidates per signal (default: %(default)s)")
     lean.set_defaults(function=slim)
     declared = add("scope", scope, "declare a themed audit's items and objects, before any evidence", 0)

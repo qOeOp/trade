@@ -697,6 +697,17 @@ class DoctorTests(RepositoryCase):
         self.assertEqual([sorted(row["where"]) for row in found["similar"]], [["shop/a.py:1-21", "shop/b.py:1-21"], ["shop/p.py:1-10", "shop/q.py:1-10"]],
                          "a body shaped alike under other names is a copy, not a similar definition")
         self.assertEqual([row["where"] for row in found["enumerated"]], [["shop/b.py:22", "shop/d.py:2"], ["shop/j.py:2", "shop/l.py:1"]])
+        self.assertEqual(found["branched"], [], "functions under 12 branches are not flagged")
+        patchy = "def dispatch(x):\n" + "".join(f"    if x == {n}:\n        return {n}\n" for n in range(12)) + "    return -1\n"
+        self.commit({"shop/patchy.py": patchy})
+        out = io.StringIO()
+        with redirect_stdout(out):
+            doctor.main(["slim", "--tree", "HEAD"])
+        branched = json.loads(out.getvalue())["branched"]
+        self.assertEqual(branched, [{"where": ["shop/patchy.py:1-26 dispatch"], "lines": 26, "branches": 12}])
+        ev = self.evidence.parent / "arch-ev"
+        doctor.main(["scope", str(ev), "architecture", "--items", "structure,gates", "--objects", "shop", "--tree", "HEAD"])
+        self.assertEqual(doctor.rows(ev)[-1]["theme"], "architecture")
 
     def test_a_repair_of_javascript_is_rechecked_by_its_node_tests(self):
         test = ('import assert from "node:assert/strict";\nimport { test } from "node:test";\n'
