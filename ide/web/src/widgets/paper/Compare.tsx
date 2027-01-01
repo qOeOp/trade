@@ -15,7 +15,7 @@ import { activates } from "../../ui/activates";
 import { compare, type Cause, type Fed, type Comparison, type Group, type OrderRow, type RowClass, type SideDown, type Stage } from "../../state/compare";
 
 const STAGE: Record<Stage, string> = { decision: "Order", fill: "Fill", fee: "Fee", funding: "Funding" };
-const KIND: Record<RowClass, string> = { same: "same", time: "time", type: "type", quantity: "size", price: "price", amount: "amount", run_only: "only on paper", replay_only: "only in the replay", refused: "refused on one side" };
+const KIND: Record<RowClass, string> = { same: "same", time: "time", type: "type", quantity: "size", price: "price", amount: "amount", run_only: "only on paper", replay_only: "only in the replay" };
 const FED: Record<Fed, string> = { metrics: "metrics", premium_index: "premium index", index_price: "index price" };
 const CAUSE: Record<Exclude<Cause, "consequence">, string> = {
   settlement: "Binance settled the delisted contract", missing_bar: "a live bar was missing, and a replay without it decides as the run did", late_bar: "a live bar was still on its way",
@@ -85,7 +85,7 @@ function Row({ g, row, i, only, p }: { g: Group; row: OrderRow; i: number; only:
       <td className={`${CELL} text-right text-fg-muted`}>{delay == null ? "" : `${delay >= 0 ? "+" : "−"}${Math.abs(delay) < 1000 ? `${Math.abs(delay)} ms` : `${(Math.abs(delay) / 1000).toFixed(1)} s`}`}</td>
       <td className={`${CELL} text-right ${bps ? "" : "text-fg-faint"}`}>{bps == null ? "" : bps === 0 ? "0" : `${bps > 0 ? "+" : "−"}${Math.abs(bps).toFixed(1)}`}</td>
       <td className={`${WRAPPING} text-left`}>
-        {same || (!lead && row.class === "same") ? <span className="text-fg-faint">Same</span> : !lead ? <span className="text-fg-muted">{STAGE[row.stage ?? "decision"]} {KIND[row.class]}</span> : <>
+        {row.refused_alone && row.class === "same" ? <span className="text-misses-fg">Refused on one side</span> : same || (!lead && row.class === "same") ? <span className="text-fg-faint">Same</span> : !lead ? <span className="text-fg-muted">{STAGE[row.stage ?? "decision"]} {KIND[row.class]}</span> : <>
           <span className="whitespace-nowrap"><Dot tone={suspect ? "bg-fail" : follows ? "bg-fg-muted" : "bg-misses"} />
           <span className={suspect ? "text-fail-fg" : follows ? "text-fg-muted" : "text-misses-fg"}>{differs(g)}</span></span>
           {row.class === "quantity" && <>{" "}<span className="whitespace-nowrap text-fg-muted">{fixed(row.run?.fill?.qty ?? row.run?.qty, p.size) ?? MISSING} vs {fixed(row.replay?.fill?.qty ?? row.replay?.qty, p.size) ?? MISSING}</span></>}
@@ -184,7 +184,7 @@ export function Compare({ r, run, only, digits }: {
   );
   // Newest first, what differs above what is the same.
   const mine = (only ? groups.filter((g) => symbolOf(g.instrument) === only) : groups).slice().reverse();
-  const differ = mine.filter((g) => g.class !== "same"), same = mine.filter((g) => g.class === "same");
+  const differ = mine.filter((g) => g.class !== "same" || g.orders.some((o) => o.refused_alone)), same = mine.filter((g) => g.class === "same" && !g.orders.some((o) => o.refused_alone));
   const count = (k: Group["class"]) => mine.filter((g) => g.class === k).length;
   const suspects = mine.filter((g) => g.look_ahead_suspect).length;
   const following = mine.filter((g) => g.cause === "consequence").length;

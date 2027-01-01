@@ -178,6 +178,9 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
     for group in compared:
         symbol = symbol_of(group["instrument"])
         first, last = span(group)
+        for row in group["orders"]:
+            if row.get("refused_alone") and any(row["run"]["order"] in (gate or {}).get(kind, ()) for kind in ("denied", "withdrawn", "withheld", "missing")):
+                del row["refused_alone"]  # its entry gate (_gated) ended it
         if group["class"] == "same":
             agreed[symbol] = max(first, agreed.get(symbol, start))
             parted.pop(symbol, None)
@@ -229,9 +232,8 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
                  "held": held is not None and last >= held, "unbooked_funding": owed is not None,
                  "missing_bar": _waited(group, inputs.get("down") or {})}
         cause = next((name for name in CAUSES if known.get(name)), "unexplained")
-        if cause == "entry_gate" and (group["class"] == "run_only" and not any(row["run"]["fill"] for row in group["orders"])
-                                      or group["first"] is not None and group["orders"][group["first"]]["class"] == "refused"):
-            del parted[symbol]  # an entry the run alone decided and never sent, or the replay's rested unfilled, changed nothing that a later difference could follow
+        if cause == "entry_gate" and group["class"] == "run_only" and not any(row["run"]["fill"] for row in group["orders"]):
+            del parted[symbol]  # an entry the run alone decided and never sent changed nothing that a later difference could follow
         early = [inputs["early"][close] for close in _within(bars["early"], since, last)]
         evidence |= {"early_bars": len(early), "early_lead_ms": text(Decimal(max(early)) / MILLISECOND_NS) if early else None}
         published = [inputs["sent"][close] for close in _within(bars["sent"], since, last)]
