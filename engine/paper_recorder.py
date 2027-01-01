@@ -306,7 +306,7 @@ class Recorder(DataActor):
                                     pausing=session.supported and session.ready and paper_journal.pausing(),
                                     missing=lambda: paper_klines.missing(time.time_ns()))
         if self.delisting and self.settlements and session.ready and not paper_journal.STOP.is_set():
-            rows = self.delisting.tick(lambda source, status: source._status_handed(status), self.settlements.every())
+            rows = self.delisting.tick(lambda source, status: source._paper_status(status), self.settlements.every())
             if rows is not None:
                 paper_klines.listed(rows, time.time_ns())
                 self._delisted(self.settlements.observe(rows))

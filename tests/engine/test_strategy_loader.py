@@ -165,6 +165,17 @@ class StrategyLoaderTests(unittest.TestCase):
             with self.subTest(runner=cls.__qualname__):
                 self.assertEqual([name for name in names if not name.startswith("__")
                                   and not (_runner_name(name) if name.startswith("_") else hasattr(Strategy, name))], [])
+        # So does each it keeps there from outside those classes: by text (`source.__dict__`, a class's namespace) or by assignment.
+        others = {"_strategy_",  # a source's module
+                  "_unsubscribed",  # the Binance client's
+                  "_recovery_started", "_recovery_fed"}  # the recovery check's (engine.recovery): only its verdict reads them
+        for path in sorted(Path(run.__file__).parent.glob("*.py")):
+            found = {node.value if isinstance(node, ast.Constant) else node.attr for node in ast.walk(ast.parse(path.read_text()))
+                     if isinstance(node, ast.Constant) and isinstance(node.value, str)
+                     or isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store)
+                     and not (isinstance(node.value, ast.Name) and node.value.id == "self")}
+            with self.subTest(module=path.name):
+                self.assertEqual([name for name in found - others if re.fullmatch(r"_[a-z]\w*", name) and not _runner_name(name)], [])
 
     def test_a_cache_write_fails_the_callback_that_made_it(self):
         self.source.write_text(SOURCE + "\n    def on_start(self):\n        self.cache.instruments()\n"

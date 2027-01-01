@@ -1,15 +1,18 @@
 """Paper's and Live's order at a minute's close is the replay's (engine.boundary)."""
+import concurrent.futures
 import io
+import queue
 import unittest
 from types import SimpleNamespace
 from unittest import mock
 
 from nautilus_trader.adapters.binance import BinanceBar
-from nautilus_trader.model import BarType, CustomData
+from nautilus_trader.model import BarType, CustomData, StrategyId
 from nautilus_trader.trading import Strategy
 
-from engine import boundary, flow, strategy as strategy_runtime
+from engine import boundary, flow, strategy as strategy_runtime, warmup_venue
 from tests.engine.helpers import subscribe
+from tests.engine.test_fill_model import BAR_TYPE, INSTRUMENT_ID, closes, minute as native_minute, native_engine
 
 MINUTE, HOUR = 60_000_000_000, 3_600_000_000_000
 AAA, BBB = "AAAUSDT-PERP.BINANCE", "BBBUSDT-PERP.BINANCE"
@@ -210,6 +213,78 @@ class BoundaryTests(unittest.TestCase):
         source.bar(kline("1-HOUR", CLOSE))
         source.flow(kline("1-HOUR", CLOSE))
         self.assertEqual(source.seen, [])
+
+
+class ReceiptTests(unittest.TestCase):
+    """A source in the native engine, its callbacks in Paper's and Live's order (#6910)."""
+
+    def run_source(self, source_class, hooks=lambda found: found):
+        bases = (boundary.Ordered, strategy_runtime.Subscriptions, source_class)
+        found = boundary.callbacks(strategy_runtime.guarded_callbacks(source_class))
+        combined = boundary.outermost(type("Combined", bases, hooks(found)))
+        source = combined(strategy_runtime.source_config(StrategyId("P-1")))
+        strategy_runtime.clear_failures()
+        self.addCleanup(strategy_runtime.clear_failures)
+        with mock.patch.dict(strategy_runtime.STRATEGIES, {str(INSTRUMENT_ID): source}, clear=True), native_engine(source) as engine:
+            engine.add_data([item for at in closes(4) for item in native_minute(at)])
+            engine.run()
+        return source, [(item["stage"], item["exception_type"], item["instrument_id"], item["count"])
+                        for item in strategy_runtime.FAILURES]
+
+    def test_a_source_may_keep_a_boundary_of_its_own(self):
+        class Ranging(Strategy):
+            seen = 0
+
+            def on_start(self):
+                self.subscribe_bars(BAR_TYPE)
+                self._boundary = None
+
+            def on_bar(self, bar):
+                self.seen, self._boundary = self.seen + 1, bar.close
+        source, receipts = self.run_source(Ranging)
+        self.assertEqual((source.seen, receipts), (4, []))
+
+    def test_an_exception_of_the_runners_own_leaves_a_receipt_and_one_of_the_source_still_leaves_one(self):
+        class Plain(Strategy):
+            def on_start(self):
+                self.subscribe_bars(BAR_TYPE)
+
+            def on_bar(self, bar):
+                pass
+
+        class Broken(Plain):
+            def on_bar(self, bar):
+                raise KeyError("its own")
+
+        def wrapped(found):
+            def on_bar(self, bar):
+                raise AttributeError("the runner's")
+            return {**found, "on_bar": on_bar}
+        where = str(INSTRUMENT_ID)
+        self.assertEqual(self.run_source(Plain, wrapped)[1], [("on_bar", "AttributeError", where, 4)], "one a bar")
+        self.assertEqual(self.run_source(Broken)[1], [("on_bar", "KeyError", where, 4)], "not two a bar")
+
+    def test_what_follows_a_warm_up_read_leaves_a_receipt(self):
+        self.addCleanup(strategy_runtime.clear_failures)
+        actor, read = SimpleNamespace(read=queue.SimpleQueue()), concurrent.futures.Future()
+        warmup_venue.WarmupActor.when_read(actor, read, lambda: {}["begun"], self)
+        read.set_result(None)
+        with self.assertRaises(KeyError):
+            actor.read.get_nowait()()
+        self.assertEqual([item["stage"] for item in strategy_runtime.FAILURES], ["warmup_read"])
+
+    def test_the_runners_own_timer_leaves_a_receipt(self):
+        timers: dict = {}
+        clock = SimpleNamespace(set_time_alert_ns=lambda name, at, callback: timers.setdefault(name, callback))
+        self.addCleanup(strategy_runtime.clear_failures)
+
+        def due(_event):
+            raise ValueError("late")
+        boundary.RunnerClock(clock, self).set_time_alert_ns("runner-x", 1, due)
+        with self.assertRaises(ValueError):
+            timers["runner-x"](None)
+        self.assertEqual([(item["stage"], item["exception_type"]) for item in strategy_runtime.FAILURES],
+                         [("set_time_alert_ns:due", "ValueError")])
 
 
 if __name__ == "__main__":
