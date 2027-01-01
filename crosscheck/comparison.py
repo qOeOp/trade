@@ -83,6 +83,7 @@ TRAILING = ("TRAILING_STOP_MARKET", "TRAILING_STOP_LIMIT")  # the order types wh
 UNKNOWN = "unknown"  # a trailing stop's trail its events do not carry: never compared equal or unequal
 FINAL = {"OrderFilled": "filled", "OrderCanceled": "canceled", "OrderExpired": "expired",
          "OrderRejected": "rejected", "OrderDenied": "denied"}
+REFUSED = ("rejected", "denied")
 
 
 # Orders and groups
@@ -292,8 +293,9 @@ def _order_rows(run: Mapping | None, replay: Mapping | None) -> list[tuple[dict 
 
 def _row(run: dict | None, replay: dict | None) -> dict:
     """One order pair: its stage (decision, fill, fee) and class (same, time, type, quantity, price, amount,
-    run_only, replay_only) of its first difference; `trail_unknown` when a side's trailing terms are UNKNOWN, so
-    its terms were not compared."""
+    run_only, replay_only, refused: one side alone had it refused, and neither filled) of its first difference; a
+    cancelled or expired order is as one still open, since the run withdraws its orders at its end; `trail_unknown` when a
+    side's trailing terms are UNKNOWN, so its terms were not compared."""
     either = run or replay
     assert either is not None
     item = {"role": either["role"], "side": either["side"], "run": _view(run), "replay": _view(replay)}
@@ -310,6 +312,8 @@ def _row(run: dict | None, replay: dict | None) -> dict:
         stage, kind = "decision", "price"
     elif bool(run["filled"]) != bool(replay["filled"]):
         stage, kind = "fill", "run_only" if run["filled"] else "replay_only"
+    elif not run["filled"] and (run["status"] in REFUSED) != (replay["status"] in REFUSED):
+        stage, kind = "fill", "refused"
     elif run["filled"] and abs(run["filled"]["ts_ns"] - replay["filled"]["ts_ns"]) > ON_TIME_NS:
         stage, kind = "fill", "time"
     elif run["filled"] and run["filled"]["qty"] != replay["filled"]["qty"]:

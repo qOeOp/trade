@@ -10,7 +10,7 @@ const POLL_MS = 3000;
 
 /** An order pair's first difference: its stage and class (crosscheck/comparison.py _row). */
 export type Stage = "decision" | "fill" | "fee" | "funding";
-export type RowClass = "same" | "time" | "type" | "quantity" | "price" | "amount" | "run_only" | "replay_only";
+export type RowClass = "same" | "time" | "type" | "quantity" | "price" | "amount" | "run_only" | "replay_only" | "refused";
 /** What a source received besides klines (crosscheck/fed.py VALUES). */
 export type Fed = "metrics" | "premium_index" | "index_price";
 type FedCounts<K extends Fed = Fed> = Record<`${"missing" | "late" | "differing"}_${K}`, number>;

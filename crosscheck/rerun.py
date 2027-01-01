@@ -336,9 +336,9 @@ def after_another(groups: Sequence[Mapping], group: Mapping) -> Mapping | None:
     differ for what that difference left in it (#6587). Named, never a cause: nothing here shows that it is."""
     def seen(other: Mapping) -> int:
         """When the sides first showed it: a differing order's sending, or its fill."""
-        return min((side["init_ns"] or 0) if row["stage"] == "decision" else side["fill"]["ts_ns"]
+        return min(((side["init_ns"] or 0) if row["stage"] == "decision" else side["fill"]["ts_ns"]
                    for row in other["orders"] if row["stage"] for side in (row["run"], row["replay"])
-                   if side and (row["stage"] == "decision" or side["fill"]))
+                   if side and (row["stage"] == "decision" or side["fill"])), default=other["at_ns"])
 
     if not causes.size_alone(group):
         return None

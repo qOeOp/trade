@@ -15,7 +15,7 @@ import { activates } from "../../ui/activates";
 import { compare, type Cause, type Fed, type Comparison, type Group, type OrderRow, type RowClass, type SideDown, type Stage } from "../../state/compare";
 
 const STAGE: Record<Stage, string> = { decision: "Order", fill: "Fill", fee: "Fee", funding: "Funding" };
-const KIND: Record<RowClass, string> = { same: "same", time: "time", type: "type", quantity: "size", price: "price", amount: "amount", run_only: "only on paper", replay_only: "only in the replay" };
+const KIND: Record<RowClass, string> = { same: "same", time: "time", type: "type", quantity: "size", price: "price", amount: "amount", run_only: "only on paper", replay_only: "only in the replay", refused: "refused on one side" };
 const FED: Record<Fed, string> = { metrics: "metrics", premium_index: "premium index", index_price: "index price" };
 const CAUSE: Record<Exclude<Cause, "consequence">, string> = {
   settlement: "Binance settled the delisted contract", missing_bar: "a live bar was missing, and a replay without it decides as the run did", late_bar: "a live bar was still on its way",
