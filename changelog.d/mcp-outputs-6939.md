@@ -1,0 +1,3 @@
+- Fixed — MCP: the description of `market_bars` no longer offers an `output` argument the tool does not take (#6939).
+- Fixed — MCP: a task whose `review` directory already exists is refused when it is submitted, not after the work is done, and the refusal names `--review` (#6940).
+- Fixed — MCP: `replay_files` answers a path with a NUL byte as a usage error (#6980).

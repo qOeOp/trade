@@ -183,7 +183,7 @@ def files(arguments: dict[str, Any]) -> dict[str, Any]:
                                  root)
             # Non-blocking: a stage may have left a FIFO, which a plain open would wait on.
             descriptor = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
-        except OSError:
+        except (OSError, ValueError):  # a ValueError: a NUL byte or a lone surrogate
             raise refuse("USAGE_ERROR", f"{arguments['path']} is no file in {arguments['directory']}",
                          missing=("path",)) from None
         finally:

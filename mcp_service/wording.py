@@ -43,14 +43,16 @@ class Wording:
         self.arguments = {option: action.dest for tool in tools.values() for action in tool.actions
                           for option in action.option_strings} | {"--help": "description"}
         self.runner = False  # whether the text is about a tool that takes `runner` (about)
+        self.kept: frozenset[str] = frozenset()  # the command's options that tool does not take (about)
         self.command = re.compile(
             rf"\s*({'|'.join(f'{command.noun} {command.verb}' for command in commands)})(?![\w-])")
 
     def about(self, tool: registry_tools.Tool | None) -> Wording:
         """This rewrite for what `tool` says of itself or answers: `--symbols` is a runner argument of a tool that takes
-        `runner`, and an argument of another."""
+        `runner`, and an argument of another. A read-only tool takes no path."""
         found = copy.copy(self)
         found.runner = tool is not None and tool.runner
+        found.kept = registry_tools.PATHS if tool is not None and not tool.writes else frozenset()
         return found
 
     # --- text
@@ -67,10 +69,11 @@ class Wording:
         return FLAG.sub(lambda found: f"{quote}{self._argument(found.group(0))}{quote}", text)
 
     def _argument(self, option: str) -> str:
-        """What stands for `option` in prose: the option as written when it is a runner argument here, or no tool's."""
+        """What stands for `option` in prose: the option as written when it is a runner argument here, or no tool's; marked
+        when this tool does not take it."""
         if option not in {*self.arguments, *registry_tools.WITHHELD} or (self.runner and option in RUNNER):
             return option
-        return self._named(option)
+        return f"{self._named(option)} (command line only)" if option in self.kept else self._named(option)
 
     def _named(self, option: str) -> str:
         return self.arguments.get(option, option[2:].replace("-", "_"))
