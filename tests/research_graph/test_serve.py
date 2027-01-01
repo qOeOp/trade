@@ -1200,6 +1200,19 @@ class PaperForwardTests(unittest.TestCase):
         self.assertEqual(self.seen, [{"method": "POST", "path": "/api/paper/runs", "body": b'{"candidate": "a@1"}', "token": None},
                                      {"method": "GET", "path": "/api/paper/runs", "body": b"", "token": None}])
 
+    def test_a_start_is_waited_for_however_long_its_recovery_check_takes(self):
+        """#6902: the daemon limits it; an answer lost here loses why a start was refused."""
+        token, connection, waits = page_token(self, self.server), serve.http.client.HTTPConnection, []
+
+        def upstream(*args, timeout, **kwargs):
+            waits.append(timeout)
+            return connection(*args, timeout=timeout, **kwargs)
+        ours = {"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: token}
+        with mock.patch.object(serve.http.client, "HTTPConnection", side_effect=lambda *args, **kwargs: (
+                upstream if str(args[1]) != str(self.server.server_address[1]) else connection)(*args, **kwargs)):
+            self.assertEqual((self.call("POST", "/api/paper/runs", b"{}", **ours).status, self.call("GET", "/api/paper/runs").status), (200, 200))
+        self.assertEqual(waits, [None, 900])
+
     def test_a_length_that_is_not_plain_digits_is_refused_without_forwarding(self):
         token = page_token(self, self.server)
         oversized = b'{"x": "' + b"a" * serve.live_proxy.MAX_BODY + b'"}'  # -1 would read it all, past the limit

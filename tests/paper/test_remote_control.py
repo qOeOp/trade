@@ -32,8 +32,7 @@ class StartIdentityTests(unittest.TestCase):
         with mock.patch.object(db, "connect", connection), mock.patch.object(records, "paper_start_of", return_value=ROW), \
                 mock.patch.object(runs.image, "resolve", side_effect=AssertionError("must not resolve new image")), \
                 mock.patch.object(runs, "containers", side_effect=AssertionError("must not apply new-run limit")):
-            found = runs.start.__wrapped__(profile, {}, "changed", "a@1", ["BTCUSDT"], "changed", op_id=OP,
-                                           research=mock.Mock())
+            found = runs.start(profile, {}, "changed", "a@1", ["BTCUSDT"], "changed", op_id=OP, research=mock.Mock())
         self.assertEqual((found["paper_id"], found["symbols"], found["image_ref"], found["write_status"]),
                          (8, ["BTCUSDT"], ROW["image_ref"], "replayed"))
 
@@ -43,7 +42,7 @@ class StartIdentityTests(unittest.TestCase):
                                                            ("a@1", ["BTCUSDT"], "5", None),
                                                            ("a@1", ["BTCUSDT"], "3", 60)]:  # #4841
                 with self.subTest(candidate=candidate, symbols=symbols, leverage=leverage, duration=duration):
-                    caught = refused(runs.start.__wrapped__, mock.Mock(), {}, None, candidate, symbols, None, duration,
+                    caught = refused(runs.start, mock.Mock(), {}, None, candidate, symbols, None, duration,
                                      op_id=OP, research=mock.Mock(), leverage=leverage)
                 self.assertEqual(caught.code, "OP_ID_CONFLICT")
 
@@ -60,7 +59,7 @@ class StartIdentityTests(unittest.TestCase):
             with self.subTest(stored=stored, symbols=symbols, pool=pool), mock.patch.object(db, "connect", connection), \
                     mock.patch.object(records, "paper_start_of", return_value={**ROW, "config": config}):
                 profile = SimpleNamespace(service_root=Path("/isolated"), database="test")
-                start = (runs.start.__wrapped__, profile, {}, None, "a@1", symbols, None)
+                start = (runs.start, profile, {}, None, "a@1", symbols, None)
                 if replayed:
                     found = start[0](*start[1:], op_id=OP, research=mock.Mock(), pool=pool)
                     self.assertEqual(found["write_status"], "replayed")
@@ -71,15 +70,14 @@ class StartIdentityTests(unittest.TestCase):
     def test_the_page_and_the_command_line_decide_a_retry_alike(self):
         """The page's start decided a retry itself and replayed a start declared at another leverage that `paper start`
         conflicts (#3936); it forwards every start, and the command line decides."""
-        def cli(*argv):
+        def cli(*argv, **_):
             args = build_parser().parse_args(["paper", *argv])
             try:
                 return paper_commands.paper_start(args)
             except Refusal as exc:
                 raise serve.Failure.refused(exc.as_dict()) from exc
         daemon = new_daemon(research="r", cli=cli)
-        with mock.patch.object(runs, "start", runs.start.__wrapped__), \
-                mock.patch.object(db, "connect", connection), mock.patch.object(db, "profile"), \
+        with mock.patch.object(db, "connect", connection), mock.patch.object(db, "profile"), \
                 mock.patch.object(paper_commands.profiles, "market", return_value={}), \
                 mock.patch.object(records, "paper_start_of", return_value={**ROW, "config": {**ROW["config"], "leverage": "2"}}):
             caught = refused(daemon.start, {"candidate": "a@1", "symbols": ["BTCUSDT"], "op_id": OP}, error=serve.Failure)

@@ -23,6 +23,7 @@ from shared.refusals import refuse
 
 
 LOCAL = threading.local()
+PREPARING = "paper-start"  # held by a start from its preparation on, and by a release, which stops the controller it runs in
 WAIT_SECONDS = 120  # how long a lifecycle operation waits for another to release the lock
 
 
