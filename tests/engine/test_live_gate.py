@@ -1410,6 +1410,12 @@ class GateTests(unittest.TestCase):
         with mock.patch.object(live_lifecycle, "venue_held", return_value=None) as read:
             live_lifecycle.Observer.observe(observer)
             read.assert_called_once()
+        # Not at all one proven absent before (#6771): the position may be without a stop.
+        entry.status, entry.venue_order_id, self.session.absent.lost = OrderStatus.SUBMITTED, None, {"entry"}
+        self.session.stop_waited, self.session.stop_at = False, time.monotonic()
+        with mock.patch.object(live_lifecycle, "venue_held", return_value=None) as read:
+            live_lifecycle.Observer.observe(observer)
+            read.assert_called_once()
 
     def test_a_close_binance_certainly_did_not_take_is_closed_again_a_few_times(self):
         # Re-judge D-155: a rejected close was never sent again; the run ended unresolved with the position open.

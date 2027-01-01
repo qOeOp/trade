@@ -1711,8 +1711,10 @@ class NativeEntryTests(unittest.TestCase):
         for asset in self.reader.snapshot_value["account"]["assets"]:
             asset.update(walletBalance="10000", availableBalance="10000")
         self.admit(lost := self.limit(quantity="160.000", price="100.00"))
-        self.enterContext(patch.object(live_absent, "silent", lambda order: True))
         self.session.absent.orders = {str(lost.client_order_id)}
+        self.assertFalse(live_absent.only_over_with_lost(self.session, self.engine.cache, self.limit(quantity="160.000", price="100.00"),
+                                                         Decimal("10000")))  # answered since: it counts
+        self.enterContext(patch.object(live_absent, "silent", lambda order: True))
         self.assertEqual(live_absent.kept(self.engine.cache, str(lost.client_order_id)), lost)  # the native cache takes no text
         with self.assertRaises((LiveRefusal, Refusal)):
             self.source.submit_order(self.limit(quantity="160.000", price="100.00"), params={"x": "y"})

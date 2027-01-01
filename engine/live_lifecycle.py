@@ -289,9 +289,10 @@ class Observer(Strategy):
                 session.node.handle().stop()
             return
         closing = [order for order in pending if order.is_reduce_only and order.order_type == OrderType.MARKET]
-        # The entries and closes in flight get a moment to end; one whose outcome stays unknown then holds back no other
+        # The entries and closes in flight get a moment to end, but for an entry proven absent before (#6771); one whose outcome stays unknown then holds back no other
         # position's close (#6707). A position is not closed again while a close of it is in flight.
-        session.stop_waited = session.stop_waited or not (entries or closing) or now - session.stop_at > STOP_SETTLE_SECONDS
+        waited = [order for order in entries if str(order.client_order_id) not in session.absent.lost or order.venue_order_id is not None]
+        session.stop_waited = session.stop_waited or not (waited or closing) or now - session.stop_at > STOP_SETTLE_SECONDS
         filled = {str(found.id): entered(self.cache, found) for found in positions}
         # The positions a close is in flight for: every one of its contract when it names none.
         named = [(self.cache.position_id(order.client_order_id), order) for order in closing]
@@ -327,11 +328,12 @@ class Observer(Strategy):
             elif positions and (gone or not pending):
                 session.stop_venue_flat = True  # engine.live.start reads Binance again once the node stops (#3727)
                 session.node.handle().stop()
+                return
             elif not pending:
                 session.native_flat = not (session.persistence_failed or session.journal_failed)
                 session.node.handle().stop()
-        ended = session.native_flat or session.stop_venue_flat  # in this tick, which an order's proof can be after the grace
-        if session.stop_at is not None and now - session.stop_at > STOP_GRACE_SECONDS and not ended and (
+                return  # also past the grace, which an order's proof or the last close's fill can be
+        if session.stop_at is not None and now - session.stop_at > STOP_GRACE_SECONDS and (
                 left or not live_absent.awaited(session, self.cache, pending)):
             session.failed, session.unsettled = True, [str(order.client_order_id) for order in entries]
             session.event("unresolved", reason="native_exit_timeout" if left or not entries else "entry_unsettled", strict=False,
