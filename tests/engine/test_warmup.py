@@ -857,10 +857,10 @@ class FetchTests(unittest.TestCase):
                 actor.closing.append((iid, at, declared))
             actor.follow(mock.Mock(), iids[0], at)
             for now[0] in (at, at + 3_000 * NS):
-                actor.hold_closed()
+                actor.follow_reads()
             actor.follow(mock.Mock(), iids[1], at)
-            actor.hold_closed()
-            actor.hold_closed()
+            actor.follow_reads()
+            actor.follow_reads()
         self.assertEqual([str(call.args[0]) for call in subscribe.call_args_list],
                          [f"{iid}-{period}-LAST-EXTERNAL" for period in ("1-MINUTE", "5-MINUTE") for iid in iids])
 
