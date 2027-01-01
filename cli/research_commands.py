@@ -144,7 +144,8 @@ def research_runs(args):
 def research_history(args):
     from report import history
     named = None if args.market is None else profiles.market(args.market)
-    found = history.research_history(research_profile(args), lambda: named or profiles.market(None), args.at, args.line)
+    found = history.research_history(research_profile(args), lambda: named or profiles.market(None), args.at, args.line,
+                                     args.holdout)  # without_holdout drops the development gate
     return found if args.holdout else history.without_holdout(found)
 
 

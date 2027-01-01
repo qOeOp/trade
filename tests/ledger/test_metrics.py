@@ -17,6 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 from ledger import metrics, native_reports
+from report import runs
 from shared import clock
 from shared.errors import Refusal
 from tests.helpers import refused
@@ -469,6 +470,9 @@ class ReportReadMemoryTests(unittest.TestCase):
                              (native_reports.AccountRows, native_reports.OrderEvents), "never held as rows")
             self.assertEqual((list(loaded.account), len(loaded.account), list(loaded.account.kept())),
                              (account, 3, rows.account))
+            with mock.patch.object(native_reports.AccountRows, "__iter__", side_effect=AssertionError("read again")):
+                table = runs._account(loaded.account)  # as often as it is listed (#6973)
+                self.assertEqual((list(table), list(table), len(table)), (rows.account, rows.account, 3))
             self.assertEqual((list(loaded.order_events), len(loaded.order_events)), (events, 2))
             self.assertEqual(loaded.audit, {"passed": True, "native_economics": rows.audit["native_economics"]})
             self.assertIs(loaded.orders[0]["instrument_id"], loaded.orders[1]["instrument_id"], "one string a value")

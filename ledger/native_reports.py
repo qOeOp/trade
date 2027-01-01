@@ -203,10 +203,9 @@ class AccountRows:
     def __len__(self) -> int:
         return self._length
 
-    def kept(self) -> Iterator[dict]:
-        """Each row's kept columns, in report order."""
-        return (dict(zip(self._columns, values, strict=True)) for values in zip(*self._columns.values(), strict=True)
-                ) if self._columns else ({} for _ in range(self._length))
+    def kept(self) -> Listed:
+        """Each row's kept columns, in report order; the file is not read again."""
+        return Listed(range(self._length), lambda at: {name: column[at] for name, column in self._columns.items()})
 
 
 class OrderEvents:
