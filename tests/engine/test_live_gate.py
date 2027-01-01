@@ -680,10 +680,10 @@ class GateTests(unittest.TestCase):
     def test_a_kline_due_since_a_drop_over_its_close_keeps_entries_closed_though_prices_come(self):
         close = 30_000_000 * 60 * 10**9
         source = SimpleNamespace(_runner_klines={"bars": {str(BAR), str(HOUR)}, "flows": set()})
-        self.session.sources = {SYMBOL: source}
         with mock.patch.object(live_connection.time, "monotonic", return_value=1000.0):
             self.socket(SocketState.DISCONNECTED)
             self.socket(SocketState.CONNECTED)
+        self.session.sources = {SYMBOL: source}
         self.session.marks[SYMBOL] = (1003.0, None)
         for minute, hour, at, expected in (
                 (close, close, 35, True), (close - 60 * 10**9, close, 35, False), (close, close - 3600 * 10**9, 35, False),
