@@ -45,7 +45,7 @@ from engine.live_errors import LiveRefusal as Refusal
 from engine.config import symbol_of
 from engine.live_records import contract as contract_id, journal, keep, owned, pending_orders, strategy_ids
 from engine.live_venue import require_account_mode, require_clock, require_flat, require_own_symbol, venue_legs
-from engine.order_rules import GTD_MINIMUM_NS, native_cache, unclosed
+from engine.order_rules import GTD_MINIMUM_NS, native_cache, stops_held, unclosed
 from engine.realtime import RENEW_AFTER_SECONDS, RENEW_SECONDS
 
 COMPARE_SPACING_SECONDS = 31  # while reads are answered, a native check of positions (20 s) and of open orders (18 s) falls between
@@ -166,32 +166,92 @@ def deny(session, order, detail: str, held_ns: int | None = None, reason: str | 
     if session.entry_gate is None or session.denying:
         raise Refusal("LIVE_CONNECTION_UNVERIFIED", f"entries are closed ({gate_reason(session, symbol)}) and the "
                                                     "entry cannot be denied natively")
-    cid = str(order.client_order_id)
     source = session.any_source()
     if source is not None and native_cache(source).order(order.client_order_id) is not None:
         raise Refusal("LIVE_ORDER_UNSUPPORTED", "an order the native cache already holds is not a new entry")
+    deny_natively(session, order, reason or gate_reason(session, symbol))
+    session.event("entry_denied", strict=False, detail=detail, reasons=sorted(reasons(session, symbol)),
+                  held_ns=held_ns, **entry_fields(order))
+
+
+def deny_natively(session, order, reason: str) -> None:
+    cid = str(order.client_order_id)
     session.denied.add(cid)  # before the call: its callbacks run at once
     session.denying = True
     try:
-        session.entry_gate.deny_order(order, reason or gate_reason(session, symbol))
+        session.entry_gate.deny_order(order, reason)
     except BaseException:
         session.denied.discard(cid)
         raise
     finally:
         session.denying = False
-    session.event("entry_denied", strict=False, detail=detail, reasons=sorted(reasons(session, symbol)),
-                  held_ns=held_ns, **entry_fields(order))
+
+
+def canceling_stops(cache, position_id) -> Decimal:
+    """What the stops of a position hold whose cancel Binance has not answered."""
+    return sum((found.leaves_qty.as_decimal() for found in protection.orders_of(cache, position_id)
+                if found.status == OrderStatus.PENDING_CANCEL and found.is_reduce_only
+                and found.order_type.name in protection.STOP_TYPES), Decimal(0))
+
+
+def early_stop(session, source, order, position) -> bool:
+    """Deny `order` natively, never sent, when it is a stop that only comes too early: its position's stops would hold
+    more than the position, and would not without those whose cancel Binance has not answered (#6915; the owner,
+    2027-01-01). The run goes on; the position is short of its stop meanwhile, which Session.check_protection bounds. Any
+    other order, and one submitted from within a denial's callbacks, goes on to the order rules, which end the run on a breach."""
+    if session.mode != "run" or session.stopping or session.entry_gate is None or session.denying \
+            or order.order_type.name not in protection.STOP_TYPES:
+        return False
+    cache = native_cache(source)
+    if cache.order(order.client_order_id) is not None:
+        return False
+    would_hold, canceling = stops_held(cache, position.id) + order.quantity.as_decimal(), canceling_stops(cache, position.id)
+    if not would_hold - canceling <= position.quantity.as_decimal() < would_hold:
+        return False
+    deny_natively(session, order, "the position's stop is still being canceled")
+    session.event("stop_denied", strict=False, symbol=symbol_of(order.instrument_id), position_id=str(position.id),
+                  held=str(position.quantity), canceling=str(canceling), **entry_fields(order))
+    return True
+
+
+UNANSWERED = frozenset({OrderStatus.INITIALIZED, OrderStatus.SUBMITTED})
+
+
+def early_cancel(session, source, cid) -> bool:
+    """Keep the source's cancel of its own stop that Binance has not answered yet until it has (answered_stop): one that
+    overtakes its stop is refused, and the stop stays (#6915)."""
+    order = native_cache(source).order(cid)
+    if session.mode != "run" or session.stopping or order is None or order.status not in UNANSWERED \
+            or not order.is_reduce_only or order.order_type.name not in protection.STOP_TYPES \
+            or order.strategy_id != Strategy.strategy_id.__get__(source, type(source)):
+        return False
+    if cid not in session.early_cancels:
+        session.early_cancels.add(cid)
+        session.event("stop_cancel_held", strict=False, client_order_id=str(cid))
+    return True
+
+
+def answered_stop(session, source, cid) -> None:
+    """After the source has handled an event of its order: a cancel kept for it is sent once Binance has taken the order."""
+    if cid not in session.early_cancels:
+        return
+    order = native_cache(source).order(cid)
+    if order.status in UNANSWERED:
+        return  # its own OrderSubmitted
+    session.early_cancels.discard(cid)
+    if order.is_open and not session.stopping:  # a run that stops cancels every order itself
+        source.cancel_order(cid)
 
 
 def excused_orders(session) -> set[str]:
     """The refused orders of any start of this run that are no native failure: they stay DENIED or REJECTED in the native
-    cache a resumed start reloads (engine.live_cache). The entries the gate denied, and the closes with nothing left to
+    cache a resumed start reloads (engine.live_cache). The entries and stops denied here (deny, early_stop), and the closes with nothing left to
     close (engine.live_refused) but those not judged yet; one judged a failure ended the run, which says so itself."""
     try:
         rows = journal(session.output)
     except (OSError, ValueError):
         rows = []  # a damaged journal names none: each such order counts as a native failure
-    return set(session.denied) | {row["client_order_id"] for row in rows if row.get("event") in ("entry_denied", "close_refused")
+    return set(session.denied) | {row["client_order_id"] for row in rows if row.get("event") in ("entry_denied", "stop_denied", "close_refused")
                                   and isinstance(row.get("client_order_id"), str)} - set(session.refused_closes)
 
 

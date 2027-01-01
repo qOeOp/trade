@@ -91,6 +91,8 @@ class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delisti
         if order.is_reduce_only:
             commands.require_order_identity(self._live, order, strategy_ids(self._live.manifest)[symbol])
             position = self._live_owned_position(position_id)
+            if client_id is None and not params and live_connection.early_stop(self._live, self, order, position):
+                return None
             return super().submit_order(order, position_id=position.id, client_id=client_id, params=params)
         pending = PendingEntry(order, functools.partial(self._runner_submit_held, strategy_ns(self)), client_id,
                                self._live.deciding)  # rule 5's lead counts from this submit, as in Paper (#4681)
@@ -138,6 +140,11 @@ class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delisti
                 live_connection.refused(self._live, pending, getattr(exc, "code", type(exc).__name__), str(exc))
             live_connection.refuse_entries(self._live, getattr(exc, "code", type(exc).__name__), str(exc))
             raise
+
+    def cancel_order(self, client_order_id, client_id=None, params=None):
+        if client_id is None and not params and live_connection.early_cancel(self._live, self, client_order_id):
+            return None
+        return super().cancel_order(client_order_id, client_id, params)
 
     def _live_owned_position(self, position_id):
         cache = native_cache(self)
@@ -402,7 +409,9 @@ def live_source(loaded: LoadedStrategy, session: Session, *, source_module: str 
         def wrapped(self, event, _original=original, _kind=name[3:-6]):
             record_native(self._live, self, _kind, event, stop=True)
             if _original:
-                return _original(self, event)
+                _original(self, event)
+            if _kind == "order":
+                live_connection.answered_stop(self._live, self, event.client_order_id)
         callbacks[name] = wrapped
     callbacks["clock"] = property(lambda self: LiveClock(Strategy.clock.__get__(self, type(self)), self))
     # type() otherwise infers this extracted module. Preserve the entry point's

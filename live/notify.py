@@ -39,6 +39,7 @@ BACKOFF_NS = 10 * 10**9  # doubles per failure up to MAX_BACKOFF_NS; only a refu
 MAX_BACKOFF_NS = 300 * 10**9
 MAX_PER_TICK = 5
 TOGETHER = 20  # more of a run's fills than this held back (_hold) are told in one message, not one by one
+STOPS_APART_NS = 60 * 10**9  # denied stops of one contract closer than this are one notice (_gate_messages)
 LATE_NS = 120 * 10**9  # a notice told this long after its event says when that was
 WAIT = 30  # seconds a settings command waits for a sending control
 DAILY = "@daily:"  # a run ID never holds "@", so a run's "<run_id>:" keys never match a summary key
@@ -417,9 +418,10 @@ HELD = {"unknown_orders": "Binance holds orders this run does not know; every or
 
 def _gate_messages(run: dict, name: str) -> list[tuple[str, str]]:
     """Entries closed beyond a brief reconnect (engine.live_connection): a lost connection, a check that has not
-    passed for ten minutes, a reason that holds them closed for the run, the contract not trading, and the reopening
-    after a notice."""
+    passed for ten minutes, a reason that holds them closed for the run, the contract not trading, the reopening
+    after a notice, and a stop not sent while the one it replaces was being canceled."""
     result, noticed = [], False
+    denied: dict[str | None, int] = {}  # contract -> its latest denied stop (ns)
     for row in run.get("gate") or []:
         key = f"{run['run_id']}:gate:{row['observed_ns']}"
         event, reasons = row["event"], row.get("reasons") or []
@@ -464,6 +466,13 @@ def _gate_messages(run: dict, name: str) -> list[tuple[str, str]]:
             result.append((key, f"{name}: it holds no position, but Binance has kept its reduce-only orders for over "
                                 "ten minutes. Entries stay closed and the run cannot warm up again until they are "
                                 "gone; cancel them at Binance if nothing needs them."))
+        elif event == "stop_denied":
+            symbol, at = row.get("symbol"), int(row["observed_ns"])
+            if at - denied.get(symbol, 0) > STOPS_APART_NS:  # an entry in many parts denies several within a second
+                result.append((key, f"{name}: a stop on {symbol or 'a contract'} was not sent, because the one it replaces was "
+                                    "still being canceled. The strategy sends the full stop once that ends; a position "
+                                    "without one for about 90 seconds ends the run, which closes its positions."))
+            denied[symbol] = at
         elif event == "entries_opened" and noticed:
             noticed = False
             result.append((key, f"{name}: Binance and the run agree again; entries are open."))

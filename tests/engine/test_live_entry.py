@@ -1010,6 +1010,97 @@ class NativeEntryTests(unittest.TestCase):
         self.advance()
         self.assertTrue(self.session.native_order_failure and self.session.failed and self.session.stopping)
 
+    def replaced_stop(self, canceling=True):
+        """A position of 0.500 whose stop holds 0.300 and, with `canceling`, is being canceled; and its next stop."""
+        position = self.owned_position()
+        small = self.stop("0.300")
+        if canceling:
+            Strategy.cancel_order(self.source, small.client_order_id)  # its answer comes with the next advance
+            self.assertEqual(self.engine.cache.order(small.client_order_id).status, OrderStatus.PENDING_CANCEL)
+        return position, lambda quantity="0.500": self.source.order_factory.stop_market(
+            self.iid, OrderSide.SELL, Quantity.from_str(quantity), Price.from_str("90.00"), reduce_only=True)
+
+    def test_a_stop_sent_while_the_one_it_replaces_is_being_canceled_is_denied_alone(self):
+        position, make = self.replaced_stop()
+        early = [make(), make()]
+        for order in early:
+            self.source.submit_order(order, position_id=position.id)
+            self.assertEqual(self.engine.cache.order(order.client_order_id).status, OrderStatus.DENIED)
+        self.advance("99.00", "100.00")
+        self.assertEqual([(row["client_order_id"], row["quantity"], row["canceling"]) for row in self.read_events("stop_denied")],
+                         [(str(order.client_order_id), "0.500", "0.300") for order in early])
+        self.source.submit_order(whole := make(), position_id=position.id)
+        self.advance("99.00", "100.00")
+        self.assertEqual(self.engine.cache.order(whole.client_order_id).status, OrderStatus.ACCEPTED)
+        live_lifecycle.source_outcome(self.session, self.engine.cache)
+        self.session.denied.clear()  # a later start, whose cache still holds them
+        live_lifecycle.source_outcome(self.session, self.engine.cache)
+        self.assertFalse(self.session.stopping or self.session.failed)
+
+    def test_the_position_a_denied_stop_leaves_short_ends_the_run_in_time(self):
+        position, make = self.replaced_stop()
+        self.source.submit_order(make(), position_id=position.id)
+        self.check(0)
+        self.check(live_session.PROTECTION_NS / 1e9)
+        self.assertFalse(self.session.stopping)
+        self.check(live_session.PROTECTION_NS / 1e9 + 1)
+        self.assertEqual([row["reason"] for row in self.read_events("stopping")], ["protection_missing"])
+
+    def test_a_stop_over_its_position_with_no_cancel_under_way_is_refused_as_before(self):
+        position, make = self.replaced_stop(canceling=False)
+        self.assert_refused_unchanged("ORDER_RULE", lambda: self.source.submit_order(make(), position_id=position.id))
+        self.assertEqual(self.read_events("stop_denied"), [])
+
+    def test_a_stop_over_its_position_without_the_canceled_one_is_refused_as_before(self):
+        position = self.owned_position()
+        small, _ = self.stop("0.300"), self.stop("0.100")
+        Strategy.cancel_order(self.source, small.client_order_id)
+        for quantity, denied in (("0.500", 0), ("0.400", 1)):  # 0.100 stays
+            order = self.source.order_factory.stop_market(self.iid, OrderSide.SELL, Quantity.from_str(quantity),
+                                                          Price.from_str("90.00"), reduce_only=True)
+            if denied:
+                self.source.submit_order(order, position_id=position.id)
+            else:
+                self.assertEqual(refused(lambda: self.source.submit_order(order, position_id=position.id), error=Refusal).code, "ORDER_RULE")
+            self.assertEqual(len(self.read_events("stop_denied")), denied)
+
+    def test_a_cancel_waits_until_binance_has_answered_its_stop(self):
+        position = self.owned_position()
+        small = self.source.order_factory.stop_market(self.iid, OrderSide.SELL, Quantity.from_str("0.300"), Price.from_str("90.00"), reduce_only=True)
+        self.source.submit_order(small, position_id=position.id)
+        cache, cid = self.engine.cache, small.client_order_id
+        self.assertIn(cache.order(cid).status, live_connection.UNANSWERED)
+        for _ in range(2):
+            self.source.cancel_order(cid)
+            self.assertIn(cache.order(cid).status, live_connection.UNANSWERED)  # not PENDING_CANCEL: nothing was sent
+        self.assertEqual([row["client_order_id"] for row in self.read_events("stop_cancel_held")], [str(cid)])
+        self.advance("99.00", "100.00")
+        self.advance("99.00", "100.00")
+        self.assertEqual(cache.order(cid).status, OrderStatus.CANCELED)
+        self.assertEqual(self.session.early_cancels, set())
+        self.assertFalse(self.session.stopping or self.session.failed)
+
+    def test_only_an_unanswered_stop_of_a_trading_run_keeps_its_cancel(self):
+        self.owned_position()
+        taken = self.stop("0.300")
+        entry = self.limit(price="95.00")
+        cancel = lambda order: live_connection.early_cancel(self.session, self.source, order.client_order_id)
+        self.assertFalse(cancel(taken))
+        self.assertFalse(cancel(entry))  # unknown to the cache
+        position = self.engine.cache.positions_open()[0]
+        late = self.source.order_factory.stop_market(self.iid, OrderSide.SELL, Quantity.from_str("0.200"), Price.from_str("90.00"), reduce_only=True)
+        self.source.submit_order(late, position_id=position.id)
+        self.session.stopping = True
+        self.assertFalse(cancel(late))
+        self.session.stopping = False
+        self.assertTrue(cancel(late))
+
+    def test_a_stop_sent_from_within_the_denial_is_refused(self):
+        position, make = self.replaced_stop()
+        self.session.denying = True
+        self.assertEqual(refused(lambda: self.source.submit_order(make(), position_id=position.id), error=Refusal).code, "ORDER_RULE")
+        self.session.denying = False
+
     def refused_close(self, order=None):
         """The source's own close (`order`, else at market) of a position that is closed by then, which Nautilus denies; and what
         judges it, given the rows of a read that began `after` ns after the refusal."""
