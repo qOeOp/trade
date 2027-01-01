@@ -503,7 +503,7 @@ async def upgrade_once(entry: Entry, listing: Listing | None) -> None:
         return
     due = entry.due(listing.version)
     setup = await _setup(entry) if due else None
-    if not due or setup and setup.running:
+    if not due or setup and setup.holds(None):  # an unread outcome: the move waits, still to be started (#6937)
         return
     for found in due:
         if line(found.version) == line(parse(listing.version)):
@@ -655,12 +655,12 @@ async def _prepare(entry: Entry, arguments: dict, action: str) -> tuple[dict, bo
     earlier = None
     try:
         held = await run(entry.setup)
-        if held and held.kind in docker_api.KEPT and held.kind != action:
+        if held and held.kind in docker_api.KEPT and held.kind != action and held.holds(action):
             return busy(held.kind)
         if held and held.running:
             return {**held.state, **({"action": action} if held.kind == action else
                                      {"message": "the services' own upgrade runs"})}, False
-        if held and held.kind == action and not held.old:  # an old one stays until the new start takes its name
+        if held and held.kind == action and held.holds(action):  # an old one stays until the new start takes its name
             await run(lambda: entry.remove(held.id))
             going = held.state.get("line") if held.state["state"] == "refused" else None
             if going and entry._starting and entry._starting[2] and not await _answering(entry):

@@ -1,0 +1,1 @@
+- Fixed — plugin: a check of the environment left unread for ten minutes no longer keeps `prepare` off with `SETUP_BUSY`, a services upgrade that waits for an unread outcome starts as soon as it is read instead of up to ten minutes later, and a setup whose container name another session frees at that moment starts instead of doing nothing (#6937, #6979)
