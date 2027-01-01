@@ -46,7 +46,7 @@ await import("./main.ts");
 after(() => setImmediate(() => process.exit()));  // the service runs for ever; the exit code is the test's
 
 const settled = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve)); };
-async function pass(ms: number) { for (let t = 0; t < ms; t += 5000) { mock.timers.tick(5000); await settled(); } }
+async function pass(ms: number, step = 5000) { for (let t = 0; t < ms; t += step) { mock.timers.tick(step); await settled(); } }
 const read = <T,>(path: string) => new Promise<T>((resolve, reject) => {
   get({ port, host: "127.0.0.1", path: `/api/overview/${path}` }, (response) => {
     let body = "";
@@ -58,7 +58,13 @@ const push = (host: string, message: unknown) => sockets.get(host)!.onmessage!({
 const okxPush = (ts: number) => ({ data: [{ instId: "BTC-USDT-SWAP", details: [{ side: "sell", posSide: "long", sz: "1", bkPx: "100000", ts: String(ts) }] }] });
 
 test("one source's refusal, unreadable push or silence costs only its own newer values", async () => {
-  await pass(3 * MINUTE);
+  // Without a coin id yet, the whole market is read all the same.
+  const ids = "/api/v3/derivatives/exchanges/binance_futures";
+  answers.set(ids, {});
+  await pass(MINUTE);
+  assert.ok((await read<Snapshot>("snapshot")).global.marketCap! > 1e12);
+  answers.set(ids, LISTED[ids]);
+  await pass(5 * MINUTE);
   const before = await read<Snapshot>("snapshot");
   assert.ok(before.global.marketCap! > 1e12);
   assert.deepEqual(await venues(), ["Binance", "Bybit", "OKX", "Bitget"]);
@@ -68,7 +74,8 @@ test("one source's refusal, unreadable push or silence costs only its own newer 
   answers.set("/api/v5/public/open-interest", { code: "50011", msg: "Too Many Requests", data: [] });
   answers.set("/api/v2/mix/market/tickers", { code: "00000", msg: "success", data: [] });
   answers.set("/api/v3/global", {});
-  const binance = ["/fapi/v1/ticker/24hr", "/fapi/v1/premiumIndex"];
+  const binance = ["/fapi/v1/ticker/24hr", "/fapi/v1/premiumIndex"], klines = "/fapi/v1/klines";
+  answers.set(klines, []);
   for (const path of binance) answers.set(path, []);
   await pass(15 * MINUTE);
   const refused = await read<Snapshot>("snapshot");
@@ -81,6 +88,7 @@ test("one source's refusal, unreadable push or silence costs only its own newer 
   assert.equal(refused.coins.length, before.coins.length);
   assert.equal(refused.coins[0]!.funding, before.coins[0]!.funding);
   assert.match(refused.sources.quotes!.error!, /no reading/);
+  assert.match(refused.sources.moves!.error!, /no reading/);
   for (const path of ["/v5/market/tickers", "/api/v5/public/open-interest", "/api/v2/mix/market/tickers", ...binance]) answers.set(path, LISTED[path]);
 
   // #6960: a push that cannot be read is its source's error until the next one, never the end of the service.
@@ -107,4 +115,12 @@ test("one source's refusal, unreadable push or silence costs only its own newer 
   assert.ok(count("/api/v4/futures/usdt/contracts") > 6);
   assert.ok(count("/api/v2/mix/market/contracts") <= 2);
   assert.ok(count("/api/v2/mix/market/tickers") >= 10);
+
+  // #6959: a day later the categories are read again; one answered with no coins keeps those it had.
+  const sectors = async () => (await read<Snapshot>("snapshot")).coins.map((c) => c.sector);
+  const split = await sectors();
+  assert.ok(!split.includes("Other"), "the categories moved the untagged coin to a sector");
+  answers.set("/api/v3/coins/markets", []);
+  await pass(26 * 60 * MINUTE, MINUTE);
+  assert.deepEqual(await sectors(), split);
 });

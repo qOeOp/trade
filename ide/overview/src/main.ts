@@ -72,9 +72,9 @@ void (async () => {
         if (read) store.interest.set(symbol, read);
       });
       await store.refresh("moves", async () => {
-        const read = moves(await binance.json<Klines>(`/fapi/v1/klines?symbol=${s}&interval=5m&limit=49`),
-                           await binance.json<Klines>(`/fapi/v1/klines?symbol=${s}&interval=1h&limit=169`));
-        if (read.line.length) store.moves.set(symbol, read);
+        const read = moves(got(await binance.json<Klines>(`/fapi/v1/klines?symbol=${s}&interval=5m&limit=49`)),
+                           got(await binance.json<Klines>(`/fapi/v1/klines?symbol=${s}&interval=1h&limit=169`)));
+        store.moves.set(symbol, read);
       });
       if (round % 2 === 0) await store.refresh("ratios", async () => {
         const ratio = longShort(await binance.json<Rows>(`/futures/data/globalLongShortAccountRatio?symbol=${s}&period=5m&limit=1`));
@@ -108,7 +108,7 @@ void every(5 * MINUTE, async () => {
   });
   await store.refresh("okx", async () => {
     store.venues.set("OKX", got(okx(data(await okxHost.json<{ data?: Rows }>("/api/v5/public/open-interest?instType=SWAP")),
-                                    data(await okxHost.json<{ data?: Rows }>("/api/v5/public/funding-rate?instId=ANY")))));
+                                    got(data(await okxHost.json<{ data?: Rows }>("/api/v5/public/funding-rate?instId=ANY"))))));
     if (due("okx", okxValues.size)) okxValues = got(okxContractValues(await okxHost.json("/api/v5/public/instruments?instType=SWAP")));
   });
   await store.refresh("bitget", async () => {
@@ -124,8 +124,9 @@ void every(5 * MINUTE, async () => {
 
 let capsRead = false;  // every page of market caps has been asked for once
 // One CoinGecko request at a time, at least GECKO_GAP_MS apart and after any pause CoinGecko asked for.
-// Each ten minutes: the ids when due, the market caps, then category members in the time left over; a
-// day's membership replaces the last only once every category has arrived.
+// Each ten minutes: the ids when due, the whole market, the coins' market caps, then category members in the
+// time left over; a day's membership replaces the last only once every category has arrived, one answered with
+// no coins keeping its last.
 async function gecko(kind: "ids" | "caps" | "members" | "global", read: () => Promise<void>): Promise<boolean> {
   await sleep(coingecko.wait());
   await store.refresh(kind, read);
@@ -140,20 +141,21 @@ void (async () => {
       await gecko("ids", async () => { store.ids = got(coinIds(await coingecko.json("/derivatives/exchanges/binance_futures?include_tickers=unexpired"))); });
       if (store.ids.size) idsAt = started;
     }
+    await gecko("global", async () => { Object.assign(store.global, got(cap(await coingecko.json("/global")))); });
     const wanted = store.contracts.flatMap((c) => store.ids.get(c.symbol) ?? []);
     if (!wanted.length) { await sleep(5000); continue; }  // the contract list has not arrived yet
     for (const page of pages(wanted)) {  // each page shows as it arrives
       await gecko("caps", async () => { for (const [id, read] of caps(await coingecko.json<Rows>(`/coins/markets?vs_currency=usd&per_page=${PAGE}&ids=${page.join(",")}`))) store.caps.set(id, read); });
     }
     capsRead = true;
-    await gecko("global", async () => { Object.assign(store.global, got(cap(await coingecko.json("/global")))); });
     if (!queue.length && started - membersAt >= MEMBERS_MS) { queue = CATEGORIES.map((category) => ({ category, page: 1 })); found = new Map(); }
     while (queue.length && Date.now() - started < CAPS_MS - GECKO_GAP_MS) {
       const { category, page } = queue[0]!;
       const arrived = await gecko("members", async () => {
-        const ids = members(await coingecko.json<Rows>(`/coins/markets?vs_currency=usd&category=${category}&per_page=${PAGE}&page=${page}`));
+        const read = members(await coingecko.json<Rows>(`/coins/markets?vs_currency=usd&category=${category}&per_page=${PAGE}&page=${page}`));
+        const ids = read.length || page > 1 ? read : [...store.categories].flatMap(([id, of]) => (of.has(category) ? [id] : []));
         for (const id of ids) { const of = found.get(id) ?? new Set<string>(); of.add(category); found.set(id, of); }
-        if (ids.length === PAGE && page === 1) queue.push({ category, page: 2 });  // the largest categories' second page
+        if (read.length === PAGE && page === 1) queue.push({ category, page: 2 });  // the largest categories' second page
       });
       if (!arrived) break;  // asked again next round
       queue.shift();
