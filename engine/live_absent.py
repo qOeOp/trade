@@ -9,7 +9,7 @@ import threading
 import time
 
 from nautilus_trader.adapters.binance import decode_binance_futures_client_order_id as decoded
-from nautilus_trader.model import OrderType
+from nautilus_trader.model import ClientOrderId, OrderType
 
 from engine import live_connection, live_refused
 from engine.config import symbol_of
@@ -21,6 +21,8 @@ from engine.order_rules import ENTRY_EQUITY_MULTIPLE, entry_price, exposure, unc
 # Two rounds of reads, the first begun this long after the submission and the second this long after the first. Binance refuses a
 # request older than its recvWindow (5 s), again in its matching engine (-5028): the rest is for reads that lag behind it.
 FIRST_SECONDS, APART_SECONDS, AGAIN_SECONDS = 30, 60, 10
+RECHECK_SECONDS = 20  # of a closing stop's grace: what its one more round must be over by
+PER_ROUND = 5  # orders asked for in one round, each up to four signed reads; the others go in the next
 ROUND_SECONDS = 10  # a round that took longer proves nothing: its answers could be close to the other round's
 STOP_NS = 100 * 10**9  # on a flat account a stop waits for the proof until this long after the order was sent
 # Binance forgets an order that ended unfilled after three days: "does not exist" then proves nothing.
@@ -40,16 +42,15 @@ class Absent:
     asked: tuple[list[str], bool] = ([], False)  # its orders, and whether a stop had closed every position when it began
     last: float = float("-inf")  # when it was asked
     flat: bool = False  # the last round, begun after a stop's last close, found no position at Binance
-    again: bool = False  # a closing stop has asked for one more round for every order proven before it
+    recheck: set[str] = field(default_factory=set)  # orders proven before a closing stop, which waits for one more round of them
+    again: float | None = None  # when that stop took them back
 
     def load(self, lost: set[str], mode: str) -> None:
-        """The entries earlier starts lost. A start that trades leaves them out; one that finishes a stop has each proven once
-        more, as a stop does; a held start follows them as any order without an answer, and withdraws one that is there."""
+        """The entries earlier starts lost. A held start follows them as any order without an answer, and withdraws one that
+        is there; the others leave them out."""
         self.lost = lost
-        if mode == "run":
+        if mode != "held":
             self.orders = set(lost)
-        elif mode == "finish":
-            self.first = dict.fromkeys(lost, float("-inf"))
 
 
 def at_binance(client_order_id: str) -> str | None:
@@ -86,6 +87,10 @@ def observe(reader, symbols: list[str], orders: list[tuple[str, str, bool, int]]
     return future
 
 
+def kept(cache, cid: str):
+    return cache.order(ClientOrderId(cid))
+
+
 def silent(order) -> bool:
     return order is not None and order.venue_order_id is None and not order.is_closed
 
@@ -95,14 +100,12 @@ def tick(session, cache, now: float) -> None:
     state, waiting = session.absent, session.submitted or {}
     state.first = {cid: at for cid, at in state.first.items() if cid in waiting}
     state.proven &= waiting.keys()
-    for cid in [cid for cid in state.orders if not silent(cache.order(cid))]:
+    for cid in [cid for cid in state.orders if not silent(kept(cache, cid))]:
         state.orders.discard(cid)  # it was there after all, or the cache no longer keeps it
-        if cache.order(cid) is not None and not session.stopping:
+        if kept(cache, cid) is not None and not session.stopping:
             live_connection.close_entries(session, "unverified", withdraw=False, client_order_id=cid)
-    if session.stopping and not (session.interrupting or session.rewarming or state.again):
-        # It may have filled unheard since: the stop closes what it finds only if it still waits for the order.
-        state.again, state.first = True, state.first | dict.fromkeys(state.orders, float("-inf"))
-        state.orders = set()
+    if state.recheck and now - state.again > RECHECK_SECONDS:
+        state.orders, state.recheck = state.orders | state.recheck, set()  # no answer: the earlier proof holds, and the final read decides
     if session.mode not in ("run", "finish") or session.persistence_late:
         return
     if state.read is not None:
@@ -111,20 +114,20 @@ def tick(session, cache, now: float) -> None:
         judge(session, cache)
     if session.stopping:
         for cid in list(state.proven):
-            lose(session, cache.order(cid))
+            lose(session, kept(cache, cid))
     waiting = {cid: times for cid, times in waiting.items() if cid not in state.proven}
     if not waiting:
         return
     closed = session.stopping and not owned(cache.positions_open, session.manifest)
     due = [cid for cid, (since, _) in waiting.items()
-           if (now - state.first[cid] >= APART_SECONDS if cid in state.first else now - since >= FIRST_SECONDS)]
+           if cid in state.recheck or (now - state.first[cid] >= APART_SECONDS if cid in state.first else now - since >= FIRST_SECONDS)]
     # A read for the flat account alone must not hold back a round that is due soon, which reads it too.
     soon = min(state.first[cid] + APART_SECONDS if cid in state.first else since + FIRST_SECONDS for cid, (since, _) in waiting.items())
     if not (due or closed and not state.flat and soon - now > ROUND_SECONDS) or now - state.last < AGAIN_SECONDS:
         return
     orders, asked = [], []
-    for cid in due:
-        order, name = cache.order(cid), at_binance(cid)
+    for cid in due[:PER_ROUND]:
+        order, name = kept(cache, cid), at_binance(cid)
         if name is not None and silent(order) and time.time_ns() - order.ts_submitted < OLDEST_NS:
             asked.append(cid)
             orders.append((symbol_of(order.instrument_id), name, order.order_type not in (OrderType.LIMIT, OrderType.MARKET),
@@ -132,6 +135,14 @@ def tick(session, cache, now: float) -> None:
     if orders or closed:
         state.last, state.asked = now, (asked, closed)
         state.read = observe(session.account_reader, list(session.manifest["symbols"]), orders)
+
+
+def take_back(session, now: float) -> None:
+    """Have a closing stop wait for one more round of the orders proven before it: one may have filled unheard since, and the stop
+    closes only what its order's answer books in the native cache."""
+    state = session.absent
+    if state.again is None:
+        state.again, state.recheck, state.orders = now, set(state.orders), set()
 
 
 def judge(session, cache) -> None:
@@ -148,11 +159,15 @@ def judge(session, cache) -> None:
     except (Refusal, KeyError, TypeError, ValueError, ArithmeticError):
         return
     for cid, none in zip(asked, answers, strict=True):
-        order = cache.order(cid)
+        order = kept(cache, cid)
         if not silent(order):
             continue
-        if not none or cid in listed or symbol_of(order.instrument_id) in differ:
+        if not none or cid in listed or symbol_of(order.instrument_id) in differ and cid not in state.recheck:
             state.first.pop(cid, None)
+            state.recheck.discard(cid)
+        elif cid in state.recheck:  # its own stop closes positions meanwhile: one this order opened shows in the answer on it
+            state.recheck.discard(cid)
+            state.proven.add(cid)
         elif began - state.first.setdefault(cid, began) >= APART_SECONDS:
             state.proven.add(cid)
 
@@ -175,6 +190,12 @@ def lost_alone(session, order) -> bool:
         return False
     lose(session, order)
     return True
+
+
+def cancelable(session, orders: list) -> list:
+    """Without those Binance does not list: it would refuse their cancel, which the source could take for a failure of its own."""
+    away = session.unplaced | session.absent.lost
+    return [order for order in orders if str(order.client_order_id) not in away or order.venue_order_id is not None]
 
 
 def exit_status(session) -> int:

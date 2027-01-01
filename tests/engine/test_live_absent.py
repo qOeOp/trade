@@ -149,29 +149,51 @@ class AbsentTests(unittest.TestCase):
         live_absent.tick(self.session, self.cache, 2.0)
         self.assertEqual((self.session.absent.orders, self.closed.call_args.args[1]), (set(), "unverified"))
 
-    def test_a_closing_stop_and_the_start_that_finishes_it_prove_a_lost_entry_once_more(self):
-        """It may have filled with nobody listening: what the stop does not wait for, it does not close."""
-        for mode in ("run", "finish", "held"):
-            with self.subTest(mode):
-                self.session.absent, self.session.mode, self.session.stopping = live_absent.Absent(), mode, mode != "held"
-                self.rounds.clear()
-                self.session.absent.load({CID}, mode)
-                self.session.submitted = {} if mode == "run" else {CID: [1.0, 1.0]}
-                live_absent.tick(self.session, self.cache, 1.0)
-                self.assertEqual(self.session.absent.orders, set())
-                if mode == "held":
-                    self.assertEqual(self.rounds, [])  # asked for and withdrawn as any order without an answer
-                    continue
-                self.session.submitted = {CID: [1.0, 1.0]}
-                if not self.rounds:
-                    live_absent.tick(self.session, self.cache, 2.0)
-                self.rounds[0][0].set_result((2.0, self.snapshot, [True]))
-                live_absent.tick(self.session, self.cache, 3.0)
-                self.assertEqual((self.session.absent.orders, self.denied.called), ({CID}, False))  # told once
-        self.session.absent, self.session.mode, self.session.stopping, self.session.interrupting = live_absent.Absent(), "run", True, True
+    def closing(self, **values):
+        """A closing stop at 1.0 with this order lost before."""
+        self.session.absent, self.session.stopping, self.order = live_absent.Absent(), True, order(**values)
+        self.rounds.clear()
         self.session.absent.load({CID}, "run")
-        live_absent.tick(self.session, self.cache, 1.0)
-        self.assertEqual(self.session.absent.orders, {CID})  # an interruption leaves it to the next start
+        live_absent.take_back(self.session, 1.0)
+        live_absent.take_back(self.session, 1.1)  # every second of the stop
+        self.assertEqual((self.session.absent.orders, self.session.absent.recheck), (set(), {CID}))
+        self.session.submitted = {CID: [1.0, 1.0]}
+
+    def test_a_closing_stop_proves_a_lost_entry_once_more(self):
+        """It may have filled with nobody listening: what the stop does not wait for, it does not close."""
+        self.closing()
+        self.differ = [{"symbol": "BTCUSDT"}]  # the stop closes the contract's own position during the round
+        self.round(2.0, True)
+        self.assertEqual((self.session.absent.orders, self.denied.called), ({CID}, False))  # told once
+        self.closing()
+        self.round(2.0, False)
+        live_absent.tick(self.session, self.cache, 1.0 + live_absent.RECHECK_SECONDS + 1)
+        self.assertEqual(self.session.absent.orders, set())  # there after all: the stop waits for the native answer
+
+    def test_without_that_round_the_earlier_proof_holds(self):
+        for name, values in (("the reads fail", {}), ("Binance no longer keeps it", {"ts_submitted": time.time_ns() - live_absent.OLDEST_NS - 1})):
+            with self.subTest(name):
+                self.closing(**values)
+                if not values:
+                    self.round(2.0, error=LiveRefusal("LIVE_ACCOUNT_UNAVAILABLE", "x"))
+                live_absent.tick(self.session, self.cache, 1.0 + live_absent.RECHECK_SECONDS)
+                self.assertEqual(self.session.absent.orders, set())
+                live_absent.tick(self.session, self.cache, 1.1 + live_absent.RECHECK_SECONDS)
+                self.assertEqual(self.session.absent.orders, {CID})
+
+    def test_every_start_but_a_held_one_leaves_it_out(self):
+        for mode, orders in (("run", {CID}), ("finish", {CID}), ("held", set())):
+            (state := live_absent.Absent()).load({CID}, mode)
+            self.assertEqual((state.orders, state.lost), (orders, {CID}))
+
+    def test_many_are_asked_for_in_turn(self):
+        ids = [f"{number:08x}-2a2a-7257-9a50-fad7e281024c" for number in range(7)]
+        self.session.submitted = {cid: [0.0, 0.0] for cid in ids}
+        self.cache.order = order
+        self.round(30.0, *[True] * live_absent.PER_ROUND)
+        self.round(40.0, True, True)
+        self.assertEqual([len(asked) for _, asked in self.rounds], [live_absent.PER_ROUND, 2])
+        self.assertEqual(set(self.session.absent.first), set(ids))
 
     def test_binance_must_say_it_twice_and_a_partial_list_says_nothing(self):
         reader, name = BinanceReadOnly(Credentials("k", "s")), live_absent.at_binance(CID)
@@ -191,6 +213,8 @@ class AbsentTests(unittest.TestCase):
         self.assertTrue(live_records.unanswered(rows))
         rows.append({"event": "entry_denied", "detail": live_records.NEVER_ARRIVED, "client_order_id": CID})
         self.assertEqual((live_records.never_arrived(rows), live_records.unanswered(rows)), ({CID}, False))
+        rows += [{"event": "order", "native": {"type": name, "client_order_id": CID}} for name in ("OrderPendingCancel", "OrderCancelRejected")]
+        self.assertEqual(live_records.never_arrived(rows), {CID})
         rows.append({"event": "order", "native": {"type": "OrderFilled", "client_order_id": CID}})
         self.assertEqual(live_records.never_arrived(rows), set())
 

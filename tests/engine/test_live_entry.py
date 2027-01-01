@@ -1713,6 +1713,7 @@ class NativeEntryTests(unittest.TestCase):
         self.admit(lost := self.limit(quantity="160.000", price="100.00"))
         self.enterContext(patch.object(live_absent, "silent", lambda order: True))
         self.session.absent.orders = {str(lost.client_order_id)}
+        self.assertEqual(live_absent.kept(self.engine.cache, str(lost.client_order_id)), lost)  # the native cache takes no text
         with self.assertRaises((LiveRefusal, Refusal)):
             self.source.submit_order(self.limit(quantity="160.000", price="100.00"), params={"x": "y"})
         self.assertTrue(self.session.stopping and self.session.failed)
@@ -2014,7 +2015,7 @@ class NativeEntryTests(unittest.TestCase):
             self.assertFalse(self.session.stopping, change)
         more = [SimpleNamespace(**vars(sent) | {"client_order_id": "O-target", "order_type": OrderType.LIMIT})]
         observe(1003.0)
-        self.assertEqual((self.session.stopping, self.session.failed, self.session.absent.cause), (True, False, {"O-stop", "O-target"}))  # a failure until proven
+        self.assertEqual((self.session.stopping, self.session.failed, self.session.absent.cause), (True, False, {"O-stop"}))  # a failure until proven
         [row] = self.read_events("protection_missing")
         self.assertEqual(row["positions"], [str(position.id)])
         sent.status, sent.venue_order_id, sent.venue_order_ids = OrderStatus.ACCEPTED, "71", ["71"]

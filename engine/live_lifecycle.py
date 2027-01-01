@@ -270,11 +270,12 @@ class Observer(Strategy):
             # Nothing (more) to close: no source, Binance holds nothing (venue_flat_exit), or the closes are done.
             session.node.handle().stop()
             return
+        if not (session.interrupting or session.rewarming):
+            live_absent.take_back(session, now)
         positions = owned(self.cache.positions_open, session.manifest)
         pending = owned(lambda strategy_id: pending_orders(self.cache, strategy_id, session.absent.orders), session.manifest)
         entries = [order for order in pending if not order.is_reduce_only]
-        session.cancel_open(self.cache, [order for order in entries if str(order.client_order_id) not in session.absent.lost
-                                         or order.venue_order_id is not None], now)
+        session.cancel_open(self.cache, live_absent.cancelable(session, entries), now)
         if session.interrupting or session.rewarming:
             # Positions and their reduce-only exchange orders stay; only entries, which nothing would protect, go.
             timed_out = session.stop_at is not None and now - session.stop_at > STOP_GRACE_SECONDS
@@ -319,9 +320,8 @@ class Observer(Strategy):
             # Binance held nothing at the stop's read: the working orders the cache still holds (a stop that triggered
             # while no event reached the cache) are not there, and their cancels could only be rejected.
             gone = live_connection.phantom(session, self.cache, session.stop_read)
-            if not gone:  # the cancel of a stop that two reads did not list could only be refused
-                session.cancel_open(self.cache, [order for order in pending if str(order.client_order_id) not in session.unplaced
-                                                 or order.venue_order_id is not None], now)
+            if not gone:
+                session.cancel_open(self.cache, live_absent.cancelable(session, pending), now)
             if entries:
                 pass  # one of unknown outcome may still fill: it is asked for until the stop's time runs out
             elif positions and (gone or not pending):

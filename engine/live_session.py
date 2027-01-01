@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from decimal import Decimal
+from contextlib import suppress
 import json
 import os
 from pathlib import Path
@@ -326,7 +327,7 @@ class Session:
         Binance (`unplaced`) is late at once, unless another stop is closing the position, or another stop or a market close of it
         is on its way."""
         try:
-            uncovered, unplaced, silent = {}, set(), {}
+            uncovered, unplaced = {}, set()
             for position in owned(cache.positions_open, self.manifest):
                 if symbol_of(position.instrument_id) in self.settlement.unbooked:
                     continue  # proven settled: Binance holds nothing there to protect (engine.live_settlement)
@@ -341,8 +342,6 @@ class Session:
                     if gone else orders
                 if not protection.covered(held, listed):
                     _, closing = uncovered[str(position.id)] = protection.filling(held, orders)
-                    silent[str(position.id)] = {str(order.client_order_id) for order in protection.orders_of(cache, position.id)
-                                                if order.is_reduce_only and order.status == OrderStatus.SUBMITTED}
                     if self.unplaced and not closing:
                         sent = {str(order.client_order_id) for order in protection.orders_of(cache, position.id)
                                 if order.is_reduce_only and (order.order_type.name == "MARKET" and not order.is_closed
@@ -356,9 +355,13 @@ class Session:
         late = sorted(unplaced.union(self.gaps.update(round(now * 1_000_000_000), uncovered)))
         if late:
             self.event("protection_missing", strict=False, positions=late)
-            # Nothing but silence: each of them has a stop or close that Binance never answered.
-            self.begin_stop("protection_missing", silent=set().union(*(silent[found] for found in late)) if all(
-                silent.get(found) for found in late) else None)
+            # Nothing but silence: each of them has a stop or market close that Binance never answered.
+            silent: list[set[str]] = [set()]
+            with suppress(Exception):  # the stop begins all the same, as a failure
+                silent = [{str(order.client_order_id) for order in protection.orders_of(cache, position.id) if order.is_reduce_only
+                           and order.status == OrderStatus.SUBMITTED and order.order_type.name in (*protection.STOP_TYPES, "MARKET")}
+                          for position in owned(cache.positions_open, self.manifest) if str(position.id) in late]
+            self.begin_stop("protection_missing", silent=set().union(*silent) if all(silent) else None)
 
     def check_excess(self, cache, now: float) -> None:
         """Journal once each position whose resting stops hold more than it (none of it left included) while another

@@ -1,6 +1,7 @@
 """Offline Live assembly and ownership boundaries; no authenticated venue calls."""
 
 from argparse import Namespace
+from concurrent.futures import Future
 from decimal import Decimal
 import contextlib
 import copy
@@ -23,7 +24,7 @@ from nautilus_trader.infrastructure import RedisCacheConfig
 from nautilus_trader.model import AccountId, InstrumentId, OrderSide, OrderStatus, OrderType, Price, Quantity
 
 from engine import binance_ban, live, order_rules
-from engine import live_commands as commands, live_connection, live_lifecycle, live_node, live_observation, live_session, live_source as live_source_runtime, rest_pace
+from engine import live_absent, live_commands as commands, live_connection, live_lifecycle, live_node, live_observation, live_session, live_source as live_source_runtime, rest_pace
 from engine.config import RUNTIME_CONTRACT, Refusal
 from engine.live_errors import LiveRefusal
 from engine.live_records import strategy_ids
@@ -1817,6 +1818,31 @@ class LiveTests(unittest.TestCase):
         native.cancel_all_orders.assert_called_once_with(source, "AAA", "BUY", None, False)
         self.assertEqual(source.cancel_order.call_count, 2)
         session.node.handle.return_value.stop.assert_not_called()
+
+    def test_a_stop_with_only_a_lost_entry_left_asks_once_more_cancels_nothing_and_ends_clean(self):
+        """#6771: the reads for it fail here, so the earlier proof holds after RECHECK_SECONDS."""
+        session = live.Session(self.manifest, self.output, "run", account_verified=True)
+        session.begin_stop("requested")
+        source, began = mock.Mock(), session.stop_at
+        session.sources, session.node = {"BTCUSDT": source}, mock.Mock()
+        entry = SimpleNamespace(is_reduce_only=False, is_closed=False, client_order_id="01a2cecd-2a2a-7257-9a50-fad7e281024c", side="BUY",
+                                instrument_id="BTCUSDT-PERP.BINANCE", status=OrderStatus.SUBMITTED, order_type=OrderType.LIMIT,
+                                strategy_id=self.instance, venue_order_id=None, ts_submitted=live.time.time_ns(), ts_init=live.time.time_ns())
+        session.absent.load({entry.client_order_id}, "run")
+        cache = native_cache_mock()
+        cache.positions_open.return_value, cache.order = [], lambda _: entry
+        cache.orders.return_value = cache.orders_inflight.return_value = [entry]
+        observer = SimpleNamespace(session=session, last_query=began, cache=cache, query_account=mock.Mock())
+        failed = Future()
+        failed.set_exception(LiveRefusal("LIVE_ACCOUNT_UNAVAILABLE", "x"))
+        with mock.patch.object(live_absent, "observe", return_value=failed) as asked, mock.patch.object(live_session, "Strategy"):
+            for second, ended in ((0, False), (1, False), (live_absent.RECHECK_SECONDS, False), (live_absent.RECHECK_SECONDS + 2, True)):
+                with mock.patch.object(live.time, "monotonic", return_value=began + second):
+                    live_lifecycle.Observer.observe(observer)
+                self.assertEqual((session.native_flat, session.node.handle.return_value.stop.called), (ended, ended), second)
+        self.assertTrue(asked.called)
+        source.cancel_order.assert_not_called()
+        self.assertEqual(live_absent.exit_status(session), 0)
 
     def test_stop_gives_a_cancel_the_source_already_sent_one_interval(self):
         session = live.Session(self.manifest, self.output, "run", account_verified=True)

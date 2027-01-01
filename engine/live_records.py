@@ -23,13 +23,16 @@ def keep(output: Path, prefix: str, snapshot: dict) -> str:
 NEVER_ARRIVED = "entry_never_arrived"  # entry_denied's detail of an entry proven not to be at Binance (engine.live_absent)
 
 
+UNHEARD = ("OrderPendingCancel", "OrderCancelRejected")  # neither says that Binance has the order
+
+
 def never_arrived(rows: list[dict]) -> set[str]:
     """The entries lost for good: one Binance answered after all is not."""
     lost: set[str] = set()
     for row in rows:
         if row.get("event") == "entry_denied" and row.get("detail") == NEVER_ARRIVED:
             lost.add(row["client_order_id"])
-        elif row.get("event") == "order":
+        elif row.get("event") == "order" and row["native"].get("type") not in UNHEARD:
             lost.discard(row["native"].get("client_order_id"))
     return lost
 
@@ -53,7 +56,7 @@ def unanswered(rows: list[dict]) -> bool:
         found = row["native"] if row.get("event") == "order" else {}
         if found.get("type") == "OrderSubmitted":
             sent.add(found["client_order_id"])
-        elif found.get("type") not in ("OrderPendingCancel", "OrderCancelRejected"):  # neither says that Binance has the order
+        elif found.get("type") not in UNHEARD:
             sent -= {found.get("client_order_id")}
     return bool(sent - never_arrived(rows))
 
