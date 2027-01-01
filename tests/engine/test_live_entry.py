@@ -35,7 +35,7 @@ from nautilus_trader.risk import RiskEngineConfig
 from nautilus_trader.trading import ExecutionAlgorithm, ExecutionAlgorithmConfig, Strategy, StrategyConfig
 
 from engine import binance_ban, history, live, live_brake, order_rules, protection, rest_pace
-from engine import live_commands as commands, live_connection, live_lifecycle, live_observation, live_node, live_refused, live_session, live_source as live_source_runtime
+from engine import live_commands as commands, live_connection, live_lifecycle, live_observation, live_node, live_refused, live_session, live_source as live_source_runtime, live_stops
 from engine.config import MAX_ORDER_SUBMIT_RATE, MINUTE_NS, Refusal
 from engine.live_errors import LiveRefusal
 from engine.live_venue import VENUES, Credentials, moment
@@ -1071,7 +1071,7 @@ class NativeEntryTests(unittest.TestCase):
         self.source.submit_order(small, position_id=position.id)
         for _ in range(2):
             self.source.cancel_order(small.client_order_id)
-            self.assertIn(self.status(small), live_connection.UNANSWERED)  # not PENDING_CANCEL: nothing was sent
+            self.assertIn(self.status(small), live_stops.UNANSWERED)  # not PENDING_CANCEL: nothing was sent
         self.assertEqual([row["client_order_id"] for row in self.read_events("stop_cancel_held")], [str(small.client_order_id)])
         return position, small
 
@@ -1098,10 +1098,10 @@ class NativeEntryTests(unittest.TestCase):
     def test_a_stop_that_ends_while_its_cancel_is_kept_has_none_sent(self):
         for ended in (OrderStatus.FILLED, OrderStatus.REJECTED):
             source, cid = Mock(), ClientOrderId("O-1")
-            with self.subTest(ended=ended), patch.object(live_connection, "native_cache") as cache:
+            with self.subTest(ended=ended), patch.object(live_stops, "native_cache") as cache:
                 cache.return_value.order.return_value = SimpleNamespace(status=ended, is_open=False)
                 self.session.early_cancels.add(cid)
-                live_connection.answered_stop(self.session, source, SimpleNamespace(client_order_id=cid))
+                live_stops.answered_stop(self.session, source, SimpleNamespace(client_order_id=cid))
                 source.cancel_order.assert_not_called()
                 self.assertEqual(self.session.early_cancels, set())
 
@@ -1115,7 +1115,7 @@ class NativeEntryTests(unittest.TestCase):
             with self.subTest(form=number):
                 self.source.submit_order(late := make(), position_id=position.id)
                 form(late.client_order_id)
-                self.assertIn(self.status(late), live_connection.UNANSWERED)
+                self.assertIn(self.status(late), live_stops.UNANSWERED)
                 self.assertEqual(self.status(working), OrderStatus.ACCEPTED if number < 2 else OrderStatus.PENDING_CANCEL)
                 self.advance("99.00", "100.00")
                 self.advance("99.00", "100.00")
@@ -1170,7 +1170,7 @@ class NativeEntryTests(unittest.TestCase):
         self.owned_position()
         taken = self.stop("0.300")
         entry = self.limit(price="95.00")
-        cancel = lambda order: live_connection.early_cancel(self.session, self.source, order.client_order_id)
+        cancel = lambda order: live_stops.early_cancel(self.session, self.source, order.client_order_id)
         self.assertFalse(cancel(taken))
         self.assertFalse(cancel(entry))  # unknown to the cache
         position = self.engine.cache.positions_open()[0]

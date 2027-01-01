@@ -138,7 +138,7 @@ class Session:
     stop_held: dict = field(default_factory=dict)
     phantoms: dict[str, Decimal] = field(default_factory=dict)
     priced: dict[str, float] = field(default_factory=dict)  # contract -> when a finishing start last asked for its bars
-    early_cancels: set[Any] = field(default_factory=set)  # stops whose cancel waits for Binance's answer to them (live_connection.early_cancel)
+    early_cancels: set[Any] = field(default_factory=set)  # stops whose cancel waits for Binance's answer to them (live_stops.early_cancel)
     resent: Counter = field(default_factory=Counter)  # position ID -> closes sent again after a rejection
     gaps: protection.Gaps = field(default_factory=lambda: protection.Gaps(PROTECTION_NS))  # position ID -> gap start
     # The order IDs Binance's matching engine listed as open at the last comparison (engine.protection.native).
