@@ -163,13 +163,13 @@ class ListenerTests(Sockets):
 
     def test_a_stop_reaches_an_execution_only_control_that_cannot_list_its_runs(self):
         """#6985: a listing waits for the account lock; the stop is sent without one."""
-        self.assertEqual(exec_listener.EXECUTION, live_configuration.EXECUTION)
         live, path = control(self.directory / "busy", live_configuration.EXECUTION), self.directory / "stop.sock"
         seen = answering(self, live, {"/api/live": (503, {"ok": False, "error": {"code": "LIVE_RECORD_UNAVAILABLE", "message": "x"}}),
                                       "/api/live/runs/r/stop": (200, {"ok": True, "data": {}})})
         listen(self, path, live)
         self.assertEqual(call(self, path, "POST", "/api/live/runs/r/stop", b'{"request_id":"abcdefgh"}')[0], 200)
         self.assertEqual(seen, [("POST", "/api/live/runs/r/stop", {"request_id": "abcdefgh"})])
+        self.assertEqual(exec_listener.EXECUTION, live_configuration.EXECUTION)
 
     def test_live_actions_are_forwarded_beside_an_execution_only_control(self):
         """A preparation may carry its material, the others stay small; at most two are read at once."""
