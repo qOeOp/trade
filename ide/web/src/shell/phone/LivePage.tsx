@@ -4,6 +4,7 @@ import { MachineBadge } from "../../widgets/machines/MachineBadge";
 import { DemoBadge } from "../../widgets/live/DemoBadge";
 import { PhonePage } from "../../ui/PhoneBar";
 import { Amount, Change, Contract, EntryMark, heldAside, PhoneHeading, PhoneTable, Unknown } from "../../ui/PhoneParts";
+import { Contracts } from "../../ui/Contracts";
 import { Side } from "../../ui/Position";
 import { FormButton } from "../../ui/Field";
 import { useNow } from "../../ui/hooks/useNow";
@@ -45,7 +46,7 @@ export function LivePage({ id }: { id: string }) {
         <div className="space-y-1 px-3 pt-3">
           <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-dense"><Version name={run.candidate} /><MachineBadge name={placeOf(run.id).machine} silent={run.silent} /><DemoBadge environment={run.environment} /><span className={`shrink-0 ${textClass(status.tone)}`}>{status.word}</span></p>
           {run.heldAlert?.note && <p className={`text-small ${textClass(run.heldAlert.tone)}`}>{run.heldAlert.note}</p>}
-          <p className="text-small text-fg-faint">{run.symbols?.join(", ") ?? MISSING}{first !== undefined && ` · since ${since(first * 1000, zone, now)}`}{seen !== null && ` · ${keep(`observed ${ago(seen, now)} ago`)}`}</p>
+          <p className="text-small text-fg-faint">{run.symbols ? <Contracts symbols={run.symbols} /> : MISSING}{first !== undefined && ` · since ${since(first * 1000, zone, now)}`}{seen !== null && ` · ${keep(`observed ${ago(seen, now)} ago`)}`}</p>
           <p className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1"><Amount value={money?.equity ?? null} /><Change amount={money?.result} ratio={money && money.result !== null ? money.result / money.start : null} /></p>
           {fill && <FillLine fill={fill} zone={zone} />}
         </div>

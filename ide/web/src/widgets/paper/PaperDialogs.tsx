@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertDialog, Dialog } from "radix-ui";
 import { someOf } from "../../lib/format";
 import { runKey, runName, startDefaults, type StartDefaults } from "../../lib/paperApi";
@@ -6,13 +6,12 @@ import type { Place } from "../../lib/place";
 import { executionPlane } from "../../lib/plane";
 import { readMachine, useMachines } from "../../state/machines";
 import { RunOn, useRunOn } from "../machines/RunOn";
-import { CONTRACT } from "../../model/liveLaunchText";
 import { paperHeld, paperUnknown } from "../../model/runSnapshot";
 import { useAtom } from "../../state/atom";
 import { phoneNow } from "../../state/phone";
 import { deleteDialog, refusal, startDialog, startPaper, stopDialog, useLifecycleBusy, usePaperRuns, useStarting } from "../../state/paper";
 import { deletePaper, stopPaper } from "../../state/paperRunActions";
-import { Checkbox } from "../../ui/Checkbox";
+import { Contracts } from "../../ui/Contracts";
 import { FormButton } from "../../ui/Field";
 import { PANEL, SCRIM } from "../../ui/primitives";
 import { Skeleton } from "../../ui/Missing";
@@ -20,13 +19,15 @@ import { NextSteps } from "../../ui/NextSteps";
 import { HeldLine } from "../../ui/Position";
 
 /** "Run paper", asked before every new start: the contracts (the last research replay's to start with) or
- *  the whole universe, to start with when that replay ran on it; execution is bars and the account the replay default the controller names, so neither is a choice.
+ *  the whole universe, to start with when that replay ran on it, both chosen in the contracts' panel; execution is bars and the account the replay default the controller names, so neither is a choice.
  *  A phone focuses nothing as it opens, so its keyboard comes up only for a tap on the contracts. Start waits while
  *  a start could only be refused (machines/RunOn.tsx useRunOn), and a paper refusal is said here, where the modal lets
  *  it be read, not over the page. */
 function StartDialog({ candidate }: { candidate: string }) {
-  const [text, setText] = useState("");
-  const [pool, setPool] = useState(false);
+  // The last research replay's contracts, those chosen here, and whether the run takes the month's universe whole:
+  // this month's pool, which the former are when that replay ran on it (`replayed`).
+  const [offered, setOffered] = useState<readonly string[]>([]), [symbols, setSymbols] = useState<readonly string[]>([]);
+  const [pool, setPool] = useState(false), [replayed, setReplayed] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false), machines = useMachines(), why = useRunOn(candidate);
   // Where it starts: this computer unless it cannot take it now and a machine can; the user's choice stays.
@@ -35,7 +36,7 @@ function StartDialog({ candidate }: { candidate: string }) {
   const pick = (next: Place) => { setPicked(next); if (next) void readMachine(next).catch(() => null); };
   const [account, setAccount] = useState<StartDefaults["account"] | null>(null);
   const [refused, setRefused] = useState<ReturnType<typeof refusal.get>>(null);
-  const blocked = why(place);
+  const blocked = why(place), touched = useRef(false);
   // A paper refusal, this start's or another action's, is taken off the page while the dialog is open: there the
   // modal would cover it until the dialog closes.
   const arrived = useAtom(refusal);
@@ -43,22 +44,21 @@ function StartDialog({ candidate }: { candidate: string }) {
   useEffect(() => {
     startDefaults(candidate).then(({ symbols: found, pool: replayedPool, outside, stopped, account }) => {
       setAccount(account);
-      if (found) setText(found.join(", "));
-      if (replayedPool) setPool(true); // a tick made before this arrived stays
+      setOffered(found ?? []); setReplayed(replayedPool);
+      if (!touched.current) { setSymbols(found ?? []); setPool(replayedPool); } // a choice made before this arrived stays
       const less = [outside.length && `${outside.length} the current month's universe does not hold (${someOf(outside)})`,
         stopped.length && `${stopped.length} Binance does not trade now (${someOf(stopped)})`].filter(Boolean).join(" and ");
       setNote(!found ? "It has no research replay: name the contracts."
         : `${replayedPool ? "This version's last research replay ran on the pool: this month's pool" : "From this version's last research replay"}${less && `, less ${less}`}.`);
     }).catch(() => setNote("The last research replay could not be read: name the contracts."));
   }, [candidate]);
-  const symbols = text.toUpperCase().split(/[\s,]+/).filter(Boolean);
-  const bad = symbols.filter((s) => !CONTRACT.test(s));
-  const ready = !blocked && (pool || (symbols.length > 0 && bad.length === 0));
+  const ready = !blocked && (pool || symbols.length > 0), shown = pool && replayed ? offered : symbols;
+  const choose = (next: readonly string[], whole = false) => { touched.current = true; setSymbols(next); setPool(whole); };
   const start = async () => {
     setBusy(true);
     setPicked(place);
     setRefused(null);
-    const started = await startPaper(candidate, pool ? { universe: "pool" } : { symbols }, place);
+    const started = await startPaper(candidate, pool ? { universe: "pool" } : { symbols: [...symbols] }, place);
     setBusy(false);
     if (started) startDialog.set(null);
   };
@@ -67,19 +67,16 @@ function StartDialog({ candidate }: { candidate: string }) {
       <Dialog.Title className="text-ui font-semibold">Run paper</Dialog.Title>
       <Dialog.Description className="font-mono text-fg-muted">{candidate}</Dialog.Description>
       {!executionPlane() && <RunOn candidate={candidate} value={place} onChange={pick} disabled={busy} />}
-      <label className="block space-y-1">
-        <span className="text-fg-muted">Contracts</span>
-        <textarea value={text} disabled={pool} onChange={(e) => setText(e.target.value)} rows={3} spellCheck={false}
-                  className="block w-full resize-none rounded-control border border-line-strong bg-island px-2 py-1 font-mono outline-none placeholder:text-fg-ghost focus:border-focus disabled:text-fg-ghost"
-                  placeholder="BTCUSDT, ETHUSDT" />
-        <span className={`block text-small ${bad.length && !pool ? "text-fail-fg" : "text-fg-faint"}`}>
-          {bad.length && !pool ? `Not a Binance symbol: ${bad.slice(0, 3).join(", ")}` : note ?? <Skeleton className="w-44" />}
-        </span>
-      </label>
-      <label className="flex items-center gap-2">
-        <Checkbox checked={pool} onChange={(e) => setPool(e.target.checked)} />
-        Every member of the current month's universe
-      </label>
+      <div className="space-y-1">
+        <div className="flex flex-wrap items-center justify-between gap-x-3">
+          <span className="text-fg-muted">Contracts</span>
+          <Contracts symbols={shown} from={pool ? "this month's pool" : offered.length ? symbols.join() === offered.join() ? "last research replay" : "changed here" : null}
+            edit={{ offered, onChange: choose, whole: pool && !replayed ? "Every member of the current month's universe, as it is when the run starts." : null, lists: [
+              { label: "This month's pool", active: pool, onPick: () => choose(offered, true) },
+              ...offered.length && !replayed ? [{ label: "Last replay's", active: !pool && symbols.join() === offered.join(), onPick: () => choose(offered) }] : []] }} />
+        </div>
+        <p className="text-small text-fg-faint">{note ?? <Skeleton className="w-44" />}</p>
+      </div>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5 text-fg-muted">
         <dt className="text-fg-faint">Execution</dt><dd>One-minute bars, Sandbox fills</dd>
         <dt className="text-fg-faint">Account</dt><dd>{account

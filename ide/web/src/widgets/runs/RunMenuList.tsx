@@ -8,6 +8,7 @@ import { TextButton } from "../../ui/TextButton";
 import { stepping } from "../../ui/roving";
 import { Icon } from "../../icons/Icon";
 import { ACTIVE } from "../../model/chain";
+import { contracts } from "../../model/contracts";
 import type { LiveRun } from "../../model/liveTrading";
 import { allListed } from "../../model/livePlaces";
 import { useLiveTrading } from "../../state/liveTrading";
@@ -53,7 +54,7 @@ export function RunMenuList({ close }: { close: () => void }) {
         {items.map((item) => <TextButton key={item.id} role="option" aria-selected={stage === "live" && item.id === liveRun?.id}
           onClick={() => { showLiveRun(item.id); close(); }} className="w-full flex-col items-stretch rounded-control px-3 py-2 text-left text-fg! outline-none hover:bg-hover focus:bg-selection aria-selected:bg-selection">
           <span className="flex items-center justify-between gap-3"><span className="flex min-w-0 items-center gap-1.5"><span className="truncate font-mono text-small">{placeOf(item.id).id}</span><MachineBadge name={placeOf(item.id).machine} silent={item.silent} /><DemoBadge environment={item.environment} /></span><span className={`shrink-0 text-small ${item.heldAlert ? textClass(item.heldAlert.tone) : "text-fg-muted"}`}>{item.heldAlert?.word ?? item.hostState?.replaceAll("_", " ") ?? "Unknown"}</span></span>
-          <span className="mt-0.5 block truncate text-small text-fg-faint">{item.symbols?.join(", ")}</span>
+          <span className="mt-0.5 block truncate text-small text-fg-faint">{item.symbols && contracts(item.symbols)}</span>
         </TextButton>)}
       </div>)}
       {!live.length && <p className="px-3 py-2 text-small text-fg-faint">{view.runs.length ? "No live run matches" : allListed(state) ? "No live runs available" : "No live run listed yet. Not every machine answers."}</p>}

@@ -20,7 +20,7 @@ import { loader, namespace } from "./load.mjs";
       react,
       "radix-ui": { Dialog: parts, AlertDialog: parts },
       "state/atom": { useAtom: (a) => a.value },
-      "state/phone": { phoneNow: () => false }, "state/machines": NO_MACHINES, "lib/plane": { executionPlane: () => false },
+      "state/phone": { phoneNow: () => false, usePhone: () => false }, "ui/Contracts": { Contracts: () => null }, "state/machines": NO_MACHINES, "lib/plane": { executionPlane: () => false },
       "state/paperRunActions": { deletePaper() {}, stopPaper() {} }, "lib/paperApi": { ...await namespace("lib/paperApi.ts"), startDefaults: () => new Promise(() => {}) },
       // As state/paper.ts answers: the in-flight candidate's second start is refused at once.
       "state/paper": { startDialog: { value: "rsi@3", set() {} }, stopDialog: { value: null }, deleteDialog: { value: null }, useStartBlocks: () => () => null, useListingAt: () => null, useLifecycleBusy: () => null, refusal: { get: () => null, set() {} },
@@ -37,7 +37,7 @@ import { loader, namespace } from "./load.mjs";
     const content = () => dialog().find((node) => typeof node.props?.onKeyDown === "function");
     const start = () => dialog().find((node) => node.type?.name === "FormButton" && node.props.primary);
     const enter = { key: "Enter", metaKey: true, ctrlKey: false };
-    dialog().find((node) => node.type?.name === "Checkbox").props.onChange({ target: { checked: true } });
+    dialog().find((node) => node.type?.name === "Contracts").props.edit.lists[0].onPick();
     content().props.onKeyDown(enter);
     assert.equal(start().props.children, "Starting…");
     content().props.onKeyDown(enter);
@@ -61,19 +61,19 @@ import { loader, namespace } from "./load.mjs";
   const text = (nodes) => nodes.flatMap((n) => [n.props?.children].flat()).filter((c) => typeof c === "string").join(" ");
   const settled = () => new Promise((resolve) => setImmediate(resolve));
 
-  async function dialog({ memory = null, startPaper = () => Promise.resolve(false) } = {}) {
+  async function dialog({ memory = null, startPaper = () => Promise.resolve(false), defaults = new Promise(() => {}), effects = "every" } = {}) {
     const paper = await namespace("state/paper.ts", { stubs: { "state/phone": { openRun() {}, phoneNow: () => false },
       "state/shell": { showRunsPage() {} }, "state/stage": { chooseRun() {}, pickWanted() {} }, "state/session": { sessionRequired: { set() {} } } } });
     const listing = { runs: [], running: 0, memory, starting: [] };
-    const { react, render: draw, seek } = hooks({ effects: "every" });
+    const { react, render: draw, seek } = hooks({ effects });
     let refused = null;
     const refusal = { get value() { return refused; }, get: () => refused, set: (value) => { refused = value; } };
     const { PaperDialogs } = await namespace("widgets/paper/PaperDialogs.tsx", { stubs: {
       react,
       "radix-ui": { Dialog: parts, AlertDialog: parts },
       "state/atom": { useAtom: (a) => a.value },
-      "state/phone": { phoneNow: () => false }, "state/machines": NO_MACHINES, "lib/plane": { executionPlane: () => false },
-      "state/paperRunActions": { deletePaper() {}, stopPaper() {} }, "lib/paperApi": { ...await namespace("lib/paperApi.ts"), startDefaults: () => new Promise(() => {}) },
+      "state/phone": { phoneNow: () => false, usePhone: () => false }, "ui/Contracts": { Contracts: () => null }, "state/machines": NO_MACHINES, "lib/plane": { executionPlane: () => false },
+      "state/paperRunActions": { deletePaper() {}, stopPaper() {} }, "lib/paperApi": { ...await namespace("lib/paperApi.ts"), startDefaults: () => defaults },
       "state/paper": { startDialog: { value: "rsi@3", set() {} }, stopDialog: { value: null }, deleteDialog: { value: null },
         useStartBlocks: (candidate) => () => paper.startBlocked(listing, candidate), useListingAt: () => listing, useLifecycleBusy: () => null, usePaperRuns: () => listing, refusal,
          useStarting: () => false,
@@ -85,8 +85,9 @@ import { loader, namespace } from "./load.mjs";
       seek(100);
       return walk(outer.type(outer.props));
     };
-    render().find((node) => node.type?.name === "Checkbox").props.onChange({ target: { checked: true } });
-    return { render, refusal, listing, stopping: paper.stopping, start: () => render().find((node) => node.type?.name === "FormButton" && node.props.primary) };
+    const contracts = () => render().find((node) => node.type?.name === "Contracts").props;
+    contracts().edit.lists[0].onPick();
+    return { render, contracts, refusal, listing, stopping: paper.stopping, start: () => render().find((node) => node.type?.name === "FormButton" && node.props.primary) };
   }
 
   test("Start waits while a start could only be refused, says why, and comes back by itself", async () => {
@@ -129,6 +130,21 @@ import { loader, namespace } from "./load.mjs";
     assert.equal(start().props.disabled, false, "the contracts can be changed and started again");
   });
 
+  test("a choice made before the last replay is read stays, and the start takes the pool whole or the contracts named", async () => {
+    const sent = [], scope = async () => { start().props.onClick(); await settled(); return sent.pop(); };
+    const { contracts, start } = await dialog({ startPaper: (_, candidate, chosen) => { sent.push(chosen); return Promise.resolve(false); },
+      defaults: Promise.resolve({ symbols: ["BTCUSDT", "ETHUSDT"], pool: false, outside: [], stopped: [], account: { starting_balance_usdt: "1", leverage: "3" } }), effects: "deps" });
+    await settled();
+    assert.deepEqual(await scope(), { universe: "pool" }, "the pool picked while it was read");
+    assert.deepEqual(contracts().edit.offered, ["BTCUSDT", "ETHUSDT"]);
+    contracts().edit.lists[1].onPick();
+    assert.deepEqual(await scope(), { symbols: ["BTCUSDT", "ETHUSDT"] });
+    contracts().edit.onChange(["ETHUSDT"]);
+    assert.deepEqual(await scope(), { symbols: ["ETHUSDT"] });
+    contracts().edit.onChange([]);
+    assert.equal(start().props.disabled, true, "none named, none started");
+  });
+
   test("another paper action's refusal while the dialog is open is shown in it, under that action's title", async () => {
     const { render, refusal } = await dialog();
     refusal.set({ title: "Paper run not stopped · ema@2", code: "PAPER_FAILED", message: "the daemon did not answer" });
@@ -154,7 +170,7 @@ import { loader, namespace } from "./load.mjs";
     const { namespace: page } = loader({ stubs: {
       "radix-ui": { Dialog: parts, AlertDialog: parts },
       "state/atom": { useAtom: (a) => a.value },
-      "state/phone": { phoneNow: () => false }, "state/machines": NO_MACHINES, "lib/plane": { executionPlane: () => false },
+      "state/phone": { phoneNow: () => false, usePhone: () => false }, "ui/Contracts": { Contracts: () => null }, "state/machines": NO_MACHINES, "lib/plane": { executionPlane: () => false },
       "state/paperRunActions": { deletePaper() {}, stopPaper() {} }, "lib/paperApi": { ...await namespace("lib/paperApi.ts"), startDefaults: () => new Promise(() => {}) },
       "state/paper": { startDialog: { value: null }, stopDialog: { value: clicked }, deleteDialog: { value: doomed }, useStartBlocks: () => () => null, useListingAt: () => null, useLifecycleBusy: () => locked, refusal: { get: () => null, set() {} },
         usePaperRuns: () => ({ runs: listed, running: 1, memory: null, starting: [] }),
