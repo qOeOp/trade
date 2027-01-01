@@ -540,6 +540,14 @@ class Sending(Base):
         self.assertIn("Binance has kept its reduce-only orders for over ten minutes", text)
         self.assertIn("cancel them at Binance if nothing needs them", text)
 
+    def test_the_stops_one_entry_has_denied_are_one_notice_a_contract(self):
+        second = 10**9
+        gate = [{"event": "stop_denied", "observed_ns": str(at * second), "reasons": [], "symbol": symbol}
+                for at, symbol in ((100, "ETHUSDT"), (101, "ETHUSDT"), (101, "BTCUSDT"), (500, "ETHUSDT"))]
+        sent = [(key, text) for key, text in notify.messages(run(gate=gate)) if ":gate:" in key]
+        self.assertEqual([key for key, _ in sent], [f"run-a:gate:{100 * second}", f"run-a:gate:{101 * second}", f"run-a:gate:{500 * second}"])
+        self.assertIn("a stop on BTCUSDT was not sent", sent[1][1])
+
     def test_a_contract_not_trading_and_the_reopening_after_it_are_noticed(self):
         gate = [{"event": "entries_closed", "observed_ns": "1", "reasons": ["contract_status"], "socket": None,
                  "status": "SETTLING", "symbol": "ETHUSDT"},
