@@ -9,7 +9,7 @@ position or its stop may have changed:
     on_bar, each one-minute bar                every open position but those `close_passed_stops` returns
 In on_order_cancel_rejected only discard. That, and a close that ended unfilled or in part, waits for the next one-minute bar:
 answering it at once would send orders without end at one instant.
-Where the trigger is already passed `submit_stop` closes instead, with one reduce-only IOC limit for the position; so do
+Where the trigger is already passed `submit_stop` closes instead: cancel what is left of the entry, then one reduce-only IOC limit for the position; so do
 on_order_rejected and on_order_denied of a stop, when `closing(position_id)` is false. A target that must hold the position's
 size is kept the same way, by its own tag."""
 
