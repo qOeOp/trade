@@ -1,0 +1,1 @@
+- Fixed — Release: a host without Live's market or passphrase directory is named as the reason a version waits, instead of counting as a busy Live, which nothing told (#6984).
