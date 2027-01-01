@@ -315,7 +315,8 @@ def _dispatch(session: Session, shared: tuple[dict, str] | None = None) -> tuple
             if session.entry_gate is None:
                 raise
             small, equity = exc, exc.equity
-            live_brake.observe(session, snapshot, time.monotonic())
+            if not shared:
+                live_brake.observe(session, snapshot, time.monotonic())
             if session.stopping:
                 return waits  # at the brake's line this read closes everything
         require_entry(session, pending.order)
@@ -359,8 +360,8 @@ def _dispatch(session: Session, shared: tuple[dict, str] | None = None) -> tuple
             raise Refusal("LIVE_CONNECTION_UNVERIFIED", "Binance's positions or orders differ from the native cache "
                                                         f"in {pending.disagreed} reads, so no entry is sent: {differences}")
         if small:  # the owner, 2027-01-02 (#6933)
-            deny_first(session, small.detail, str(small))
-            return waits
+            deny_taken(session, small.detail, str(small))
+            return pending, (snapshot, observation)
         try:
             behind_ms = require_clock(snapshot)  # each read for entries has the venue's time too (design §3.9)
         except Refusal as exc:

@@ -1970,7 +1970,8 @@ class NativeEntryTests(unittest.TestCase):
         instrument = self.reader.snapshot_value["symbols"]["BTCUSDT"]
         for detail, quantity, mark, facts in (("entry_wallet_low", "0.100", "100", {"wallet": "84", "unrealized": "10"}),
                                               ("entry_minimum_too_large", "0.100", "300001", {}),
-                                              ("entry_minimum_too_large", "2.900", "300001", {"wallet": "86", "unrealized": "8"})):
+                                              ("entry_minimum_too_large", "2.900", "300001", {"wallet": "86", "unrealized": "8"}),
+                                              ("entry_minimum_too_large", "2.900", "300001", {"wallet": "84", "unrealized": "10"})):
             with self.subTest(detail), patch.dict(instrument["mark"], markPrice=mark):
                 entry = self.grown(quantity, **facts)
                 self.assertEqual([self.engine.cache.order(order.client_order_id).status for order in (entry, stop)],
@@ -2586,6 +2587,17 @@ class NativeEntryTests(unittest.TestCase):
                 self.batch(*entries, closes=closes)
                 self.assertEqual(self.dispatched(*entries), (sent, 1 if all(sent) else 2))
                 self.assertEqual(len({row["observation"] for row in self.read_events("entry_verified")}), 1)
+
+    def test_a_small_wallet_costs_a_batch_one_read_and_moves_the_brake_once(self):
+        """#6933: each later entry is judged on the same read, which says nothing newer of the account."""
+        entries = [self.limit("0.100", f"9{number}.00") for number in range(3)]
+        for asset in self.reader.snapshot_value["account"]["assets"]:
+            asset.update(walletBalance="84", unrealizedProfit="10")
+        with patch.object(live_brake, "observe", side_effect=live_brake.observe) as seen:
+            self.batch(*entries)
+            self.assertEqual(self.dispatched(*entries)[1], 1)
+        self.assertEqual(seen.call_count, 1)
+        self.assertEqual([row["detail"] for row in self.read_events("entry_denied")], ["entry_wallet_low"] * 3)
 
     def test_an_entry_queued_after_the_read_began_takes_the_next_one(self):
         first, late = self.limit("0.100", "91.00"), self.limit("0.100", "92.00")

@@ -473,8 +473,9 @@ def require_admission(snapshot: dict, manifest: dict, budget: Decimal | None, *,
             if not mark.is_finite() or mark <= 0:
                 raise Refusal("LIVE_ACCOUNT_RESPONSE", f"the venue did not report a positive mark price of {symbol}")
             if max(minimum, lot * mark) > ENTRY_EQUITY_MULTIPLE * equity:
-                small = small or EntryRefusal("LIVE_MINIMUM_SIZE", "entry_minimum_too_large",
-                                              f"the venue minimum of {symbol} exceeds the entry limit of 3 times USDT equity", equity)
+                small = small if flat and small else EntryRefusal(
+                    "LIVE_MINIMUM_SIZE", "entry_minimum_too_large",
+                    f"the venue minimum of {symbol} exceeds the entry limit of 3 times USDT equity", equity)
         if flat:
             require_flat(snapshot)
         else:
