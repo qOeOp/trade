@@ -16,6 +16,7 @@ from engine.config import symbol_of
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_records import NEVER_ARRIVED, owned
 from engine.live_venue import require_clock, venue_legs
+from engine.order_rules import ENTRY_EQUITY_MULTIPLE, entry_price, exposure, unclosed
 
 # Two rounds of reads, the first begun this long after the submission and the second this long after the first. Binance refuses a
 # request older than its recvWindow (5 s), again in its matching engine (-5028): the rest is for reads that lag behind it.
@@ -24,6 +25,7 @@ ROUND_SECONDS = 10  # a round that took longer proves nothing: its answers could
 STOP_NS = 100 * 10**9  # on a flat account a stop waits for the proof until this long after the order was sent
 # Binance forgets an order that ended unfilled after three days: "does not exist" then proves nothing.
 OLDEST_NS = 2 * 86_400 * 10**9
+OVER = ("entry_over_with_lost", "past 3 times equity only with an entry counted that never arrived")
 ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 
 
@@ -178,6 +180,19 @@ def lost_alone(session, order) -> bool:
 def exit_status(session) -> int:
     """Of a run that ended clean: a failure but when it failed for the silence of orders proven absent since (the owner, 2027-01-01)."""
     return 1 if session.failed or session.absent.cause - session.absent.orders else 0
+
+
+def only_over_with_lost(session, cache, order, equity) -> bool:
+    """Whether the entry `order` passes ENTRY_EQUITY_MULTIPLE times `equity` only because an entry proven absent is counted
+    (engine.order_rules.exposure): it alone is refused (the owner, 2027-01-01). The limit counts that one still."""
+    found = exposure(cache, order)
+    if not session.absent.orders or found is None or equity is None:
+        return False
+    instrument = cache.instrument(order.instrument_id)
+    lost = sum(instrument.notional_value(one.leaves_qty, entry_price(one)).as_decimal()
+               for one in unclosed(cache, {"instrument_id": order.instrument_id, "strategy_id": order.strategy_id})
+               if silent(one) and not one.is_reduce_only and str(one.client_order_id) in session.absent.orders)
+    return found - lost <= ENTRY_EQUITY_MULTIPLE * equity < found
 
 
 def awaited(session, cache, pending: list) -> bool:

@@ -6,6 +6,7 @@ import unittest
 
 from engine import live_session
 from tests.live_loopback.harness import SYMBOL, TERMS, Loopback, needs_redis
+from tests.live_loopback.probe_source import SOURCE
 from tests.live_loopback.test_unknown_submit import UNKNOWN
 
 BOUND = live_session.SUBMISSION_UNRESOLVED_SECONDS + 60
@@ -49,6 +50,23 @@ class NeverArrivedTests(unittest.TestCase):
             self.assertEqual(run.wait_exit(), 0, run.log()[-3000:])
             end = run.events()[-1]
             self.assertEqual((end["event"], end["source_failed"], len(run.named("entry_denied"))), ("clean_stop", False, 1))
+
+    def test_a_later_entry_over_the_limit_only_with_the_lost_one_is_refused_alone_and_one_over_it_by_itself_ends_the_run(self):
+        """152 USDT each, the limit 300; then one of 380."""
+        with Loopback(source=SOURCE.replace('BUY, Quantity.from_str("0.002"),\n                                             Price',
+                                            'BUY, Quantity.from_str("0.005" if code == 8 else "0.002"),\n                                             Price')) as run:
+            run.start()
+            run.ready()
+            run.venue.fail("POST", "/fapi/v1/order", 503, UNKNOWN)
+            run.venue.bar(SYMBOL, TERMS["price"], volume=2)
+            run.wait_event("entry_denied", timeout=BOUND + 60, detail="entry_never_arrived")
+            run.wait_event("entries_opened", timeout=60)
+            run.venue.bar(SYMBOL, TERMS["price"], volume=2)
+            run.wait_event("entry_denied", timeout=90, detail="entry_over_with_lost")
+            self.assertEqual((run.named("stopping"), run.venue.orders), ([], {}))
+            run.venue.bar(SYMBOL, TERMS["price"], volume=8)
+            run.wait_event("stopping", timeout=90, reason="entry_admission_failed")
+            self.assertEqual(run.wait_exit(), 1, run.log()[-3000:])
 
     def test_a_lost_stop_closes_its_position_and_the_run_ends_with_the_account_free(self):
         with Loopback() as run:

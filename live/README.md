@@ -215,6 +215,7 @@ Each is denied natively and never sent, but for one Binance refuses (`entry_marg
 | `entry_trigger_passed` | Binance refused a stop entry, since the price had passed its trigger (`-2021`, `-4142`; `OrderRejected`) |
 | `entry_would_trade` | Binance refused a post-only entry, since it would have traded at once (`-5022`; `OrderRejected`) |
 | `entry_never_arrived` | it was sent, and Binance holds no such order: proven twice, a minute apart (`engine/live_absent.py`) |
+| `entry_over_with_lost` | it passes 3 times equity only because an entry of its contract that never arrived (`entry_never_arrived`) still counts |
 | `entry_clock_skew` | its account read found only the clock over its limit |
 | `entry_hold_expired` | too little time was left for it: by its GTD expiry, by its 60 seconds, or because Redis kept answering late |
 | `entry_hold_bar` | it was held, and another bar of the type it was decided on came |
@@ -373,7 +374,7 @@ Binance**: that one is lost alone (`entry_denied`, `entry_never_arrived`) and th
 rounds of reads begun at least 60 seconds apart, each over within 10 seconds, the first 30 seconds after the submission: Binance does not know the order's client ID, the
 contract's orders since then do not hold it, no open order is it, and the contract's position is the run's. A failed or partial read does not
 count; one that shows something else begins the proof anew. Nautilus keeps the order `SUBMITTED`, so one that fills after all
-is booked, its source sends its stop, and entries close until two comparisons agree; until then it counts towards the 3 times equity.
+is booked, its source sends its stop, and entries close until two comparisons agree; until then it counts towards the 3 times equity: a later entry past that only with it is denied alone (`entry_over_with_lost`).
 A stop that closes the run, and the start that finishes one, prove it once more first. A held start asks for those it inherited,
 without the 120-second bound.
 

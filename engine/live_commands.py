@@ -7,7 +7,7 @@ from typing import Any, TYPE_CHECKING
 from collections.abc import Callable
 from nautilus_trader.model import Currency, OrderStatus, TimeInForce, Venue
 from nautilus_trader.trading import Strategy
-from engine import live_brake, live_connection, live_held, live_observation, live_settlement, unsent
+from engine import live_absent, live_brake, live_connection, live_held, live_observation, live_settlement, unsent
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_venue import moment, require_admission, require_account_mode, require_clock, require_flat
 from engine.order_rules import ENTRY_EQUITY_MULTIPLE, VENUE, exposure, native_cache, usdt_equity
@@ -115,6 +115,17 @@ def outgrown(session: Session, pending: PendingEntry, equity: Decimal, wallet: D
     if found is None or pending.equity is None or pending.open_result is None or not cache.positions_open():
         return False
     return ENTRY_EQUITY_MULTIPLE * equity < found <= ENTRY_EQUITY_MULTIPLE * min(pending.equity, wallet + pending.open_result)
+
+
+def past_limit(session: Session, pending: PendingEntry, equity: Decimal, wallet: Decimal) -> tuple[str, str] | None:
+    """For an entry past the limit that is denied alone: the denial's detail and reason; None when it is within, or a breach."""
+    if session.entry_gate is None:
+        return None
+    if outgrown(session, pending, equity, wallet):
+        return "entry_equity_fell", "the open positions' loss since its submit"
+    if live_absent.only_over_with_lost(session, native_cache(session.any_source()), pending.order, equity):
+        return live_absent.OVER
+    return None
 
 
 def queue_entry(session: Session, entry: PendingEntry) -> None:
@@ -291,8 +302,8 @@ def _dispatch(session: Session, shared: tuple[dict, str] | None = None) -> tuple
         require_entry(session, pending.order)
         if session.persistence_late or session.interrupting:
             return waits  # found by this check: the entry waits and reads the account again (engine.live_connection), or goes with the run
-        fell = session.entry_gate is not None and outgrown(session, pending, equity, live_brake.wallet(snapshot))
-        if not fell:
+        past = past_limit(session, pending, equity, live_brake.wallet(snapshot))
+        if past is None:
             require_entry_size(session, pending.order, equity)
         if session.entry_gate is None:
             live_connection.require_send_time(pending)
@@ -340,9 +351,10 @@ def _dispatch(session: Session, shared: tuple[dict, str] | None = None) -> tuple
             return waits
         source = session.any_source()  # the submit checks the native equity too, where one past it ends the run (engine.order_rules)
         own, result = usdt_equity(source), open_result(source)
-        if fell or session.entry_gate is not None and own is not None and result is not None and outgrown(
-                session, pending, own, own - result):
-            deny_taken(session, "entry_equity_fell", "the open positions' loss since its submit")
+        if past is None and own is not None and result is not None:
+            past = past_limit(session, pending, own, own - result)
+        if past is not None:
+            deny_taken(session, *past)
             return pending, (snapshot, observation)
         session.event("entry_verified", observation=observation)
         # Native submit may synchronously dispatch callbacks. Remove this
