@@ -38,7 +38,7 @@ from engine.config import RUNTIME_CONTRACT, is_leverage, read_regular_file
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_cache import LiveCache
 from engine.live_venue import MANIFEST_FORMAT, VENUES, BinanceReadOnly, flat, moment, read_credentials, require_clock, require_account_mode, require_admission, require_evidence, require_flat
-from engine.live_records import contract, journal, keep, pending_orders, unanswered, write_json
+from engine.live_records import contract, journal, keep, never_arrived, pending_orders, unanswered, write_json
 from engine.order_rules import MARKET_CAP, set_caps
 from engine.live_session import Session
 from engine.live_stop import BRAKE_MAX, ENDED_EVENTS, MODES
@@ -196,7 +196,7 @@ def ban_refused_disconnect(session: Session, cache, said: str, observer: Binance
     given to the next start, which asks for one as every start does."""
     if said != UNDISCONNECTED or session.failed:
         return False
-    holds, pending = session.mode == "held" and not session.held_flat, pending_orders(cache)
+    holds, pending = session.mode == "held" and not session.held_flat, pending_orders(cache, absent=session.absent.orders)
     if holds:
         again = session.interrupting and all(order.is_reduce_only for order in pending)
     else:
@@ -232,6 +232,8 @@ def execute(args) -> int:
             raise Refusal("LIVE_COLD_RESTART", "this run ended or was asked to stop; it can only reconcile")
         session = Session(manifest, args.output, args.mode, warmup_retry=resuming and warmup_retry(args.output),
                           begun_stop=begun_stop(journal(args.output)) if resuming else None)
+        if resuming:
+            session.absent.orders = never_arrived(journal(args.output))
         try:
             return start(args, manifest, credentials, session, resuming)
         except Exception as exc:
@@ -356,7 +358,8 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
                 if ban_refused_disconnect(session, node.cache, str(exc), observer):
                     print("Binance's ban refused the deletion of the listen key", file=sys.stderr)
                 elif UNANSWERED in said and STORAGE not in said and UNDISCONNECTED not in said and (
-                        session.interrupting or session.held_flat or session.rewarming):
+                        session.interrupting or session.held_flat or session.rewarming
+                        or session.stopping and all(str(order.client_order_id) in session.absent.orders for order in node.cache.orders_inflight())):
                     # `live logs` shows the line; the next start asks for them (#6605). Of the text only this: it may hold a signed URL.
                     print(UNANSWERED + said.partition(UNANSWERED)[2].partition("]")[0] + "]", file=sys.stderr)
                 elif found is None or STORAGE in said or session.started is not None or not session.give_back(None):
@@ -369,7 +372,7 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
             session.settle_storage()
             # Late fills/cancels may arrive during native shutdown's residual-event grace.
             # Recheck the whole cache at the completed boundary, never a stale timer cut.
-            observed_flat = not (pending_orders(node.cache) or node.cache.positions_open())
+            observed_flat = not (pending_orders(node.cache, absent=session.absent.orders) or node.cache.positions_open())
             session.native_flat = observed_flat and (session.native_flat or args.mode == "reconcile") \
                 and not (session.persistence_failed or session.journal_failed or session.connection_failed
                          or session.interrupting or session.held_flat or session.rewarming)
@@ -414,6 +417,8 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
                           source_failed=session.failed, observation=observation)
         else:
             session.event("venue_flat", strict=False, observation=observation, native_positions=True)
+        if session.native_flat and session.absent.alone and session.absent.proven & session.absent.orders:
+            return 0  # the run failed for the order's silence alone, and the outcome is known: the account is free (the owner, 2027-01-01)
         return 1 if session.failed else 0
     if session.venue_flat:
         # Binance held nothing while the native cache still held a position (engine.live_connection.venue_flat_exit):

@@ -430,7 +430,8 @@ DENIED = {"entry_account_incomplete": "Binance's answer about the account was in
           "entry_equity_fell": "the open positions lost value while its account check ran, which took it past 3 times equity",
           "entry_margin_insufficient": "the account's free margin does not cover it",
           "entry_trigger_passed": "the price had passed its trigger before the order reached Binance",
-          "entry_would_trade": "it is post-only and would have traded at once"}
+          "entry_would_trade": "it is post-only and would have traded at once",
+          "entry_never_arrived": "it was sent, but Binance has no such order: two checks a minute apart found neither it nor a position from it"}
 
 
 def _open(run: dict) -> str:

@@ -86,7 +86,7 @@ def held_withdraw(session, cache, now: float) -> None:
     (Session.cancel_open). An order at Binance the native cache does not hold cannot be cancelled from here; the
     account reads say whether any entry order is still working (held_verdict)."""
     state = session.connection
-    for order in owned(lambda strategy_id: pending_orders(cache, strategy_id), session.manifest):
+    for order in owned(lambda strategy_id: pending_orders(cache, strategy_id, session.absent.orders), session.manifest):
         if order.is_reduce_only:
             continue
         cid = str(order.client_order_id)

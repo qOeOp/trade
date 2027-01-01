@@ -16,7 +16,8 @@ from nautilus_trader.trading import Strategy
 from engine import protection, strategy as strategy_runtime
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_brake import Brake
-from engine import live_connection, live_refused
+from engine import live_absent, live_connection, live_refused
+from engine.live_absent import Absent
 from engine.live_connection import Connection
 from engine.live_stop import ENDED_EVENTS, UNFAILED
 from engine.live_evidence import Evidence
@@ -59,7 +60,7 @@ PROTECTION_NS = protection.ALLOWANCE_NS + protection.LIVE_DETECTION_NS
 # 30 s is spent). From SUBMISSION_QUERY_SECONDS on the run asks the venue for it natively (Strategy.query_order) every
 # SUBMISSION_QUERY_SECONDS, which settles an order Binance holds or filled, and entries close until it is settled and
 # the venue agrees (engine.live_connection, "unverified"); one still SUBMITTED after
-# SUBMISSION_UNRESOLVED_SECONDS takes the STOP path, failed: nothing the run can read says whether it reached Binance.
+# SUBMISSION_UNRESOLVED_SECONDS takes the STOP path, failed, but for an entry proven absent by then (engine.live_absent).
 SUBMISSION_QUERY_SECONDS = 10
 SUBMISSION_UNRESOLVED_SECONDS = 120
 MARK_SECONDS = 60  # With a position open and no mark for this long, the run stops (design §3.2.4).
@@ -157,6 +158,7 @@ class Session:
     unsettled: list[str] = field(default_factory=list)  # the entries still without an end when the stop's time ran out
     # Order Binance has not answered -> [since, last query]; None before this start first looks (follow_submissions).
     submitted: dict[str, list[float]] | None = None
+    absent: Absent = field(default_factory=Absent)  # the unanswered orders proven not to be at Binance (engine.live_absent)
     marks: dict[str, tuple[float, Any]] = field(default_factory=dict)  # contract -> when its latest mark arrived, its value
     exposed_since: dict[str, float] = field(default_factory=dict)  # contract -> since when the run holds a position on it
     warmup_catalog: Path | None = None  # the run's temporary Catalog of warm-up bars (engine.history)
@@ -207,6 +209,8 @@ class Session:
             return False
 
     def begin_stop(self, reason: str, *, source_reason: str | None = None) -> None:
+        unanswered = reason in ("protection_missing", "submission_unresolved")
+        self.absent.alone = self.absent.alone and (unanswered or reason in UNFAILED) if self.stopping else unanswered and not self.failed
         self.failed = self.failed or reason not in UNFAILED  # also when a stop has begun already
         if not self.stopping:
             self.stopping, self.stop_at = True, time.monotonic()
@@ -375,13 +379,15 @@ class Session:
         every second for as long as the run lasts. A held start only asks (#5248): it admits no entry, so it closes no
         gate, and the bound is left to the start that trades again, as before."""
         found = {str(order.client_order_id): order for order in owned(cache.orders_inflight, self.manifest)
-                 if order.venue_order_id is None}  # SUBMITTED, or its cancel was asked for since
+                 if order.venue_order_id is None and str(order.client_order_id) not in self.absent.orders}  # SUBMITTED, or its cancel was asked for since
         # One this start inherited is asked for, and closes entries, at once: what became of it comes first (#6605).
         asked = now if self.submitted is not None else now - SUBMISSION_QUERY_SECONDS
         self.submitted = {cid: (self.submitted or {}).get(cid, [now, asked]) for cid in found}
         for cid, times in self.submitted.items():
             since, asked = times
             if self.mode != "held" and now - since >= SUBMISSION_UNRESOLVED_SECONDS and not self.stopping:
+                if live_absent.lost_alone(self, found[cid]):
+                    continue
                 self.event("submission_unresolved", strict=False, client_order_id=cid, seconds=int(now - since))
                 self.begin_stop("submission_unresolved")
             if now - asked >= SUBMISSION_QUERY_SECONDS:
@@ -490,7 +496,7 @@ class Session:
         if source is None:
             return
         cache = native_cache(source)
-        for order in owned(lambda strategy_id: pending_orders(cache, strategy_id), self.manifest):
+        for order in owned(lambda strategy_id: pending_orders(cache, strategy_id, self.absent.orders), self.manifest):
             if order.is_reduce_only:
                 continue
             cid = str(order.client_order_id)

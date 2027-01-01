@@ -11,7 +11,7 @@ from nautilus_trader.core import UUID4
 from nautilus_trader.model import (AccountId, BarType, ClientId, OrderSide, OrderStatus, OrderType, PositionChanged,
                                    PositionClosed, PositionOpened, PositionSide, Quantity, StrategyId)
 from nautilus_trader.trading import Strategy, StrategyConfig
-from engine import binance_ban, live_brake, live_commands as commands, live_connection, live_held, live_observation, live_refetch, live_settlement
+from engine import binance_ban, live_absent, live_brake, live_commands as commands, live_connection, live_held, live_observation, live_refetch, live_settlement
 from engine.config import MINUTE_NS, symbol_of
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_records import contract, journal, keep, owned, pending_orders
@@ -49,6 +49,7 @@ def source_outcome(session: Session, cache) -> None:
         order.status in (OrderStatus.REJECTED, OrderStatus.DENIED) and str(order.client_order_id) not in excused
         for order in cache.orders())
     session.failed = session.failed or denied
+    session.absent.alone = session.absent.alone and not denied
     if not session.sources:
         return
     try:
@@ -61,11 +62,12 @@ def source_outcome(session: Session, cache) -> None:
             # Of this instance's findings, as many of each text as it added while handling the gate's denials.
             gated_count += sum((Counter(part) & session.gate_findings.get(str(source.strategy_id), Counter())).values())
         session.failed = session.failed or len(found) > gated_count
+        session.absent.alone = session.absent.alone and len(found) <= gated_count
         session.event("source_findings", strict=False, evidence="source_self_report",
                       denied_or_rejected_native_orders=denied, findings=[value[:1000] for value in found[:100]],
                       finding_count=len(found), entry_gate_findings=gated_count)
     except Exception as exc:
-        session.failed = True
+        session.failed, session.absent.alone = True, False
         session.event("source_findings", strict=False, evidence="source_self_report",
                       denied_or_rejected_native_orders=denied, failure_type=type(exc).__name__)
 
@@ -237,6 +239,7 @@ class Observer(Strategy):
             # A held start settles the SUBMITTED entries it inherited too: one Binance filled while no process heard
             # it would otherwise be cancelled for the whole hold and settled only by the next start (#5248).
             session.follow_submissions(self.cache, now)
+            live_absent.tick(session, self.cache, now)
         if not session.observe_stop_intent():
             commands.end_canceled(session, self)
         if not session.observe_stop_intent():  # its source callbacks may stop the run
@@ -250,7 +253,7 @@ class Observer(Strategy):
                 live_brake.tick(session, session.check_mark(self.cache, now), now)
                 rest = VENUES[session.manifest["config"]["environment"]]["rest"]
                 if binance_ban.left(rest) > RETRY_AFTER_LIMIT_SECONDS and not (
-                        self.cache.positions_open() or pending_orders(self.cache)):
+                        self.cache.positions_open() or pending_orders(self.cache, absent=session.absent.orders)):
                     # rc7 reconciles every 18 s through a ban and cannot be paused (#4039): a run holding nothing ends
                     # this start as an interruption does, and its next start waits for the ban's end (engine.live).
                     session.interrupt_requested.set()
@@ -270,7 +273,7 @@ class Observer(Strategy):
             session.node.handle().stop()
             return
         positions = owned(self.cache.positions_open, session.manifest)
-        pending = owned(lambda strategy_id: pending_orders(self.cache, strategy_id), session.manifest)
+        pending = owned(lambda strategy_id: pending_orders(self.cache, strategy_id, session.absent.orders), session.manifest)
         entries = [order for order in pending if not order.is_reduce_only]
         session.cancel_open(self.cache, entries, now)
         if session.interrupting or session.rewarming:
@@ -317,8 +320,9 @@ class Observer(Strategy):
             # Binance held nothing at the stop's read: the working orders the cache still holds (a stop that triggered
             # while no event reached the cache) are not there, and their cancels could only be rejected.
             gone = live_connection.phantom(session, self.cache, session.stop_read)
-            if not gone:
-                session.cancel_open(self.cache, pending, now)
+            if not gone:  # the cancel of a stop that two reads did not list could only be refused
+                session.cancel_open(self.cache, [order for order in pending if str(order.client_order_id) not in session.unplaced
+                                                 or order.venue_order_id is not None], now)
             if entries:
                 pass  # one of unknown outcome may still fill: it is asked for until the stop's time runs out
             elif positions and (gone or not pending):
@@ -327,7 +331,8 @@ class Observer(Strategy):
             elif not pending:
                 session.native_flat = not (session.persistence_failed or session.journal_failed)
                 session.node.handle().stop()
-        if session.stop_at is not None and now - session.stop_at > STOP_GRACE_SECONDS:
+        if session.stop_at is not None and now - session.stop_at > STOP_GRACE_SECONDS and (
+                left or not live_absent.awaited(session, self.cache, pending)):
             session.failed, session.unsettled = True, [str(order.client_order_id) for order in entries]
             session.event("unresolved", reason="native_exit_timeout" if left or not entries else "entry_unsettled", strict=False,
                           **({"client_order_ids": session.unsettled} if entries else {}))
