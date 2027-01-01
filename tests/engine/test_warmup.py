@@ -512,6 +512,12 @@ class ReplayWarmupTests(unittest.TestCase):
             (source(self.root, {"15-MINUTE": 0}, on_start=(
                 "self.subscribe_bars(BarType.from_str(f'{self.iid}-5-MINUTE-LAST-EXTERNAL'))")),
              "SUBSCRIPTION_OUTSIDE_CONTRACT", "a period WARMUP declares"),
+            (source(self.root, {"15-MINUTE": 0}, on_start=(
+                "self.subscribe_bars(BarType.from_str('ETHUSDT-PERP.BINANCE-15-MINUTE-LAST-EXTERNAL'))")),
+             "SUBSCRIPTION_OUTSIDE_CONTRACT", "subscribe_bars of ETHUSDT-PERP.BINANCE, a contract this run does not hold"),
+            (source(self.root, {"15-MINUTE": 0}, on_start=(
+                "self.subscribe_mark_prices(BarType.from_str('ETHUSDT-PERP.BINANCE-15-MINUTE-LAST-EXTERNAL').instrument_id)")),
+             "SUBSCRIPTION_OUTSIDE_CONTRACT", "subscribe_mark_prices of ETHUSDT-PERP.BINANCE"),
         )
         for loaded, code, text in cases:
             with self.subTest(code=code, text=text):

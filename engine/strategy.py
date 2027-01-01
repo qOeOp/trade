@@ -179,11 +179,24 @@ class Subscriptions:
     def _runner_breach(self, code: str, text: str):
         BREACHES.append((code, text))
 
+    def _runner_absent(self, name: str, instrument_id) -> bool:
+        """Whether the run does not hold `instrument_id`, a breach: nothing of it would ever come (#6911). Paper's and Live's
+        contracts are all in SERVED: one delisted before a later start is the run's, though Nautilus loads no instrument of it. So is
+        the plain ID of a ticker listed twice, which a replay holds as its pieces (`-E1`, `-E2`)."""
+        cache, asked = self.cache, str(instrument_id)  # type: ignore[attr-defined]
+        if (any(asked in ids for ids in SERVED.values()) or cache.instrument(instrument_id) is not None
+                or any(f"{held.raw_symbol}-PERP.BINANCE" == asked for held in cache.instruments())):
+            return False
+        self._runner_breach(OUTSIDE, f"{self.strategy_id}: {name} of {instrument_id}, a contract this run does not hold")  # type: ignore[attr-defined]
+        return True
+
     def subscribe_bars(self, bar_type, *args, **kwargs):
         identity = str(Strategy.strategy_id.__get__(self, type(self)))
         if not contract_bar_type(bar_type, DECLARED.get(identity, frozenset())):
             return self._runner_breach(OUTSIDE, f"{identity}: subscribe_bars {bar_type}; bars are Binance's LAST "
                                                 "klines, 1-MINUTE or a period WARMUP declares, as -LAST-EXTERNAL")
+        if self._runner_absent("subscribe_bars", bar_type.instrument_id):
+            return None
         klines_of(self)["bars"].add(str(bar_type))
         return super().subscribe_bars(bar_type, *args, **kwargs)  # type: ignore[misc]
 
@@ -206,6 +219,9 @@ class Subscriptions:
             if served not in SERVED[kind]:
                 return self._runner_breach(NOT_SERVED[kind], f"{self.strategy_id}: subscribe_data {kind} for {served}, "
                                                              "which this run does not stream")
+            if set(data_type.metadata) != {"instrument_id"} or data_type.identifier:
+                return self._runner_breach(OUTSIDE, f"{self.strategy_id}: subscribe_data {kind} with metadata {data_type.metadata} and "
+                                                    f"identifier {data_type.identifier}; it takes the metadata instrument_id alone")
             read = getattr(self, "_runner_kinds", {}).get(kind)  # Paper's and Live's (engine.feed.Feed)
             if kind == "Metrics":
                 now = self.clock.timestamp_ns() if METRICS_ENDS else 0  # type: ignore[attr-defined]
@@ -217,6 +233,8 @@ class Subscriptions:
                 METRICS_PEAK[0] = max(METRICS_PEAK[0], contracts)
             if read is not None:
                 return self._runner_follow(read, served)  # type: ignore[attr-defined]
+        elif not getattr(self, "_runner_publishes", True):  # engine.load
+            return self._runner_breach(OUTSIDE, f"{self.strategy_id}: subscribe_data {kind}; no run streams it and the source publishes none")
         return super().subscribe_data(data_type, *args, **kwargs)  # type: ignore[misc]
 
     def _runner_flow(self, bar_type: str):
@@ -257,6 +275,16 @@ class Subscriptions:
                                                         "\"TradeTick\", metadata={\"instrument_id\": ...}))")
 
 
+def _held(name: str):
+    def subscribe(self, instrument_id, *args, **kwargs):
+        return None if self._runner_absent(name, instrument_id) else \
+            getattr(super(Subscriptions, self), name)(instrument_id, *args, **kwargs)
+    subscribe.__name__ = name
+    return subscribe
+
+
+for _name in SERVED_SUBSCRIPTIONS:
+    setattr(Subscriptions, _name, _held(_name))
 for _name in dir(Strategy):
     if (_name.startswith(("subscribe_", "request_")) and _name not in SERVED_SUBSCRIPTIONS
             and _name not in Subscriptions.__dict__):

@@ -283,6 +283,9 @@ contingent-order management (the venue expires GTD orders, the runner ends the r
 contingent orders) and a market exit that only reduces. The source's `__init__(self, instrument_id, bar_type, **kwargs)` calls `super().__init__()`. A source that
 defines `__new__` or names `StrategyConfig` is `SOURCE_REACH`; one whose configuration differs after construction is
 `SOURCE_CONFIG`; one whose classes define `on_stop` is `ON_STOP_DEFINED`.
+A name nothing would answer to is refused at load, unless the source reads it itself: an `on_...` method native `Strategy` does not
+have (`CALLBACK_UNKNOWN`), and a near miss of `WARMUP` or `METRICS`, or either of them at module level or set on `self`
+(`DECLARATION_UNKNOWN`).
 
 ## Subscriptions, orders and stop coverage
 
@@ -296,7 +299,8 @@ the breach's code; Live refuses at once and takes the STOP path.
   Every other bar type and every other native `subscribe_*` or `request_*` of the installed `Strategy` (quotes, books,
   index prices, option data, instruments, signals, topics, socket states; history comes only from `WARMUP`), and the
   Binance client's other custom data (the types of `nautilus_trader.adapters.binance`), is
-  `SUBSCRIPTION_OUTSIDE_CONTRACT`; native trades
+  `SUBSCRIPTION_OUTSIDE_CONTRACT`. So is anything of a contract the run does not hold, more than the metadata
+  `instrument_id` on custom data a run streams, and a custom type no run streams in a source that publishes none; native trades
   and unstreamed custom data keep `TRADES_NOT_SERVED`, `METRICS_NOT_SERVED` and `KLINE_FLOW_NOT_SERVED`. Paper and Live stream no trades and
   read metrics, the premium index and the index price from REST. Paper and Live give the source one MARK a minute and one funding update per settlement
   (`engine.cadence`), as many as a replay gives, but not the same MARK: a replay's is the minute's closing MARK,

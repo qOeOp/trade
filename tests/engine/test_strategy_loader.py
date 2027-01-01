@@ -167,8 +167,7 @@ class StrategyLoaderTests(unittest.TestCase):
                                   and not (_runner_name(name) if name.startswith("_") else hasattr(Strategy, name))], [])
         # So does each it keeps there from outside those classes: by text (`source.__dict__`, a class's namespace) or by assignment.
         others = {"_strategy_",  # a source's module
-                  "_unsubscribed",  # the Binance client's
-                  "_recovery_started", "_recovery_fed"}  # the recovery check's (engine.recovery): only its verdict reads them
+                  "_unsubscribed"}  # the Binance client's
         for path in sorted(Path(run.__file__).parent.glob("*.py")):
             found = {node.value if isinstance(node, ast.Constant) else node.attr for node in ast.walk(ast.parse(path.read_text()))
                      if isinstance(node, ast.Constant) and isinstance(node.value, str)
@@ -323,6 +322,34 @@ class StrategyLoaderTests(unittest.TestCase):
                     self.load(digest=digest)
                     continue
                 self.assertEqual(refused(self.load, digest=digest, error=Refusal).code, code)
+
+    def test_a_name_nothing_answers_to_is_refused_unless_the_source_reads_it(self):
+        """#6911: such a source ran to its end on less than its author wrote."""
+        head = "class ProbeStrategy(Strategy):\n"
+        callback = "    def on_order_fill(self, event):\n        pass\n"
+        for changed, code in (
+                (SOURCE.replace(head, head + callback), "CALLBACK_UNKNOWN: .*on_order_filled"),
+                (SOURCE.replace(head, "class Base(Strategy):\n" + callback + "class ProbeStrategy(Base):\n"), "CALLBACK_UNKNOWN"),
+                (SOURCE.replace(head, head + callback + "    def on_order_filled(self, event):\n        self.on_order_fill(event)\n"), None),
+                (SOURCE.replace(head, "class Feed:\n" + callback + head), None),
+                (SOURCE.replace(head, head + "    WARM_UP = {'1-DAY': 200}\n"), "DECLARATION_UNKNOWN: WARM_UP .*declare WARMUP"),
+                (SOURCE.replace(head, head + "    METRIC = '1-HOUR'\n"), "DECLARATION_UNKNOWN: METRIC .*declare METRICS"),
+                (SOURCE.replace(head, "WARMUP = {'1-DAY': 200}\n" + head), "DECLARATION_UNKNOWN"),
+                (SOURCE.replace(head, "WARMUP = {'1-DAY': 200}\n" + head + "    WARMUP = WARMUP\n"), None),
+                (SOURCE.replace(head, head + "    WARMUPS = 3\n    def on_start(self):\n        self.left = self.WARMUPS\n"), None),
+                (SOURCE.replace(head, head + "    def on_start(self):\n        self.WARMUP = {'1-DAY': 200}\n"), "DECLARATION_UNKNOWN: WARMUP"),
+                (SOURCE.replace(head, head + "    WARM = {}\n    warmed_up = False\n    metrics = None\n"), None),
+                (SOURCE + "\nProbeStrategy.WARMUP = {'1-MINUTE': 5}\n", None),
+                (SOURCE.replace(head, head + "    metric = 0\n    def on_start(self):\n        self.metric += 1\n"), None)):
+            with self.subTest(changed=changed):
+                self.assertNotEqual(changed, SOURCE)
+                self.source.write_text(changed)
+                digest = hashlib.sha256(changed.encode()).hexdigest()
+                if code is None:
+                    self.load(digest=digest)
+                else:
+                    with self.assertRaisesRegex(Refusal, code):
+                        self.load(digest=digest)
 
     def test_super_or_a_strategy_class_reaching_an_order_command_is_refused(self):
         """The runner's order rules, Paper and Live sit before the source: an order command reached through super()
