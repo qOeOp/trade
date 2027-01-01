@@ -18,6 +18,7 @@ from unittest import mock
 import urllib.parse
 
 import numpy as np
+import pyarrow.parquet as pq
 
 from engine.config import METRICS_RHYTHMS, MINUTE_NS
 from engine.metrics import PUBLISHED_NS
@@ -91,6 +92,24 @@ class Overlay(unittest.TestCase):
             self.assertTrue((root / "instrument.parquet").is_symlink())
             self.assertFalse((root / "bar" / "2026-11.parquet").is_symlink())
         self.assertEqual(digests(Path(self.market["root"])), self.before)
+
+    def test_new_bars_join_a_month_of_several_row_groups_and_no_stored_row_is_lost(self):
+        """#6907: the month passes a row group at a time, each taking in the new rows up to its last key."""
+        kinds = ("LAST", "MARK")
+        with mock.patch.object(files, "ROW_GROUP", 7), tempfile.TemporaryDirectory() as temporary, \
+                mock.patch.object(sources, "rest_klines", rest_rows), mock.patch.object(sources, "rest_funding_all", return_value={}):
+            directory.seed(self.market, month="2026-11", through="2026-11-02", terms=[], members=[],
+                           bars={(symbol, kind): stored(10, 5 if kind == "LAST" else 0) for symbol in ("AAAUSDT", "ZZZUSDT") for kind in kinds})
+            root = Path(temporary) / "market"
+            # BTCUSDT's minutes follow its stored ones; CCCUSDT, which the market holds none of, lies between two stored contracts.
+            preliminary.overlay(self.market, ["BTCUSDT", "CCCUSDT"], (DAY_MS + 5 * MINUTE) * 10**6, (DAY_MS + 20 * MINUTE) * 10**6, [], root)
+            written = pq.ParquetFile(root / "bar" / "2026-11.parquet")
+            rows = written.read()
+        self.assertGreater(pq.ParquetFile(Path(self.market["root"]) / "bar" / "2026-11.parquet").num_row_groups, 8)
+        self.assertEqual(list(zip(*(rows[name].to_pylist() for name in ("symbol", "price_type", "ts_open")), strict=True)),
+                         [(symbol, kind, DAY_MS + minute * MINUTE) for symbol, minutes in (
+                             ("AAAUSDT", range(10)), ("BTCUSDT", range(20)), ("CCCUSDT", range(5, 20)), ("ZZZUSDT", range(10)))
+                          for kind in kinds for minute in minutes])
 
     def test_the_working_market_lies_with_the_locks_and_goes_with_its_comparison(self):
         """#6550: on the shared directory Docker Desktop held a host file open for each of its links."""
