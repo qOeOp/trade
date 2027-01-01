@@ -109,6 +109,7 @@ class Release:
         self._paper = paper
         self._generation: Generation | None = None
         self.waits: dict[str, str] = {}  # why the admitted version waits this tick, as notice facts (deploy/notices.py)
+        self.lock_held = False  # a Live operation held the account lock: whether an earlier wait goes on is unknown
         self.cleaned: list[str] = []  # what this tick's prune removed
         self.settled: dict[str, str] | None = None  # the routed version against its record, once a tick checked it
         self.followed = Follow(self, report_failure)  # its reads of the compose services serve the later checks
@@ -218,6 +219,7 @@ class Release:
                     pass
             except AccountLockBusy:
                 print("A Live operation holds the account lock; keeping the current Web/control pair", flush=True)
+                self.lock_held = True
                 return None
             except LiveBusy as busy:
                 print(f"{busy}; the release waits until Live is idle", flush=True)
@@ -253,6 +255,7 @@ class Release:
                 self.journal(candidate, previous)
         except LiveBusy as busy:
             print(f"{busy}; the next tick asks again", flush=True)  # it became busy since the owner was asked
+            self.lock_held = isinstance(busy, AccountLockBusy)
             return None
         except HostCondition as condition:
             self.wait(sha, condition)
@@ -525,7 +528,8 @@ def tick(host: WebHost, notices: Notices) -> bool:
         handed = release.tick()  # it prepares the host after any handoff
         notices.released(None)
         if not handed:  # a handoff's second tick, under the new control, says what that version waits for
-            notices.observe("wait", release.waits)
+            if release.waits or not release.lock_held:
+                notices.observe("wait", release.waits)
             if release.settled is not None:
                 notices.observe("settled", release.settled)
         return handed
