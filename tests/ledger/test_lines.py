@@ -202,6 +202,10 @@ class ResearchLineTests(unittest.TestCase):
             raise refuse("MARKET_DAY_UNRESOLVED", "no such market day")
 
         self.assertEqual(self.code(market=unresolved), "MARKET_DAY_UNRESOLVED")
+        def unreachable(at):
+            raise refuse("MARKET_UNREACHABLE", "no market directory")
+
+        self.assertEqual(self.code(market=unreachable), "MARKET_UNREACHABLE", "#6941")
         self.assertEqual(self.code(market=market(universe_rule=None)), "MARKET_DAY_UNRESOLVED")
         self.assertEqual(self.code(precheck=prechecked()), "SOURCE_PRECHECK_REQUIRED")
         # a precheck sealed between the read and the write is not the one the period came from: rerun

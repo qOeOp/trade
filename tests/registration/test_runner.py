@@ -197,13 +197,21 @@ class RunnerTests(unittest.TestCase):
                              2 * container.stage_peak(2, 0, 0, 5_000_000), "never more than its replay reserves")
 
     def test_an_export_whose_volume_cannot_be_filled_is_refused(self):
+        """For the runtime probe and a replay's stages alike (#6942)."""
+        import tempfile
         from unittest import mock
+        from replay import entry
         from runtime import inputs as runtime_inputs
-        with mock.patch.object(runtime_inputs, "mounted", side_effect=RuntimeError("docker cp failed: no space left")):
-            caught = refused(seams._inspect_runtime, {key: f"<{key}>" for key in IDENTITY_FIELDS}, [],
-                             {"identity": {"market_day": "c" * 32}, "root": "/x", "membership_file": "/x/m.json"})
-        self.assertEqual(caught.code, "RUNTIME_UNAVAILABLE")
-        self.assertIn("no space left", caught.message)
+        pinned = {key: f"<{key}>" for key in IDENTITY_FIELDS}
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(runtime_inputs, "wanted", lambda: True), \
+                mock.patch.object(runtime_inputs, "_docker", return_value=mock.Mock(returncode=1)), \
+                mock.patch.object(runtime_inputs, "_fill", side_effect=RuntimeError("docker cp failed: no space left")):
+            for call in ((seams._inspect_runtime, pinned, [], {"identity": {"market_day": "c" * 32}, "root": root,
+                                                               "membership_file": "/x/m.json"}),
+                         (entry._inputs, pinned, [(root, runner.MARKET_ROOT, True)], "stage")):
+                caught = refused(*call)
+                self.assertEqual(caught.code, "RUNTIME_UNAVAILABLE")
+                self.assertIn("no space left", caught.message)
 
     def test_the_engine_configuration_is_comparable(self):
         from engine import config
