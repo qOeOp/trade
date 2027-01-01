@@ -1,0 +1,1 @@
+- IDE: where its container has a memory limit, drawing a large line's graph beside other reads no longer passes that limit, which could end a read with `OUT_OF_MEMORY`. A graph is given 900 MiB instead of 450, so other reads may wait for it a little longer (#6999).
