@@ -203,7 +203,7 @@ claim hostile-code isolation for the source.
 
 ### Entries denied alone
 
-Each is denied natively and never sent, but for one Binance refuses (`entry_margin_insufficient`, `entry_trigger_passed`, `entry_would_trade`); its source is told (`OrderDenied`), and the run goes on. `entry_denied` names it in `detail`:
+Each is denied natively and never sent, but for one Binance refuses (`entry_margin_insufficient`, `entry_trigger_passed`, `entry_would_trade`) and one that never arrived (`entry_never_arrived`, of which its source hears nothing); its source is told (`OrderDenied`), and the run goes on. `entry_denied` names it in `detail`:
 
 | Detail | When |
 |---|---|
@@ -214,6 +214,7 @@ Each is denied natively and never sent, but for one Binance refuses (`entry_marg
 | `entry_margin_insufficient` | the free margin does not cover it: Nautilus denied it, or Binance refused it (`-2019`; its source gets `OrderRejected`) |
 | `entry_trigger_passed` | Binance refused a stop entry, since the price had passed its trigger (`-2021`, `-4142`; `OrderRejected`) |
 | `entry_would_trade` | Binance refused a post-only entry, since it would have traded at once (`-5022`; `OrderRejected`) |
+| `entry_never_arrived` | it was sent, and Binance holds no such order: proven twice, a minute apart (`engine/live_absent.py`) |
 | `entry_clock_skew` | its account read found only the clock over its limit |
 | `entry_hold_expired` | too little time was left for it: by its GTD expiry, by its 60 seconds, or because Redis kept answering late |
 | `entry_hold_bar` | it was held, and another bar of the type it was decided on came |
@@ -358,12 +359,21 @@ protective orders until flat.
   hears of it: check that contract at Binance.
   An entry Binance had accepted whose cancel is refused throughout is the exception: Nautilus books it canceled after 30
   seconds, and the run ends on the final account read (`LIVE_ACCOUNT_NOT_FLAT`) without naming it.
+- **An order proven not to be at Binance** in the same way, a stop too, does not leave the outcome unknown. With every position closed and
+  none left in Binance's account the stop waits for that proof until 100 seconds after the order was sent. A run that failed for that
+  order's silence alone (`protection_missing`, `submission_unresolved`) then ends `clean_stop` with `source_failed` and exit status 0: the
+  account is free without a `reconcile`.
 - A clean stop requires the completed native state and a fresh exchange observation to agree. Unknown outcomes retain the
   account slot and private originals.
 
 **An order whose submission stays unanswered**, its cancel asked for since or not, is asked for every 10 seconds from 10 seconds on
 (at once, when a start inherits it), with entries closed until it is settled and two comparisons agree. After 120 seconds the run fails through the STOP path
-(`submission_unresolved`), which closes the positions it knows ("The STOP path"). A held start asks for those it inherited,
+(`submission_unresolved`), which closes the positions it knows ("The STOP path"), unless it is an **entry proven not to be at
+Binance**: that one is lost alone (`entry_denied`, `entry_never_arrived`) and the run goes on, its later starts too. The proof is two
+rounds of reads at least 60 seconds apart, the first 30 seconds after the submission: Binance does not know the order's client ID, the
+contract's orders since then do not hold it, no open order is it, and the contract's position is the run's. A failed or partial read does not
+count; one that shows something else begins the proof anew. Nautilus keeps the order `SUBMITTED`, so one that fills after all
+is booked and its source sends its stop; until then it counts towards the 3 times equity. A held start asks for those it inherited,
 without the 120-second bound.
 
 **A native rejection or denial fails the run** through the STOP path (`native_order_failure`), but for the entries the gate
@@ -403,7 +413,7 @@ stops and fails the run too, without such a row.
 | `entry_admission_failed` | yes | an entry was refused, not denied alone |
 | `native_order_failure` | yes | Binance rejected or Nautilus denied an order, but not an entry denied alone |
 | `native_event_encoding` | yes | a native event could not be journaled |
-| `submission_unresolved` | yes | an order stayed unanswered for 120 seconds |
+| `submission_unresolved` | yes | an order stayed unanswered for 120 seconds, and is no entry proven not to be at Binance |
 | `protection_missing` | yes | a position was without stop coverage for 90 seconds |
 | `protection_unverified` | yes | the stop coverage could not be checked |
 | `exposure_unverified` | yes | the open positions could not be read |
@@ -445,7 +455,7 @@ during a hold ends it as `reconcile` does.
 A start again also holds on a flat account while the journal leaves an order submitted and nothing heard of it (an interruption or a
 kill came before Binance's answer). It cancels that order if it is an entry, and asks for it by its client order ID, never sending it again. The start
 ends (`held_flat`) once the order has its end and the account is flat, or once ten reads (about five minutes) found nothing at Binance,
-and the next one trades. If Binance never knew the order, that one opens nothing and still ends the run after 120 seconds (`submission_unresolved`), as
+and the next one trades. If Binance never knew the order, that one opens nothing until an entry is proven absent and lost alone, after 120 seconds; a stop or close, or an entry without that proof, ends the run then (`submission_unresolved`), as
 does one Binance rejected; a STOP before the outcome is known ends it `unresolved`.
 
 A held start checks what protects the positions it inherited (`engine/live_held.py`): on each side of each contract the stops

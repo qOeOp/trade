@@ -108,7 +108,7 @@ class BinanceReadOnly:
                          "/fapi/v3/positionRisk", "/fapi/v1/openOrders", "/fapi/v1/openAlgoOrders",
                          "/fapi/v1/commissionRate", "/fapi/v1/allOrders",
                          "/fapi/v1/userTrades", "/fapi/v1/allAlgoOrders"})
-    ORDER = frozenset({"/fapi/v1/order", "/fapi/v1/algoOrder"})  # private too; one Binance does not know reads as None
+    ORDER = frozenset({"/fapi/v1/order", "/fapi/v1/algoOrder"})  # private too, read by holds_none alone; one Binance does not know reads as None
 
     used, reported, resets = 0, 0.0, 0.0  # the weight Binance last reported, when, and that minute's end
     alone = False  # whether no other run was seen on the IP; until it is known, one may be there
@@ -122,8 +122,11 @@ class BinanceReadOnly:
         self.commission: dict[str, dict] = {}  # each contract's, read once a process (snapshot)
 
     def get(self, path: str, **params):
-        if path not in self.PUBLIC | self.PRIVATE | self.ORDER:
+        if path not in self.PUBLIC | self.PRIVATE:
             raise Refusal("LIVE_READ_PATH", "the account observer only accepts declared GET endpoints")
+        return self._read(path, params)
+
+    def _read(self, path: str, params: dict):
         failure = "not sent: a ban's end is past the retry limit"
         for attempt in range(1, READ_ATTEMPTS + 1):
             if (banned := binance_ban.left(self.origin)) > RETRY_AFTER_LIMIT_SECONDS:
@@ -184,7 +187,7 @@ class BinanceReadOnly:
         if conditional:
             names.append(("/fapi/v1/algoOrder", "clientAlgoId", "/fapi/v1/allAlgoOrders", "clientAlgoId"))
         for one, asked, every, named in names:
-            if self.get(one, symbol=symbol, **{asked: client_id}) is not None:
+            if self._read(one, {"symbol": symbol, asked: client_id}) is not None:
                 return False
             rows = self.get(every, symbol=symbol, startTime=sent_ms - 60_000, limit=1000)
             if not isinstance(rows, list) or len(rows) >= 1000 or any(not row.get(named) for row in rows):
