@@ -407,14 +407,15 @@ def fetched(cache: Path, symbol: str, days: list[date], first: date | bool, toda
     usable = [day for day in days if day_rows(cache, symbol, day, log) is not None]
     newest = max([*usable, *([newest] if newest else [])], default=None)
     gone = [day for day in days if day not in usable]
-    unpublished.update((symbol, day) for day in _passed(gone, today, newest))
+    unpublished.update((symbol, day) for day in passed(gone, today, newest))
     # Asked for from its first day due, the month may need naming it absent (write).
     empty = days[0] in (first, days[0].replace(day=1)) and newest is not None and newest >= days[0]
     return bool(usable) or empty, any((today - day).days <= sources.SETTLE_DAYS for day in gone), newest
 
 
-def _passed(gone: list[date], today: date, newest: date | None) -> list[date]:
-    """The days of `gone` (nothing usable) no longer waited for."""
+def passed(gone: list[date], today: date, newest: date | None) -> list[date]:
+    """The days of `gone` (nothing usable) no longer waited for: closed longer ago than SETTLE_DAYS, and no later than the
+    `newest` day anyone holds, so the fault is not the source's or this code's. The index klines' too (market.index_klines)."""
     return [day for day in gone if (today - day).days > sources.SETTLE_DAYS and newest is not None and day <= newest]
 
 
@@ -518,9 +519,9 @@ def backfill(profile: dict, wanted: dict[date, dict[str, date]], first: date, to
                         break
                     continue
                 gone = [day for day in days if not found[symbol, day]]
-                passed = _passed(gone, today, newest)
-                unpublished.update((symbol, day) for day in passed)
-                entry["left"] += len(gone) > len(passed)
+                given_up = passed(gone, today, newest)
+                unpublished.update((symbol, day) for day in given_up)
+                entry["left"] += len(gone) > len(given_up)
                 if len(gone) < len(days):
                     ready.append(symbol)
         # Once others hold the month: contracts without one usable archive of it, whichever round or step (follow._round_metrics)
