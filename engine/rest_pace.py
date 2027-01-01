@@ -24,7 +24,8 @@ WEIGHT_PER_MINUTE = 1200
 # 375, also while reads fail; open orders read again as the user stream reconnects, 80, or 200 while those reads fail; the account
 # refresh every 60 seconds, 15 with repeats; the repeats of failed refreshes not counted here, 5 for each account read that
 # succeeds beside one, 65; cancels (a dropped stream withdraws every entry that rests), single orders and instruments, 1 each.
-# All of them in one minute, with the 10 `sent` may put past the limit below, leave 55 for the cancels (#6687).
+# All of them in one minute, with the 10 an entry's refreshes may put past the limit below, leave 55 for the cancels (#6687). Not in
+# this sum: trades its position check reads (5 a contract that differs), and a second refresh for an entry's read that failed first.
 # Past 2 400 Binance refuses every request of the IP, closes and stops too (#6596), so an entry's read also waits for
 # what Binance has counted for the IP (engine.live_venue.BinanceReadOnly.crowded): other processes and all of these.
 ACCOUNT_WEIGHT_PER_MINUTE = 1680

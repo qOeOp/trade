@@ -19,7 +19,7 @@ PACE_SECONDS = 60
 # The most entries one account read releases (may_leave), so the most positions whose stops a lost connection can catch on their way,
 # where entries fill at once and their source submits the stop in the fill's callback.
 GROUP = 3
-ENTRY_SECONDS = 9  # a group that reads twice takes 250 of the 1,680 a minute a run gives its account reads
+ENTRY_SECONDS = 10  # a group that reads twice takes 2 of the 13 reads a minute there is room for (engine.rest_pace)
 # The least a GTD entry has left when it is sent: Binance judges its own minimum when the order arrives there, and one it or
 # Nautilus's client refuses then ends the run. The second is for the way; how far this clock is behind comes off too (in_time).
 GTD_SENT_NS = GTD_MINIMUM_NS + 1_000_000_000
