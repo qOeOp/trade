@@ -30,6 +30,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -43,14 +44,14 @@ from engine.config import ACCOUNT_CONTRACT, SYMBOL, instrument_id
 from engine.membership import Tries, month_due
 from ledger import db, paper as records
 from shared import leftovers
-from shared.exec_ssh import MATERIAL_BODY, SECONDS as SSH_SECONDS, Remote, RemoteRefusal, send as send_over_ssh
+from shared.exec_ssh import MATERIAL_BODY, Remote, RemoteRefusal, send as send_over_ssh
 from shared.http import Server, body_length, encode, send_json, trusted
 from shared.errors import Refusal
 from shared.failures import FAILURES, read_failures
 from shared.refusals import refuse
 from shared.version import product_version
-from paper import machines, parity, remote_start, runs
-from paper.comparisons import Failure, Keeper, Requested, sweep
+from paper import machines, parity, preparation, remote_start, runs
+from paper.comparisons import SILENT_SECONDS, Failure, Keeper, Requested, sweep, watched
 from paper.stream import Stream
 from paper.journal import Cursor, Journal, readings
 
@@ -61,8 +62,8 @@ LIST_SECONDS = 2.0  # how long a runs listing is reused
 SEAL_SECONDS = 15.0  # between looks for runs that ended on their own
 ORPHAN_SECONDS = 600  # a declared run with no containers this long after its start is sealed
 CLI_SECONDS = 900
-REMOTE_START_SECONDS = CLI_SECONDS + SSH_SECONDS  # a start prepared here, then sent
 DEFAULTS_SECONDS = 180  # an uncalibrated example value: a page's start form waits on it, a minute for a pool as a month begins (market.universe.begun)
+CLEAR_SECONDS = 2  # between tries of clear_checks
 MONTHS_SECONDS = 60  # between looks for a run whose next month of membership is due
 LOOPBACK = ("127.0.0.1", "::1", "localhost")
 # Docker writes this file into every container: there the daemon may listen beyond loopback.
@@ -187,9 +188,9 @@ class Daemon:
             argv = ["start", "--candidate", candidate, *scope, *self.market_args(), *(remote or runtime),
                     *(["--op-id", one] if operation or remote else []), "--research-ledger", self.research]
             if not remote:
-                return self.cli(*argv)
+                return self.cli(*argv, timeout=SILENT_SECONDS, run=watched)
             try:
-                return self.cli(*argv, paper=False, timeout=REMOTE_START_SECONDS)
+                return self.cli(*argv, paper=False, timeout=SILENT_SECONDS, run=watched)
             except Failure as failed:  # what a caller that named no operation looks the start up by
                 failed.body["operation_id"] = one
                 if failed.body["code"] == "PAPER_FAILED":
@@ -346,6 +347,26 @@ class Daemon:
                 self.seal_found()
             except Exception as exc:  # the next pass tries again
                 print(f"paper sealing: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+
+    def clear_checks(self) -> None:
+        """Once, when this daemon is the routed one and so the only one that runs: remove the recovery checks an earlier
+        one was killed in (#6902), their directories and containers as listed then, before a start here has its own."""
+        left, said = None, None
+        while True:
+            try:
+                if self.active():
+                    if left is None:
+                        left = runs.recovery_checks()
+                        for scratch in Path(tempfile.gettempdir()).glob(f"{preparation.SCRATCH}*/"):
+                            shutil.rmtree(scratch, ignore_errors=True)
+                    if left:
+                        runs._checked("rm", "--force", *left)
+                    return
+            except Refusal as exc:
+                if str(exc) != said:
+                    print(f"paper recovery checks left: {exc}", file=sys.stderr, flush=True)
+                said = str(exc)
+            time.sleep(CLEAR_SECONDS)
 
     def keep_egress(self) -> None:
         """Its own thread: a run without its proxy gets no data, and a seal takes minutes."""
@@ -652,6 +673,8 @@ def serve(ledger: str | None, market: str | None, host: str, port: int, hosts: l
     threading.Thread(target=daemon.seal_ended, daemon=True).start()
     threading.Thread(target=daemon.keep_egress, daemon=True).start()
     threading.Thread(target=daemon.keep_months, daemon=True).start()
+    if inside:
+        threading.Thread(target=daemon.clear_checks, daemon=True).start()
     threading.Thread(target=sweep, args=(daemon.requested.root,), daemon=True).start()
     print(f"paper runs of {daemon.profile.database} at http://{host}:{port}{PREFIX}/", file=sys.stderr, flush=True)
     server.serve_forever()

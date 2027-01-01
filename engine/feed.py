@@ -20,7 +20,7 @@ from typing import Any
 from nautilus_trader.model import CustomData
 from nautilus_trader.trading import Strategy
 
-from engine import history, strategy as strategy_runtime, warmup_venue
+from engine import boundary, history, strategy as strategy_runtime, warmup_venue
 from engine.config import MINUTE_NS, MetricsRhythm
 
 RETRY_NS = 30 * 1_000_000_000
@@ -135,7 +135,8 @@ class Feed:
         self._runner_sorted = True
 
     def _runner_clock(self):
-        return Strategy.clock.__get__(self, type(self))  # the runner's, not the source's guarded clock
+        """The runner's, not the source's."""
+        return boundary.RunnerClock(Strategy.clock.__get__(self, type(self)), self)
 
     def _runner_follow(self, kind: Kind, instrument_id: str, after_ns: int | None = None) -> None:
         """From the first row the replay would still deliver: one the instance's input start does not lie past

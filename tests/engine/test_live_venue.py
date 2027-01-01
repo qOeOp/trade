@@ -2,6 +2,7 @@
 import copy
 from datetime import UTC, datetime
 from decimal import Decimal
+import http.client
 import io
 import json
 from pathlib import Path
@@ -9,7 +10,7 @@ import tempfile
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 import urllib.error
 import urllib.parse
 
@@ -710,6 +711,14 @@ class ReadRetryTest(unittest.TestCase):
     def test_a_read_begun_inside_a_short_429_waits_it_out(self):
         binance_ban.record(BinanceReadOnly.ORIGIN, 429, "2")  # another thread's read met it
         self.assertEqual(self.read({"symbols": []}), ({"symbols": []}, 1, [2]))
+
+    def test_a_cut_public_answer_is_a_failed_connection_to_its_callers(self):
+        """IncompleteRead is no OSError: it went past the callers that catch one and out of a source's callback (#6910)."""
+        answer = MagicMock()
+        answer.__enter__.return_value.read.side_effect = http.client.IncompleteRead(b"[{", 500)
+        with patch("engine.klines._opener") as opener, patch.dict(binance_ban._ends, clear=True):
+            opener.return_value.open.return_value = answer
+            self.assertRaisesRegex(urllib.error.URLError, "IncompleteRead", klines.get_json, BinanceReadOnly.ORIGIN + "/fapi/v1/time", None)
 
     def test_no_read_is_sent_before_the_end_a_ban_gave(self):
         """#3995: Binance lengthens a ban for an IP that keeps sending; the public reads of the host wait too."""

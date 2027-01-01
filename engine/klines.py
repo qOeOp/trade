@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import functools
 import gzip
+import http.client
 import json
 import time
 import urllib.error
@@ -60,6 +61,8 @@ def get_json(url: str, proxy_url: str | None, timeout: float = 10, paced: bool =
     except urllib.error.HTTPError as exc:
         binance_ban.record(url, exc.code, exc.headers.get("Retry-After") if exc.headers is not None else None)
         raise
+    except http.client.HTTPException as exc:  # a cut or garbled answer: to its callers the network, as a dropped connection
+        raise urllib.error.URLError(f"{type(exc).__name__}: {exc}") from exc
 
 
 def rows(instrument_id, period: str, first_open_ns: int, last_open_ns: int, proxy_url: str | None, get=get_json,

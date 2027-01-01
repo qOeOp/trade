@@ -36,6 +36,7 @@ PERPETUALS = frozenset({"PERPETUAL", "TRADIFI_PERPETUAL"})
 # Between two reads of exchangeInfo (weight 1 of an IP's 2 400 a minute): a contract falls fastest in the minutes after its
 # delisting notice (docs/plans/delisting-notice-lag-20261227.zh.md).
 POLL_SECONDS = 30
+UNREAD_SECONDS = 600  # reads that fail this long are told (Poll)
 
 
 def scheduled_ms(row: Any) -> int | None:
@@ -123,10 +124,15 @@ def rows_by_instrument(rows: Iterable[Any]) -> Callable[[str], Any]:
 
 class Poll:
     """The exchangeInfo read of Paper and Live, for listed and Paper's engine.settlement, on the shared reader threads
-    (engine.warmup_venue.POOL); `tick` runs on the node's thread. `closes`: it hands the CLOSE too (Paper)."""
+    (engine.warmup_venue.POOL); `tick` runs on the node's thread. `closes`: it hands the CLOSE too (Paper).
+    `journal`: takes reads that fail for UNREAD_SECONDS, once, as no delisting is seen meanwhile, and their end (#6916);
+    Live's account check reads the same list and tells that itself."""
 
-    def __init__(self, read: Callable[[], list], clock: Callable[[], float] = time.monotonic, *, closes: bool = True):
-        self.read, self.clock, self.closes = read, clock, closes
+    def __init__(self, read: Callable[[], list], clock: Callable[[], float] = time.monotonic, *, closes: bool = True,
+                 journal: Callable[..., None] = lambda kind, **fields: None):
+        self.read, self.clock, self.closes, self.journal = read, clock, closes, journal
+        self.failing: float | None = None  # since when its reads fail
+        self.told = False
         self.future: Any = None
         self.last: float | None = None
 
@@ -139,8 +145,16 @@ class Poll:
             future, self.future = self.future, None
             try:
                 rows = future.result()
-            except Exception:  # the network, or an answer without its contracts: the next read tries again
+            except Exception as exc:  # the network, or an answer without its contracts: the next read tries again
+                now = self.clock()
+                self.failing = now if self.failing is None else self.failing
+                if not self.told and now - self.failing >= UNREAD_SECONDS:
+                    self.told = True
+                    self.journal("contracts_unread", failure_type=type(exc).__name__)
                 return None
+            if self.told:
+                self.journal("contracts_read")
+            self.failing, self.told = None, False
             row_of, now_ns = rows_by_instrument(rows), time.time_ns()
             listed(row_of, now_ns, deliver)
             if self.closes:

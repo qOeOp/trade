@@ -228,6 +228,20 @@ class Sending(Base):
         self.assertIn("run-a (example) ended: stopped flat", texts[-2])
         self.assertIn(f"Fills: {notify.TOGETHER}", texts[-1])
 
+    def test_a_run_whose_record_cannot_be_put_into_words_stops_no_other_runs_notices(self):
+        """#6916: every tick ended at it, unsaid."""
+        self.facts = [run(), run("run-b")]
+        self.tick(DAY + 23 * HOUR)
+        now = DAY + 23 * HOUR + 10**10
+        self.facts[0]["gate"] = [{"event": "entry_denied", "observed_ns": str(now), "detail": "a new one"}]
+        self.facts[1]["restarts"] = [{"event": "held_uncovered", "observed_ns": str(now), "text": "has NO STOP."}]
+        first, other = self.tick(now).texts()
+        self.assertIn("run run-a (example): a record could not be put into a notice (KeyError), so its gate notices are missing", first)
+        self.assertEqual(other, "Live run run-b (example) has NO STOP.")
+        self.assertEqual(self.tick(now + 1).texts(), [])
+        self.facts[0]["host"]["state"] = "clean_stopped"
+        self.assertIn("run-a (example) ended: stopped flat", self.tick(now + 2).texts()[-1])
+
     def test_a_control_restarted_between_an_alert_and_the_waiting_fills_tells_each_once(self):
         self.facts = [run(), run("run-b")]
         self.tick(DAY)

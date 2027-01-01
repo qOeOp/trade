@@ -1,0 +1,1 @@
+- Fixed — Strategy-writing rules: a decision is due on the first one-minute bar at or after its time, and a contract whose newest kline is missing is unknown, not unselected, so a lost bar no longer skips an exit or closes a position (#6913). A stop follows an entry that fills in several parts, with a template to copy, `kept_stop.py` (#6915).

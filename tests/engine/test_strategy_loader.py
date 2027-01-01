@@ -165,6 +165,16 @@ class StrategyLoaderTests(unittest.TestCase):
             with self.subTest(runner=cls.__qualname__):
                 self.assertEqual([name for name in names if not name.startswith("__")
                                   and not (_runner_name(name) if name.startswith("_") else hasattr(Strategy, name))], [])
+        # So does each it keeps there from outside those classes: by text (`source.__dict__`, a class's namespace) or by assignment.
+        others = {"_strategy_",  # a source's module
+                  "_unsubscribed"}  # the Binance client's
+        for path in sorted(Path(run.__file__).parent.glob("*.py")):
+            found = {node.value if isinstance(node, ast.Constant) else node.attr for node in ast.walk(ast.parse(path.read_text()))
+                     if isinstance(node, ast.Constant) and isinstance(node.value, str)
+                     or isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store)
+                     and not (isinstance(node.value, ast.Name) and node.value.id == "self")}
+            with self.subTest(module=path.name):
+                self.assertEqual([name for name in found - others if re.fullmatch(r"_[a-z]\w*", name) and not _runner_name(name)], [])
 
     def test_a_cache_write_fails_the_callback_that_made_it(self):
         self.source.write_text(SOURCE + "\n    def on_start(self):\n        self.cache.instruments()\n"
@@ -312,6 +322,34 @@ class StrategyLoaderTests(unittest.TestCase):
                     self.load(digest=digest)
                     continue
                 self.assertEqual(refused(self.load, digest=digest, error=Refusal).code, code)
+
+    def test_a_name_nothing_answers_to_is_refused_unless_the_source_reads_it(self):
+        """#6911: such a source ran to its end on less than its author wrote."""
+        head = "class ProbeStrategy(Strategy):\n"
+        callback = "    def on_order_fill(self, event):\n        pass\n"
+        for changed, code in (
+                (SOURCE.replace(head, head + callback), "CALLBACK_UNKNOWN: .*on_order_filled"),
+                (SOURCE.replace(head, "class Base(Strategy):\n" + callback + "class ProbeStrategy(Base):\n"), "CALLBACK_UNKNOWN"),
+                (SOURCE.replace(head, head + callback + "    def on_order_filled(self, event):\n        self.on_order_fill(event)\n"), None),
+                (SOURCE.replace(head, "class Feed:\n" + callback + head), None),
+                (SOURCE.replace(head, head + "    WARM_UP = {'1-DAY': 200}\n"), "DECLARATION_UNKNOWN: WARM_UP .*declare WARMUP"),
+                (SOURCE.replace(head, head + "    METRIC = '1-HOUR'\n"), "DECLARATION_UNKNOWN: METRIC .*declare METRICS"),
+                (SOURCE.replace(head, "WARMUP = {'1-DAY': 200}\n" + head), "DECLARATION_UNKNOWN"),
+                (SOURCE.replace(head, "WARMUP = {'1-DAY': 200}\n" + head + "    WARMUP = WARMUP\n"), None),
+                (SOURCE.replace(head, head + "    WARMUPS = 3\n    def on_start(self):\n        self.left = self.WARMUPS\n"), None),
+                (SOURCE.replace(head, head + "    def on_start(self):\n        self.WARMUP = {'1-DAY': 200}\n"), "DECLARATION_UNKNOWN: WARMUP"),
+                (SOURCE.replace(head, head + "    WARM = {}\n    warmed_up = False\n    metrics = None\n"), None),
+                (SOURCE + "\nProbeStrategy.WARMUP = {'1-MINUTE': 5}\n", None),
+                (SOURCE.replace(head, head + "    metric = 0\n    def on_start(self):\n        self.metric += 1\n"), None)):
+            with self.subTest(changed=changed):
+                self.assertNotEqual(changed, SOURCE)
+                self.source.write_text(changed)
+                digest = hashlib.sha256(changed.encode()).hexdigest()
+                if code is None:
+                    self.load(digest=digest)
+                else:
+                    with self.assertRaisesRegex(Refusal, code):
+                        self.load(digest=digest)
 
     def test_super_or_a_strategy_class_reaching_an_order_command_is_refused(self):
         """The runner's order rules, Paper and Live sit before the source: an order command reached through super()
@@ -584,6 +622,24 @@ class StrategyLoaderTests(unittest.TestCase):
             if "callback" in parameters:
                 found[name] = parameters.index("callback") - parameters.index("$self") - 1
         self.assertEqual(found, strategy_runtime.CLOCK_CALLBACK_APIS)
+
+    def test_the_lists_kept_by_hand_hold_every_native_name_of_their_kind(self):
+        """A name the pinned Nautilus adds must be put into its list, or here beside it, before the version moves (#6916, #4512)."""
+        from nautilus_trader.common import Cache
+        from nautilus_trader.trading import Strategy
+        from engine import source_check
+
+        def native(holder, words: str) -> set[str]:
+            return {name for name in dir(holder) if re.match(f"({words})(_|$)", name)}
+        writes = native(Cache, "add|build|cache|check|clear|delete|dispose|drop|flush|insert|load|purge|remove|replace|reset|set|snapshot|sync|update")
+        self.assertEqual({name for name in writes if not name.startswith("purge_")}, set(strategy_runtime.CACHE_WRITES))
+        commands = native(Strategy, "amend|batch|cancel|close|flatten|market|modify|replace|send|submit")
+        self.assertEqual(commands - source_check.FORBIDDEN_ORDER_APIS - {"cancel_gtd_expiry"}, source_check.ORDER_COMMANDS)
+        data = {name for name in native(Strategy, "on") if not name.startswith(("on_order_", "on_position_", "on_historical_"))}
+        unserved = {"on_book", "on_book_deltas", "on_book_depth", "on_instrument", "on_option_chain", "on_option_greeks", "on_signal"}
+        own = {"on_degrade", "on_dispose", "on_fault", "on_load", "on_market_exit", "on_queue_state", "on_reset", "on_resume",
+               "on_save", "on_socket_state", "on_start", "on_stop", "on_time_event"}
+        self.assertEqual(data - unserved - own, set(strategy_runtime.DATA_CALLBACKS))
 
     def test_a_raising_clock_callback_leaves_a_receipt_though_the_engine_goes_on(self):
         from datetime import datetime

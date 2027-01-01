@@ -296,6 +296,7 @@ class ConstructionTests(unittest.TestCase):
                         config={"environment": "live", "duration_seconds": 30}, market=dict(market_day=MARKET_DAY))
         hour = 3_600_000_000_000
         at = 1_767_225_600_000_000_000 + 16 * hour
+        self.enterContext(patch.dict(strategy_runtime.SERVED, {"Metrics": {"BTCUSDT-PERP.BINANCE"}}))  # engine.live, a run's start
         for reads, text in ((True, source), (False, source.replace("def on_funding_rate", "def funding_rate"))):
             with self.subTest(reads=reads):
                 loaded = self.load(text)

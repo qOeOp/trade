@@ -74,7 +74,7 @@ def require_entry(session: Session, order) -> None:
         raise Refusal("LIVE_ENTRY_STOPPED", "only a running native source may dispatch its entry")
     require_order_identity(session, order, strategy)
     # An interruption found here came during the caller's own check and is no refusal: its entry is discarded unsent (#6752).
-    if session.observe_stop_intent() and not session.interrupting or not session.check_storage() and not session.persistence_late:
+    if session.observe_stop_intent() and not session.interrupting or not session.check_storage():
         raise Refusal("LIVE_ENTRY_STOPPED", "new entries require an active run and healthy persistence")
     if order.status != OrderStatus.INITIALIZED:
         raise Refusal("LIVE_ORDER_UNSUPPORTED", "an entry is dispatched once, before the venue has seen it")
@@ -117,14 +117,17 @@ def outgrown(session: Session, pending: PendingEntry, equity: Decimal, wallet: D
     return ENTRY_EQUITY_MULTIPLE * equity < found <= ENTRY_EQUITY_MULTIPLE * min(pending.equity, wallet + pending.open_result)
 
 
-def past_limit(session: Session, pending: PendingEntry, equity: Decimal, wallet: Decimal) -> tuple[str, str] | None:
-    """For an entry past the limit that is denied alone: the denial's detail and reason; None when it is within, or a breach."""
+PAST_LIMIT = {"entry_equity_fell": "the open positions' loss since its submit", "entry_over_with_lost": live_absent.OVER}
+
+
+def past_limit(session: Session, pending: PendingEntry, equity: Decimal, wallet: Decimal) -> str | None:
+    """For an entry past the limit that is denied alone: the denial's detail (PAST_LIMIT); None when it is within, or a breach."""
     if session.entry_gate is None:
         return None
     if outgrown(session, pending, equity, wallet):
-        return "entry_equity_fell", "the open positions' loss since its submit"
+        return "entry_equity_fell"
     if live_absent.only_over_with_lost(session, native_cache(session.any_source()), pending.order, equity):
-        return live_absent.OVER
+        return "entry_over_with_lost"
     return None
 
 
@@ -307,7 +310,7 @@ def _dispatch(session: Session, shared: tuple[dict, str] | None = None) -> tuple
             require_entry_size(session, pending.order, equity)
         if session.entry_gate is None:
             live_connection.require_send_time(pending)
-        elif live_connection.expired(pending):
+        elif live_observation.expired(pending):
             deny_first(session, "entry_hold_expired", "entry_hold_expired")
             return waits
         differences = {} if shared else live_connection.entry_differences(session, snapshot)
@@ -346,7 +349,7 @@ def _dispatch(session: Session, shared: tuple[dict, str] | None = None) -> tuple
                 raise
             deny_first(session, "entry_clock_skew", "clock")  # over the limit and nothing else (the user, 2026-11-13)
             return waits
-        if not live_connection.in_time(pending.order, behind_ms):
+        if not live_observation.in_time(pending.order, behind_ms):
             deny_first(session, "entry_hold_expired", "entry_hold_expired")
             return waits
         source = session.any_source()  # the submit checks the native equity too, where one past it ends the run (engine.order_rules)
@@ -354,7 +357,7 @@ def _dispatch(session: Session, shared: tuple[dict, str] | None = None) -> tuple
         if past is None and own is not None and result is not None:
             past = past_limit(session, pending, own, own - result)
         if past is not None:
-            deny_taken(session, *past)
+            deny_taken(session, past, PAST_LIMIT[past])
             return pending, (snapshot, observation)
         session.event("entry_verified", observation=observation)
         # Native submit may synchronously dispatch callbacks. Remove this

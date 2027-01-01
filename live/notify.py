@@ -26,8 +26,8 @@ from engine.live_errors import LiveRefusal
 from engine.warmup_log import utc
 from deploy.telegram import RETRIED, TOKEN, Failure, settings as saved_settings, telegram
 from ledger import native_reports
-from engine.config import MINUTE_NS
 from live import configuration, daily, runs, state, views
+from live.notify_gate import gate_messages, open_text
 from live.notify_summary import active, demo, summary, timestamp, title, wallet_of
 
 
@@ -379,6 +379,17 @@ def messages(run: dict) -> list[tuple[str, str]]:
     return [(key, text + link) for key, text in _messages(run)]
 
 
+def _group(made: Callable[[dict, str], list[tuple[str, str]]], run: dict, name: str) -> list[tuple[str, str]]:
+    """What `made` says of the run; one notice in its place when a record cannot be put into words, which would end the run's
+    other notices, its end among them, and every other run's (#6916)."""
+    try:
+        return made(run, name)
+    except Exception as exc:
+        kind = made.__name__.strip("_").removesuffix("_messages")
+        return [(f"{run['run_id']}:unformatted:{kind}", f"{name}: a record could not be put into a notice ({type(exc).__name__}), so "
+                 f"its {kind.replace('_', ' ')} notices are missing. Look at the Live page.")]
+
+
 def _messages(run: dict) -> list[tuple[str, str]]:
     run_id, host = run["run_id"], run.get("host") or {}
     name = f"{title(run)} run {run_id} ({run.get('source_name')})"
@@ -388,16 +399,16 @@ def _messages(run: dict) -> list[tuple[str, str]]:
     if current == "running" and mode in {"run", "reconcile"}:
         result.append((f"{run_id}:running:{mode}",
                        f"{name} started." if mode == "run" else f"{name} is reconciling with Binance."))
-    result.extend(_gate_messages(run, name))
-    result.extend(_restart_messages(run, name))
-    result.extend(_brake_and_key_messages(run, name))
-    result.extend(_compare_messages(run, name))
+    result.extend(_group(gate_messages, run, name))
+    result.extend(_group(_restart_messages, run, name))
+    result.extend(_group(_brake_and_key_messages, run, name))
+    result.extend(_group(_compare_messages, run, name))
     if run.get("trouble"):
         key, text = run["trouble"]
         result.append((key, f"{name} {text}"))
     if current in FINAL:
         result = [(key, f"{text} The run has since ended: {NAMES[current]}.") for key, text in result]
-    result.extend(_fill_messages(run, name))
+    result.extend(_group(_fill_messages, run, name))
     if current in FINAL:
         attention = []
         if type(host.get("exit_code")) is int and host["exit_code"] != 0:
@@ -417,99 +428,6 @@ def _messages(run: dict) -> list[tuple[str, str]]:
         result.append((ending,
                        f"{name} is UNRESOLVED and needs attention now: exposure may remain at Binance and nothing "
                        f"will close it. Follow 'Unresolved Live runs' in live/README.md.{reason}"))
-    return result
-
-
-HELD = {"unknown_orders": "Binance holds orders this run does not know; every order on the contract was canceled",
-        "account_mode": "the account's modes changed", "foreign": "the account holds a position or order of another symbol"}
-
-
-# Why an entry was denied alone, for the denials the user is told of (views.TOLD_DENIALS).
-DENIED = {"entry_account_incomplete": "Binance's answer about the account was incomplete",
-          "entry_position_smaller": "Binance holds less of a position than the run's records. Working entries are canceled and entries stay closed until the two agree",
-          "entry_equity_fell": "the open positions lost value while its account check ran, which took it past 3 times equity",
-          "entry_margin_insufficient": "the account's free margin does not cover it",
-          "entry_trigger_passed": "the price had passed its trigger before the order reached Binance",
-          "entry_would_trade": "it is post-only and would have traded at once",
-          "entry_never_arrived": "it was sent, but Binance has no such order: two checks a minute apart found neither it nor a position from it",
-          "entry_over_with_lost": "with an entry of this contract that never reached Binance still counted, it passes 3 times equity"}
-
-
-def _open(run: dict) -> str:
-    """What a reopening opens: every contract but those that do not trade."""
-    halted = run.get("halted") or []
-    named = ", ".join(row["symbol"] + (f" ({row['status']})" if row["status"] else "") for row in halted)
-    if not halted:
-        return "entries are open"
-    if {row["symbol"] for row in halted} >= set(run.get("symbols") or [None]):
-        return f"entries stay closed, since no contract trades: {named}"
-    return f"entries are open except on {named}"
-
-
-def _gate_messages(run: dict, name: str) -> list[tuple[str, str]]:
-    """Entries closed beyond a brief reconnect (engine.live_connection): a lost connection, a check that has not
-    passed for ten minutes, a reason that holds them closed for the run, a contract not trading, and the reopening
-    after a notice or once such a contract trades again; and an entry denied alone (DENIED), once a minute for each cause."""
-    result, noticed = [], False
-    for row in run.get("gate") or []:
-        key = f"{run['run_id']}:gate:{row['observed_ns']}"
-        event, reasons = row["event"], row.get("reasons") or []
-        if event == "connection_lost":
-            noticed = True
-            result.append((key, f"{name}: a Binance connection has been down for over a minute. Entries are closed; "
-                                "positions keep their exchange stops and the strategy's exits."))
-        elif event == "entries_held":
-            noticed = True
-            result.append((key, f"{name}: entries are still closed after ten minutes: Binance and the run's records "
-                                "do not agree yet."))
-        elif event == "entries_closed" and reasons and reasons[0] == "bars_missing":
-            noticed = True
-            result.append((key, f"{name}: a bar is missing from the feed, so entries are closed. Positions keep their "
-                                "exits; once the run holds nothing and no contract is paused, it starts again and "
-                                "warms up on Binance's complete bars (a minute or two), then trades."))
-        elif event == "entry_denied":
-            key = f"{run['run_id']}:gate:{row['detail']}:{int(row['observed_ns']) // MINUTE_NS * MINUTE_NS}"
-            noticed = noticed or row["detail"] == "entry_position_smaller"
-            if all(key != told for told, _ in result):
-                result.append((key, f"{name}: an entry was refused: {DENIED[row['detail']]}. This neither ends the "
-                                    "run nor closes a position. The strategy misses this entry, so long and short may be uneven."))
-        elif event == "entries_checking":
-            noticed = True
-        elif event == "entries_closed" and reasons and reasons[0] == "contract_status":
-            symbol = row.get("symbol") or "a contract"
-            why = (f"Binance lists {symbol} as {row['status']}" if row.get("status")
-                   else f"the delisting time of {symbol} has come")
-            result.append((key, f"{name}: {why}, so entries on it are closed: a new one from the strategy is denied and "
-                                "the run goes on. Positions keep their exchange stops; if it only paused, entries on "
-                                "it reopen once it trades again."))
-        elif event == "entries_closed" and reasons and reasons[0] in HELD:
-            noticed = True
-            result.append((key, f"{name}: entries are closed for the rest of the run: {HELD[reasons[0]]}. "
-                                "Positions keep their exits; stop the run to end it."))
-        elif event == "contract_settled":
-            what = f"{name}: Binance settled {row.get('symbol') or 'a contract'}, which it delisted"
-            result.append((key, f"{what}, and closed the run's position there itself." if row.get("held", False) is None else
-                                f"{what}, and the run cannot book that. It closes no other position because of it: it "
-                                "holds them with their stops at Binance and opens nothing until the account is flat "
-                                "or the run's set duration has passed, and then ends without trading again. Close "
-                                "them at Binance to end it sooner, then start a new run." if row.get("held") else
-                                f"{what}, and closed the run's position there itself. The run takes no more entries "
-                                "on that contract and closes no other position because of it. If it cannot book the "
-                                "settlement (one of several trades), it starts again, only to hold its other "
-                                "positions; the next notices say so."))
-        elif event == "orphan_orders":
-            # The user's decision of 2026-11-13: told, never canceled by the run.
-            result.append((key, f"{name}: it holds no position, but Binance has kept its reduce-only orders for over "
-                                "ten minutes. Entries stay closed and the run cannot warm up again until they are "
-                                "gone; cancel them at Binance if nothing needs them."))
-        elif event == "stops_exceed_position":
-            result.append((key, f"{name}: a stop on {row.get('symbol') or 'a contract'} at Binance holds more than its "
-                                "position, and the run holds another position on the same side of that contract. If "
-                                "that stop fills, it also closes part or all of the other one. The run goes on and "
-                                "changes nothing; the strategy should have replaced or cancelled the stop."))
-        elif event == "entries_opened" and noticed:
-            noticed = False
-            result.append((key, f"{name}: Binance and the run agree again; {_open(run)}."))
     return result
 
 
@@ -614,7 +532,7 @@ def _restart_messages(run: dict, name: str) -> list[tuple[str, str]]:
         text: str | None
         if event == "warmup":
             # Design §3.2 item 3: entries reopen once a start after a missing bar has warmed up again.
-            text, rewarming = f"warmed up again after the missing bar; {_open(run)}." if rewarming else None, False
+            text, rewarming = f"warmed up again after the missing bar; {open_text(run)}." if rewarming else None, False
         elif event == "resuming" and rewarming and not row.get("held"):
             text = None  # said by the rewarming notice; the warm-up says when entries are open
         elif event == "venue_flat_while_held" and row.get("settled"):

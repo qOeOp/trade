@@ -386,6 +386,7 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
                     session.kline_events.stop()
                     session.record_kline_events()
                     session.kline_events = None
+                session.evidence.flush()
                 if node is not None:
                     session.evidence.reports(node.cache, Venue("BINANCE"))
                     node.dispose()

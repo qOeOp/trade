@@ -5,7 +5,7 @@ import type { RuntimeFailure } from "../../lib/journal";
 import { ago, duration, plural } from "../../lib/format";
 import { waitingText, waitingUntil } from "../../model/observation";
 import { ACTIVE, chainOf } from "../../model/chain";
-import { contracts } from "../../model/stage";
+import { contracts } from "../../model/contracts";
 import { rowShows, strategyKey, strategyRows, strategyRuns } from "../../model/paperHistory";
 import { Ended, health } from "../runs/RunTile";
 import { RunRow } from "../runs/RunRow";

@@ -277,6 +277,8 @@ class Session:
         # (engine.paper_recorder); and of the first those the run settled before its checkpoint (engine.settlement).
         self.ended: frozenset[str] = frozenset()
         self.settled: frozenset[str] = frozenset()
+        # Those of `ended` Binance gave no delisting time at the resume: paused, and perhaps trading again later.
+        self.paused: frozenset[str] = frozenset()
         # engine.paper_klines: the symbols listed as TRADING (None: not read yet), the [first, last] reads (ns) of each time
         self.trading: frozenset[str] | None = None  # a followed one was not, and the (bar type, close) journalled as missing
         self.halts: dict[str, list[list[int]]] = {}

@@ -2,10 +2,11 @@
 // comes from, whether the user may change it here (editable), and whether it passes, with a plain reason when it does
 // not. Start opens only when every required row has a value and passes; the server still checks everything again.
 import { selectedCredential, type LaunchRow, type LiveCredential, type LiveEnvironment, type LiveRun, type LiveSource, type LiveTradingView } from "./liveTrading";
-import { contractsOf, KEYS_ON_HOST, refusalText, unavailableReason } from "./liveLaunchText";
+import { KEYS_ON_HOST, refusalText, unavailableReason } from "./liveLaunchText";
 import { aloneRow, historyBlocker, historyRow, paperRow, readingRow, walletRow, type Elsewhere } from "./liveLaunchRows";
 export { refusalText, restText, SPAN_UNITS, spanText, unavailableReason } from "./liveLaunchText";
-import { someOf } from "../lib/format";
+import { contractsRow, launchSymbols } from "./launchContracts";
+export { launchSymbols } from "./launchContracts";
 import { brakeFraction, durationSeconds } from "./liveSettings";
 export type LaunchColumn = { id: "strategy" | "account" | "limits"; title: string; rows: LaunchRow[] };
 
@@ -26,20 +27,6 @@ const value = (view: LiveTradingView, edits: LaunchInput["edits"], id: string) =
 /** The value of each run setting as this page would prepare it. */
 export const launchValues = (view: LiveTradingView, edits: LaunchInput["edits"]): Record<string, string> =>
   Object.fromEntries(view.planFields.map((field) => [field.id, value(view, edits, field.id) ?? field.value]));
-/** The contracts as typed here, else those of the candidate's last research replay the current month's universe holds
- *  and Binance trades (as Paper offers them); null while there are none. */
-const contractsText = (source: LiveSource | null, edits: LaunchInput["edits"]) =>
-  edits.contracts ?? (source?.lastSymbols?.length ? source.lastSymbols.join(", ") : null);
-/** Whether the offered contracts are this month's pool; without the month's universe (`outside` null) they are the replay's own. */
-const offersPool = (found: LiveSource | null) => !!found?.pool && found.outside !== null;
-/** What the offered contracts are when the last research replay ran on the pool, then the contracts this page does not
- *  offer, and why; "" without either. */
-const leftOutText = (found: LiveSource | null) => !found ? "" : [found.pool ? offersPool(found) ? "Its last research replay ran on the pool: this is the pool of this month."
-  : "Its last research replay ran on the pool, but the market directory does not hold this month's yet: these are that replay's own contracts." : "", ...[
-  [found.outside, "not in the current month's universe"] as const, [found.stopped, "not trading on Binance now"] as const,
-].flatMap(([symbols, why]) => symbols?.length ? [`${symbols.length} of ${offersPool(found) ? "the pool's" : "its last research replay's"} contracts are ${why}: ${someOf(symbols)}.`] : [])].filter(Boolean).join(" ");
-/** The contracts this page would prepare: distinct USDT perpetuals, or null when the text names none or a malformed one. */
-export const launchSymbols = (source: LiveSource | null, edits: LaunchInput["edits"]) => contractsOf(contractsText(source, edits));
 /** The leverage this page would prepare: a whole number from 1 to 125 (live/configuration.py), or null. */
 export const launchLeverage = (view: LiveTradingView, edits: LaunchInput["edits"]) => {
   const leverage = value(view, edits, "leverage");
@@ -47,7 +34,7 @@ export const launchLeverage = (view: LiveTradingView, edits: LaunchInput["edits"
 };
 
 function strategy({ view, source, edits, reading }: LaunchInput, closed: string | null): LaunchRow[] {
-  const found = source?.read === "found" ? source : null, symbols = launchSymbols(source, edits), contracts = contractsText(source, edits);
+  const found = source?.read === "found" ? source : null, symbols = launchSymbols(source, edits);
   const missing = closed ?? (!source ? NO_VERSION : source.read === "absent"
     ? "This version is no candidate Live can run: the research ledger does not hold it, or its source does not load."
     : source.read === "reading" ? "Reading the candidate from the research ledger." : "Live did not answer. It is asked again in a moment.");
@@ -65,12 +52,7 @@ function strategy({ view, source, edits, reading }: LaunchInput, closed: string 
     // Found with the candidate, so shown only: the Candidate row holds the gate and says why.
     { id: "source", label: "Source", value: found ? found.sourceHash!.slice(0, 12) : null, mono: true, source: "The candidate's registered source in the ledger",
       editable: false, required: false, mark: "shown", reason: found ? `Entry class ${found.entryClass}` : null },
-    { id: "contracts", label: "Contracts", value: contracts, text: true, source: edits.contracts === undefined && contracts !== null ? offersPool(found) ? "The pool of this month" : "Last research replay of this candidate" : "",
-      editable: true, required: true, mark: symbols ? "pass" : "fail",
-      reason: contracts !== null && !symbols ? "Binance USDT perpetuals such as BTCUSDT, separated by commas, each once."
-        : closed ?? (!symbols ? found ? leftOutText(found) ? `${leftOutText(found)} Type others here, such as BTCUSDT, ETHUSDT.`
-          : "No research replay of this candidate to take them from. Type them here, such as BTCUSDT, ETHUSDT." : missing
-        : [symbols.length > 1 ? "One strategy instance on each contract." : "", edits.contracts === undefined ? leftOutText(found) : ""].filter(Boolean).join(" ") || null) },
+    contractsRow(source, edits, closed, missing),
     { id: "leverage", label: "Leverage", value: leverage, unit: "×", source: `Default ${view.planFields.find((field) => field.id === "leverage")?.value ?? "3"}×`, editable: true,
       required: true, mark: leverageOk ? "pass" : "fail",
       reason: leverage === null ? closed ?? missing : !leverageOk ? "A whole number from 1 to 125."

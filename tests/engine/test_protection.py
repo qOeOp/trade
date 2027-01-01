@@ -149,7 +149,7 @@ class PaperProtectionTests(unittest.TestCase):
             recorder = SimpleNamespace(cache=engine.cache, gaps=Gaps(),
                                        clock=SimpleNamespace(timestamp_ns=lambda: now[0]))
             journalled = []
-            with mock.patch.object(paper_journal, "SESSION", SimpleNamespace(ended=frozenset())), \
+            with mock.patch.object(paper_journal, "SESSION", SimpleNamespace(ended=frozenset(), paused=frozenset())), \
                     mock.patch.object(paper_journal, "journal", lambda kind, **fields: journalled.append((kind, fields))):
                 for now[0] in (0, ALLOWANCE_NS, ALLOWANCE_NS + 1, 3 * ALLOWANCE_NS):
                     paper_recorder.Recorder._protection(recorder)

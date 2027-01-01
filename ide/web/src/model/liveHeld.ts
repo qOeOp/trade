@@ -50,7 +50,7 @@ export function heldAlert(restarts: readonly Restart[]): HeldAlert | null {
   const body = said(verdict), n = verdict.entries ?? 0;
   const gaps = verdict.unreadable ? [] : (verdict.uncovered ?? []).map((p) => ({ symbol: p.symbol ?? "?", side: p.side ?? "?", position: p.position ?? "?", stops: p.stops ?? "?" }));
   // An unreadable answer names nothing short, and a row that names nothing short is one this page cannot read either.
-  if (!gaps.length && !n) return { word: "Holding, unverified", tone: "fail", body, gaps, note: "Binance's answer could not be read" };
+  if (!gaps.length && !n) return { word: "Holding, unverified", tone: "fail", body, gaps, note: "no readable answer from Binance" };
   const note = n ? (verdict.entries_kept ? `${n} inherited entry order(s) not cancelled` : `cancelling ${n} inherited entry order(s)`) : null;
   const alert = (word: string, tone: "fail" | "misses") => ({ word, tone, body, gaps, note });
   if (gaps.length) return alert("Holding, no stop", "fail");

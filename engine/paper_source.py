@@ -128,12 +128,15 @@ class _PaperConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delist
         return paper_klines.awaited(self, instrument_id, since)
 
     def _paper_ended(self, what: str, order=None) -> bool:
-        """Whether Binance delisted the contract (engine.settlement), and `what` is journalled as not sent: a replay's
-        engine takes no order after it either, and here the Sandbox would fill it at the last price."""
-        ended = self._paper_instrument_id in paper_journal.SESSION.ended
+        """Whether Binance delisted the contract (engine.settlement) or had paused it when the run resumed, and `what` is
+        journalled as not sent: a replay's engine takes no order after a delisting either, and here the Sandbox would fill
+        it at the last price."""
+        session = paper_journal.SESSION
+        ended = self._paper_instrument_id in session.ended
         if ended:
             paper_journal.journal("entry_not_sent", code="PAPER_INSTRUMENT", instrument_id=self._paper_instrument_id,
-                                  reason=f"Binance delisted the contract; the {what} is not sent",
+                                  reason=("Binance had paused the contract when the run resumed" if self._paper_instrument_id
+                                          in session.paused else "Binance delisted the contract") + f"; the {what} is not sent",
                                   client_order_id=None if order is None else str(order.client_order_id))
         return ended
 
@@ -256,7 +259,7 @@ def dispatch_of(value) -> tuple:
 def release_before(value) -> None:
     """A data event is being dispatched, so the live runner has processed every execution event and command queued
     before it (engine.paper's docstring): run every strategy's held data callbacks but those of this same dispatch, in
-    the order they came. One that raises was recorded by its guard and does not stop the rest."""
+    the order they came. One that raises leaves a receipt and does not stop the rest."""
     dispatch, due = dispatch_of(value), []
     for key, strategy in list(HOLDING.items()):  # not every source: every contract's mark and funding come here
         kept: list = []
@@ -270,8 +273,8 @@ def release_before(value) -> None:
             del HOLDING[key]
     for (_, _, held_ns, callback, data, _), strategy in sorted(due, key=lambda pair: pair[0][0]):
         strategy._paper_released_ns = max(strategy._paper_released_ns, held_ns)
-        with suppress(Exception):  # engine.strategy.execution_failure recorded it
-            callback(strategy, data)
+        with suppress(Exception):
+            boundary.receipted("held", callback)(strategy, data)
 
 
 def _hold(self, callback, value, dispatched, *, release: bool = True) -> None:
@@ -383,7 +386,7 @@ def paper_callbacks(strategy_class: type) -> dict:
         elif source["on_data"]:
             _hold(self, source["on_data"], data, data)
 
-    def _status_handed(self, status):
+    def _paper_status(self, status):
         """A PRE_CLOSE or CLOSE the runner hands the source (engine.delisting), journalled as the recorder journals a native
         status, then held as its on_instrument_status. It comes on the recorder's timer, not a data dispatch, so it
         releases no held callback, as a fed row (on_data above)."""
@@ -409,17 +412,17 @@ def paper_callbacks(strategy_class: type) -> dict:
 
     callbacks = {**found, **held, "on_mark_price": on_mark_price, "on_funding_rate": on_funding_rate,
                  "on_order_event": on_order_event, "on_position_event": on_position_event, "on_data": on_data,
-                 "_status_handed": _status_handed, "_warming_settled": _warming_settled, "_runner_reads_funding": bool(source["on_funding_rate"])}
+                 "_paper_status": _paper_status, "_warming_settled": _warming_settled, "_runner_reads_funding": bool(source["on_funding_rate"])}
     return {**{name: paper_journal.mutation(value) if callable(value) else value for name, value in callbacks.items()},
             "clock": property(_paper_clock), "_runner_boundary": _runner_boundary}
 
 
 @functools.cache
 def paper_class(loaded: LoadedStrategy) -> type:
-    return type(f"PaperExternal_{loaded.content_hash}_{loaded.entry_class}", (_PaperConfigured, loaded.strategy_class),
-                {"__module__": __name__, "_runner_warmup": loaded.warmup,
-                 "_runner_funding": loaded.funding,
-                 **paper_callbacks(loaded.strategy_class)})
+    return boundary.outermost(type(
+        f"PaperExternal_{loaded.content_hash}_{loaded.entry_class}", (_PaperConfigured, loaded.strategy_class),
+        {"__module__": __name__, "_runner_warmup": loaded.warmup, "_runner_funding": loaded.funding,
+         **paper_callbacks(loaded.strategy_class)}), "_paper_status")
 
 
 class Holder(Strategy):

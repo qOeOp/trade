@@ -11,7 +11,7 @@ import time
 from nautilus_trader.adapters.binance import decode_binance_futures_client_order_id as decoded
 from nautilus_trader.model import ClientOrderId, OrderType
 
-from engine import live_connection, live_refused
+from engine import live_comparison, live_connection, live_refused
 from engine.config import symbol_of
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_records import NEVER_ARRIVED, owned
@@ -27,7 +27,7 @@ ROUND_SECONDS = 10  # a round that took longer proves nothing: its answers could
 STOP_NS = 100 * 10**9  # on a flat account a stop waits for the proof until this long after the order was sent
 # Binance forgets an order that ended unfilled after three days: "does not exist" then proves nothing.
 OLDEST_NS = 2 * 86_400 * 10**9
-OVER = ("entry_over_with_lost", "past 3 times equity only with an entry counted that never arrived")
+OVER = "past 3 times equity only with an entry counted that never arrived"
 ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 
 
@@ -154,7 +154,7 @@ def judge(session, cache) -> None:
         began, snapshot, answers = read.result()
         require_clock(snapshot)
         listed = {client for rows in live_refused.venue_orders(snapshot, session.manifest["symbols"]).values() for _, client in rows}
-        differ = {row["symbol"] for row in live_connection.position_differences(snapshot, cache, session.manifest)}
+        differ = {row["symbol"] for row in live_comparison.position_differences(snapshot, cache, session.manifest)}
         state.flat = closed and not any(venue_legs(snapshot).values())
     except (Refusal, KeyError, TypeError, ValueError, ArithmeticError):
         return

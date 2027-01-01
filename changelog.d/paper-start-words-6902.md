@@ -1,0 +1,1 @@
+- Changed — The note on a starting Paper run says that the start first checks, on a replay of the last two days, that the version recovers correctly, and that this takes longer beside other replays (#6902).

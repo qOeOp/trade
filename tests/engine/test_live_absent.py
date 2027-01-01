@@ -31,7 +31,7 @@ class AbsentTests(unittest.TestCase):
         self.snapshot = {"orders": [], "algo_orders": [], "positions": []}
         self.clock = self.enterContext(mock.patch.object(live_absent, "require_clock"))
         self.enterContext(mock.patch.object(live_absent, "observe", self.observe))
-        self.enterContext(mock.patch.object(live_absent.live_connection, "position_differences", lambda *_: self.differ))
+        self.enterContext(mock.patch.object(live_absent.live_comparison, "position_differences", lambda *_: self.differ))
         self.denied = self.enterContext(mock.patch.object(live_absent.live_connection, "record_denial"))
         self.closed = self.enterContext(mock.patch.object(live_absent.live_connection, "close_entries"))
 

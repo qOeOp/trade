@@ -1857,7 +1857,7 @@ class LiveTests(unittest.TestCase):
             return future
 
         with mock.patch.object(live_absent, "observe", side_effect=observe), mock.patch.object(live_session, "Strategy"), \
-                mock.patch.object(live_absent, "require_clock"), mock.patch.object(live_absent.live_connection, "position_differences", return_value=[]), \
+                mock.patch.object(live_absent, "require_clock"), mock.patch.object(live_absent.live_comparison, "position_differences", return_value=[]), \
                 mock.patch.object(live_lifecycle.live_brake, "tick"), mock.patch.object(live_connection, "tick"), \
                 mock.patch.object(live.time, "time_ns") as wall, mock.patch.object(live.time, "monotonic") as monotonic:
             for second in range(200):

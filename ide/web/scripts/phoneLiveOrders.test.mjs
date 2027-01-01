@@ -27,7 +27,7 @@ function load(r, actions = {}) {
   return loader({ stubs: {
     "state/liveTrading": { useLiveTrading: () => ({ view, actions, places: [{ machine: null, view, actions }] }) },
     "state/timeZone": { useTimeZone: () => "UTC" },
-    "state/phone": { closeRun() {}, openRun() {} },
+    "state/phone": { closeRun() {}, openRun() {}, usePhone: () => true },
     "widgets/runs/RunTile": { health: () => ({ text: "Running", tone: "pass" }) },
     "ui/hooks/useNow": { useNow: () => T },
     "icons/Icon": { Icon: () => null },
