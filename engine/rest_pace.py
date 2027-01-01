@@ -29,7 +29,7 @@ WEIGHT_PER_MINUTE = 1200
 # Past 2 400 Binance refuses every request of the IP, closes and stops too (#6596), so an entry's read also waits for
 # what Binance has counted for the IP (engine.live_venue.BinanceReadOnly.crowded): other processes and all of these.
 ACCOUNT_WEIGHT_PER_MINUTE = 1650
-BRAKE_WEIGHT_PER_MINUTE = 1680  # the drawdown brake's reads, 24 a minute: what entries cannot take, so they never hold it up (#6687)
+BRAKE_WEIGHT_PER_MINUTE = 1680  # the drawdown brake's reads, 24 a minute if none fails: entries wait below it (#6687)
 FUNDING_PER_5_MINUTES = 250
 FUNDING_PATHS = ("/fapi/v1/fundingRate", "/fapi/v1/fundingInfo")
 FUTURES_DATA_PER_5_MINUTES = 1000
