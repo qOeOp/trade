@@ -75,7 +75,7 @@ from crosscheck.equity import (LISTED, Ranges, MILLISECOND_NS, MINUTE_NS, amount
                            replay_equity, replay_funding, run_funding, text)
 
 
-FORMAT = "run-comparison@2026-12-31"
+FORMAT = "run-comparison@2027-01-01"
 PAIR_NS = 10 * MINUTE_NS  # an uncalibrated example value: entries further apart are different trades
 ROLES = {"ENTRY": "entry", "STOP_LOSS": "stop", "TAKE_PROFIT": "target"}
 BAR_FIELDS = ("open", "high", "low", "close", "volume")
@@ -83,6 +83,7 @@ TRAILING = ("TRAILING_STOP_MARKET", "TRAILING_STOP_LIMIT")  # the order types wh
 UNKNOWN = "unknown"  # a trailing stop's trail its events do not carry: never compared equal or unequal
 FINAL = {"OrderFilled": "filled", "OrderCanceled": "canceled", "OrderExpired": "expired",
          "OrderRejected": "rejected", "OrderDenied": "denied"}
+REFUSED = ("rejected", "denied")
 
 
 # Orders and groups
@@ -292,8 +293,9 @@ def _order_rows(run: Mapping | None, replay: Mapping | None) -> list[tuple[dict 
 
 def _row(run: dict | None, replay: dict | None) -> dict:
     """One order pair: its stage (decision, fill, fee) and class (same, time, type, quantity, price, amount,
-    run_only, replay_only) of its first difference; `trail_unknown` when a side's trailing terms are UNKNOWN, so
-    its terms were not compared."""
+    run_only, replay_only) of its first difference; `refused_alone` when one side alone had it rejected or denied and
+    neither filled: no stage, so no other difference follows from it or takes its cause, but one that rerun.divergence
+    refuses; `trail_unknown` when a side's trailing terms are UNKNOWN, so its terms were not compared."""
     either = run or replay
     assert either is not None
     item = {"role": either["role"], "side": either["side"], "run": _view(run), "replay": _view(replay)}
@@ -323,6 +325,8 @@ def _row(run: dict | None, replay: dict | None) -> dict:
     item |= {"stage": stage, "class": kind}
     if any(side and side["trail"] == UNKNOWN for side in (run, replay)):
         item["trail_unknown"] = True
+    if run and replay and not run["filled"] and not replay["filled"] and (run["status"] in REFUSED) != (replay["status"] in REFUSED):
+        item["refused_alone"] = True
     if run and replay:
         item["decision_delay_ms"] = ((run["init_ns"] or 0) - (replay["init_ns"] or 0)) // MILLISECOND_NS
         if run["filled"] and replay["filled"]:

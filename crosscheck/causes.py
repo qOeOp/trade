@@ -178,6 +178,9 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
     for group in compared:
         symbol = symbol_of(group["instrument"])
         first, last = span(group)
+        for row in group["orders"]:
+            if row.get("refused_alone") and any(row["run"]["order"] in (gate or {}).get(kind, ()) for kind in ("denied", "withdrawn", "withheld", "missing")):
+                del row["refused_alone"]  # its entry gate (_gated) ended it
         if group["class"] == "same":
             agreed[symbol] = max(first, agreed.get(symbol, start))
             parted.pop(symbol, None)

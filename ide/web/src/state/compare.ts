@@ -20,6 +20,8 @@ type OrderSide = { order: string; type: string; init: string; init_ns: number; q
 export type OrderRow = {
   role: string; side: "BUY" | "SELL"; stage: Stage | null; class: RowClass; run: OrderSide | null; replay: OrderSide | null;
   decision_delay_ms?: number; delay_ms?: number; price_bps?: number;
+  /** One side alone had it rejected or denied, and neither filled. */
+  refused_alone?: boolean;
 };
 /** An entry order with its position's exits on either side (crosscheck/comparison.py compare_group); `first` is the
  *  order row of its first difference (null for funding). */

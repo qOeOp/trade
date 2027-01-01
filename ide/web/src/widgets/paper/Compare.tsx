@@ -85,7 +85,7 @@ function Row({ g, row, i, only, p }: { g: Group; row: OrderRow; i: number; only:
       <td className={`${CELL} text-right text-fg-muted`}>{delay == null ? "" : `${delay >= 0 ? "+" : "−"}${Math.abs(delay) < 1000 ? `${Math.abs(delay)} ms` : `${(Math.abs(delay) / 1000).toFixed(1)} s`}`}</td>
       <td className={`${CELL} text-right ${bps ? "" : "text-fg-faint"}`}>{bps == null ? "" : bps === 0 ? "0" : `${bps > 0 ? "+" : "−"}${Math.abs(bps).toFixed(1)}`}</td>
       <td className={`${WRAPPING} text-left`}>
-        {same || (!lead && row.class === "same") ? <span className="text-fg-faint">Same</span> : !lead ? <span className="text-fg-muted">{STAGE[row.stage ?? "decision"]} {KIND[row.class]}</span> : <>
+        {same && row.refused_alone ? null : same || (!lead && row.class === "same") ? <span className="text-fg-faint">Same</span> : !lead ? <span className="text-fg-muted">{STAGE[row.stage ?? "decision"]} {KIND[row.class]}</span> : <>
           <span className="whitespace-nowrap"><Dot tone={suspect ? "bg-fail" : follows ? "bg-fg-muted" : "bg-misses"} />
           <span className={suspect ? "text-fail-fg" : follows ? "text-fg-muted" : "text-misses-fg"}>{differs(g)}</span></span>
           {row.class === "quantity" && <>{" "}<span className="whitespace-nowrap text-fg-muted">{fixed(row.run?.fill?.qty ?? row.run?.qty, p.size) ?? MISSING} vs {fixed(row.replay?.fill?.qty ?? row.replay?.qty, p.size) ?? MISSING}</span></>}
@@ -96,6 +96,7 @@ function Row({ g, row, i, only, p }: { g: Group; row: OrderRow; i: number; only:
           {!!g.evidence?.unknown_bars && <>{" "}<span className="whitespace-nowrap text-fg-muted">· {plural(g.evidence.unknown_bars, "bar")} with no Binance send time, reason unknown</span></>}
           {!!g.evidence?.side_down_bars && <>{" "}<span className="whitespace-nowrap text-fg-muted">· {plural(g.evidence.side_down_bars, "bar")} with no Binance send time: send-time stream {g.evidence.side_down_reasons.map((r) => SIDE_DOWN[r] ?? r).join(", ")}</span></>}
         </>}
+        {row.refused_alone && <>{" "}<span className="whitespace-nowrap text-misses-fg">Refused on one side</span></>}
       </td>
     </tr>
   );
@@ -184,7 +185,8 @@ export function Compare({ r, run, only, digits }: {
   );
   // Newest first, what differs above what is the same.
   const mine = (only ? groups.filter((g) => symbolOf(g.instrument) === only) : groups).slice().reverse();
-  const differ = mine.filter((g) => g.class !== "same"), same = mine.filter((g) => g.class === "same");
+  const refused = (g: Group) => g.orders.some((o) => o.refused_alone);
+  const differ = mine.filter((g) => g.class !== "same" || refused(g)), same = mine.filter((g) => g.class === "same" && !refused(g));
   const count = (k: Group["class"]) => mine.filter((g) => g.class === k).length;
   const suspects = mine.filter((g) => g.look_ahead_suspect).length;
   const following = mine.filter((g) => g.cause === "consequence").length;
@@ -198,6 +200,7 @@ export function Compare({ r, run, only, digits }: {
           <Count key="differ" n={count("differs")} one="differs" many="differ" tone="text-misses-fg" />,
           <Count key="paper" n={count("run_only")} one="only on paper" many="only on paper" tone="text-misses-fg" />,
           <Count key="replay" n={count("replay_only")} one="only in the replay" many="only in the replay" tone="text-misses-fg" />,
+          ...(mine.some(refused) ? [<Count key="refused" n={mine.filter(refused).length} one="with an order refused on one side" many="with an order refused on one side" tone="text-misses-fg" />] : []),
           <Count key="suspects" n={suspects} one="look-ahead suspect" tone="text-fail-fg" />,
           ...(following ? [<span key="following" className="text-fg-faint">{following} after an earlier difference</span>] : []),
           <span key="bars">{barCounts}</span>,

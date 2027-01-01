@@ -576,6 +576,30 @@ class Attribution(unittest.TestCase):
         for contract, cause in ((BTC, "entry_gate"), ("ETHUSDT-PERP.BINANCE", "unexplained")):
             self.assertEqual(self.replay_only(gate={"unsent": [(contract, close_of(5))]})["cause"], cause)
 
+    def test_an_unfilled_order_refused_on_one_side_alone_is_a_divergence_and_explains_nothing(self):
+        """#6909: a stop refused in Paper and open in the replay read as the same, and the check before a Live start took it."""
+        def ended(name, kind, minute=1):
+            return [*bracket(name, close_of(minute), close_of(minute), name),
+                    *([{"type": kind, "client_order_id": f"{name}-S", "instrument_id": BTC, "ts_event": close_of(minute)}] if kind else [])]
+        for run, replay, refused in (("OrderRejected", None, True), ("OrderDenied", "OrderCanceled", True), (None, "OrderRejected", True),
+                                     ("OrderCanceled", None, False), ("OrderExpired", "OrderCanceled", False), ("OrderRejected", "OrderDenied", False)):
+            with self.subTest(run=run, replay=replay):
+                found = compared(ended("p", run), ended("r", replay))
+                self.assertEqual((found["groups"][0]["class"], rerun.divergence(found) is not None), ("same", refused))
+        # A later trade the run alone made has no cause still, and a refused stop after an explained difference is still one.
+        found = compared([*ended("p", "OrderRejected"), *bracket("q", close_of(5), close_of(5), "q")], ended("r", None))
+        self.assertEqual([group.get("cause") for group in found["groups"]], [None, "unexplained"])
+        late = [*bracket("o", close_of(1), close_of(4), "o"), *ended("p", "OrderRejected", 6)]
+        found = compared(late, [*bracket("s", close_of(1), close_of(1), "s"), *ended("r", None, 6)], gate={"released": ["o-E"]})
+        self.assertEqual(found["groups"][0]["cause"], "entry_gate")
+        self.assertIn("refused", rerun.divergence(found))
+        # An entry its gate denied is none.
+        entry = bracket("p", close_of(1), close_of(1), "P")[:1]
+        denied = [*entry, {"type": "OrderDenied", "client_order_id": "p-E", "instrument_id": BTC, "ts_event": close_of(1)}]
+        for gate, refused in (*(({kind: ["p-E"]}, False) for kind in ("denied", "withdrawn", "withheld")), ({"missing": ["p-E"], "klines": []}, False), ({}, True)):
+            found = compared(denied, [{**entry[0], "client_order_id": "r-E"}], gate=gate)
+            self.assertEqual(rerun.divergence(found) is not None, refused)
+
     def test_funding_papers_account_did_not_book_explains_a_later_entrys_size_in_its_direction(self):
         """#3717: the Sandbox books no settlement, a replay books each, so an equity-sized entry after a cost is larger
         on Paper's side (a 1 bps settlement of a 100 ETH long at 2500: 4 steps of 0.001 at 0.4 x equity)."""
