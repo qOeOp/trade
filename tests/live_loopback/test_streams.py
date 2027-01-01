@@ -22,6 +22,19 @@ class UserStreamTests(unittest.TestCase):
             self.assertEqual(run.wait_exit(), 0)
             self.assertEqual(run.events()[-1]["event"], "clean_stop")
 
+    def test_a_lost_connection_the_runner_fails_to_take_up_ends_the_run(self):
+        """#6934: Nautilus logs the exception and goes on, and entries stayed open over the lost connection."""
+        with Loopback() as run:
+            run.start(fail="engine.live_lifecycle:Observer._socket_state")
+            run.enter()
+            (run.root / "fail").touch()
+            run.venue.drop_user_streams()
+            self.assertEqual(run.wait_exit(), 1)
+            self.assertEqual([row["failure_type"] for row in run.named("unresolved") if row.get("reason") == "observer_failure"],
+                             ["RuntimeError"])
+            self.assertEqual([row["reason"] for row in run.named("stopping")], ["observer_failure"])
+            self.assertEqual(len(run.venue.open_algos()), 1)  # the position's stop stays at Binance
+
 
 class DuplicateKlineTests(unittest.TestCase):
     def test_a_closed_kline_pushed_twice_reaches_the_source_once(self):

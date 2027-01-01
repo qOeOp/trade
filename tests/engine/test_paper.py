@@ -26,7 +26,7 @@ from nautilus_trader.model import (BarType, CustomData, FundingRateUpdate, Instr
 from nautilus_trader.trading import Strategy
 
 from engine import (flow, history, klines, order_rules, paper, paper_journal, paper_recorder,
-                    paper_session, paper_source, protection, realtime, warmup_read, warmup_venue)
+                    paper_session, paper_source, protection, realtime, strategy as strategy_runtime, warmup_read, warmup_venue)
 from engine.paper_account import PaperAccount
 from engine.paper_redis import CacheUnavailable
 from engine.cadence import Cadence
@@ -652,6 +652,52 @@ class CacheLivenessTests(unittest.TestCase):
         health.assert_not_called()
         self.assertEqual(paper_journal.STOP_REASON, ["STOP_FILE"])
         self.assertEqual([call.args[0] for call in journal.call_args_list], ["stop_requested"])
+
+
+class RecorderGuardTests(unittest.TestCase):
+    """#6934: an exception out of the recorder's own callback was logged by Nautilus alone, and the run went on."""
+
+    def setUp(self):
+        for value in (paper_journal.STOP, paper_journal.STOP_REASON, strategy_runtime.FAILURES, strategy_runtime._SIGNATURES):
+            self.addCleanup(value.clear)
+        self.enterContext(mock.patch.object(paper_journal, "SESSION", SimpleNamespace(
+            callback=nullcontext, saved=None, supported=False, holding=False)))
+        self.recorder = paper_recorder.Recorder(paper_recorder.RecorderConfig([str(IID)], {}))
+        self.recorder.handle = self.handle = mock.Mock()
+
+    def test_every_data_callback_leaves_a_receipt_and_asks_for_the_stop(self):
+        names = [name for name in vars(paper_recorder.Recorder) if name.startswith("on_") and name not in ("on_start", "on_stop_timer")]
+        self.assertEqual(len(names), 6)
+        for name in names:
+            with self.subTest(name):
+                paper_journal.STOP.clear()
+                paper_journal.STOP_REASON.clear()
+                strategy_runtime.clear_failures()
+                getattr(self.recorder, name)(None)  # no event: its body raises
+                self.assertEqual(paper_journal.STOP_REASON, ["PAPER_RECORDER_FAILED"])
+                self.assertEqual([receipt["stage"] for receipt in strategy_runtime.FAILURES], [f"recorder:{name}"])
+        self.handle.stop.assert_not_called()  # the timer runs the stop sequence
+
+    def test_a_stop_sequence_that_fails_cancels_first_and_stops_the_node_once_the_cancels_had_their_time(self):
+        now = [100.0]
+        with mock.patch.object(paper_journal, "flush", side_effect=RuntimeError("boom")), \
+                mock.patch.object(paper_recorder.time, "monotonic", lambda: now[0]), \
+                mock.patch.object(paper_recorder.Recorder, "cache", mock.Mock(positions_open=list, orders_open=list, orders=list)), \
+                mock.patch.object(paper_journal, "journal") as journal, mock.patch.object(self.recorder, "_cancel_all") as cancel:
+            self.recorder.on_stop_timer(None)
+            cancel.assert_not_called()  # the stop is asked for; the next tick runs it
+            self.recorder.on_stop_timer(None)
+            cancel.assert_called_once_with()
+            self.assertEqual(journal.call_args.args, ("stop_requested",))
+            now[0] += paper_recorder.STOP_CANCEL_SECONDS - 1
+            self.recorder.on_stop_timer(None)
+            self.handle.stop.assert_not_called()
+            now[0] += 1
+            self.recorder.on_stop_timer(None)
+            self.recorder.on_stop_timer(None)
+            cancel.assert_called_once_with()
+        self.handle.stop.assert_called_once_with()
+        self.assertEqual(paper_journal.STOP_REASON, ["PAPER_RECORDER_FAILED"])
 
 
 class RenewalTests(unittest.TestCase):

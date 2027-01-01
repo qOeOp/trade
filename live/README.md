@@ -455,7 +455,7 @@ stops and fails the run too, without such a row.
 | `persistence_failure` | yes | Redis exited, refused a write or did not answer for 30 seconds |
 | `venue_disconnected` | yes | the connection was lost before the start was verified; closes nothing |
 | `connected_account_unverified` | yes | the account could not be verified at the start; closes nothing |
-| `observer_failure` | yes | the runner's own check failed; closes nothing |
+| `observer_failure` | yes | the runner's own check failed, or it could not take up a lost or restored connection; closes nothing |
 
 ## Restarts
 

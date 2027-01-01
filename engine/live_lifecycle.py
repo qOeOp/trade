@@ -168,6 +168,17 @@ class Observer(Strategy):
         self.unsubscribe_socket_state(client_id=ClientId("BINANCE"))
 
     def on_socket_state(self, event):
+        # Nautilus would log an exception and go on, with entries open over a lost connection (#6934). A stop under way goes on:
+        # it admits no entry, and ending the node would leave its closes undone.
+        try:
+            self._socket_state(event)
+        except Exception as exc:
+            if self.session.stopping:
+                print(f"socket state not taken up: {type(exc).__name__}", file=sys.stderr)
+            else:
+                self._failed(exc)
+
+    def _socket_state(self, event):
         session = self.session
         session.event("socket_state", strict=False, client_id=str(event.client_id),
                       endpoint=str(event.endpoint), state=str(event.state))
@@ -180,6 +191,7 @@ class Observer(Strategy):
             live_connection.on_socket_state(session, event)
 
     def on_mark_price(self, update):
+        # Not guarded as on_socket_state is: one failure loses a chart row, and lasting ones end the run by mark_missing, which closes.
         symbol = symbol_of(update.instrument_id)
         minute = update.ts_event // MINUTE_NS
         if self.minute is None or minute > self.minute:
@@ -197,14 +209,17 @@ class Observer(Strategy):
             self.session.evidence.flush()
             self.observe()
         except Exception as exc:
-            # It closes nothing: the ending event first, as in Session.lose_connection.
-            self.session.event("unresolved", failure_type=type(exc).__name__, reason="observer_failure", strict=False)
-            self.session.begin_stop("observer_failure")
-            # No retry of an ambiguous closing request; retain any venue protection and custody.
-            try:
-                self.session.cancel_entries("observer_failure")
-            finally:
-                self.session.node.handle().stop()
+            self._failed(exc)
+
+    def _failed(self, exc: Exception) -> None:
+        """A check of the runner's own failed. It closes nothing: the ending event first, as in Session.lose_connection."""
+        self.session.event("unresolved", failure_type=type(exc).__name__, reason="observer_failure", strict=False)
+        self.session.begin_stop("observer_failure")
+        # No retry of an ambiguous closing request; retain any venue protection and custody.
+        try:
+            self.session.cancel_entries("observer_failure")
+        finally:
+            self.session.node.handle().stop()
 
     def observe(self):
         session = self.session

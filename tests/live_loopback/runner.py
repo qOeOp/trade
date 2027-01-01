@@ -1,8 +1,8 @@
 """The product's Live runner (engine.live.main) with the Binance origins of one environment pointed at the loopback fake
 venue.
 
-`python -m tests.live_loopback.runner --http ORIGIN --ws ORIGIN --environment ENV [--memory-cache] [--spend PATH] [--clock CLOCK] --
-<engine.live arguments>`
+`python -m tests.live_loopback.runner --http ORIGIN --ws ORIGIN --environment ENV [--memory-cache] [--spend PATH] [--clock CLOCK]
+[--fail METHOD PATH] -- <engine.live arguments>`
 
 Only destinations change, and only ENV's: Nautilus's Binance data and execution clients built for ENV's native
 environment get the fake's `base_url_http` and `base_url_ws`, and ENV's hosts in engine.live_venue.VENUES (the account
@@ -12,7 +12,8 @@ environment's hosts all point at a closed port, so a run that reached for them c
 host has none: Nautilus keeps its cache in memory and the health probe always passes, so a test with it says nothing
 about persistence. `--spend PATH`: once PATH exists, the process spends a warm-up's half of Binance's minute
 (engine.rest_pace) on klines reads it never sends, then writes PATH.spent. `--clock`: the test's
-clock (tests.live_loopback.clock), which this process must run on too. Orders, fills, reconciliation, risk and every
+clock (tests.live_loopback.clock), which this process must run on too. `--fail METHOD PATH`: once PATH exists, the product's
+METHOD (module:Class.method) raises. Orders, fills, reconciliation, risk and every
 product check run unchanged.
 """
 
@@ -132,6 +133,21 @@ def spend_when(path: Path, http: str) -> None:
     path.with_name(path.name + ".spent").touch()
 
 
+def failing(method: str, path: str):
+    """The patch of `--fail`."""
+    import importlib
+    module, _, name = method.partition(":")
+    owner, _, name = name.partition(".")
+    holder = getattr(importlib.import_module(module), owner)
+    native = getattr(holder, name)
+
+    def called(*args, **kwargs):
+        if os.path.exists(path):
+            raise RuntimeError(f"injected in {name}")
+        return native(*args, **kwargs)
+    return mock.patch.object(holder, name, called)
+
+
 def main(argv: list[str]) -> int:
     end_with_the_test()
     parser = argparse.ArgumentParser()
@@ -142,6 +158,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--spend", type=Path)
     parser.add_argument("--clock", default="")
     parser.add_argument("--compare-seconds", type=int, help="between the periodic account comparisons; the product's if left out")
+    parser.add_argument("--fail", nargs=2)
     parser.add_argument("rest", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     socket.setdefaulttimeout(None)
@@ -152,6 +169,8 @@ def main(argv: list[str]) -> int:
         threading.Thread(target=spend_when, args=(args.spend, args.http), name="loopback-spend", daemon=True).start()
     if args.compare_seconds is not None:
         applied.append(mock.patch("engine.live_connection.PERIODIC_SECONDS", args.compare_seconds))
+    if args.fail:
+        applied.append(failing(*args.fail))
     for patch in applied:
         patch.start()
     execute = live.execute

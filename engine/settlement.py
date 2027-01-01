@@ -18,6 +18,7 @@ waits for the end (STOP_CANCEL_SECONDS at most) and a run killed there is not re
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from contextlib import suppress
 from dataclasses import dataclass, field
 import functools
 from http.client import HTTPException
@@ -142,8 +143,9 @@ def publish(port: int, instrument, trade: dict, now: int) -> None:
     for topic, kind, message in ((trades, "TradeTick", {**payload, "ts_event": now - 1, "ts_init": now - 1}),
                                  (f"data.instrument.{venue}.{symbol}", "InstrumentAny", {terms.pop("type"): terms}),
                                  (trades, "TradeTick", payload)):
-        redis_child.command(port, "XADD", STREAM, "MAXLEN", "100", "*", "topic", topic, "type", kind, "encoding", "json",
-                            "payload", json.dumps(message))
+        with suppress(OSError):  # a slow answer of the Redis child, which may have taken it: one that never comes ends at APPLY_NS
+            redis_child.command(port, "XADD", STREAM, "MAXLEN", "100", "*", "topic", topic, "type", kind, "encoding", "json",
+                                "payload", json.dumps(message))
 
 
 def close(source: Strategy, position, cache, price: Decimal, now: int) -> str:
@@ -292,9 +294,9 @@ class Settlements:
             if made.price_precision > instrument.price_precision:  # Nautilus's cache keeps the contract's own decimals
                 return self._unsettled(iid, when, f"{price} has more decimals than Nautilus takes of it")
             item.sent = price
+            item.since = now  # before the trade: `heard` knows it by this, also one whose write was answered late
             self.publish(made, {**item.found["print"], "price": price, "size":
                                 f"{Decimal(item.found['print']['size']):.{instrument.size_precision}f}"}, now)
-            item.since = now
         return None
 
     def _settled(self, iid: str, when: int, item: Closing, fills: list[str], now: int) -> None:

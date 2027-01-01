@@ -184,7 +184,7 @@ class NativeConnectionTests(unittest.TestCase):
             observer = SimpleNamespace(session=session, cache=engine.cache)
             socket = SimpleNamespace(client_id="BINANCE", endpoint="binance-futures-user-streams",
                                      state=SocketState.DISCONNECTED)
-            live_lifecycle.Observer.on_socket_state(observer, socket)
+            live_lifecycle.Observer._socket_state(observer, socket)
             advance(start)  # the source decides while the gate is closed
             self.assertFalse(session.stopping or session.failed)
             [held] = session.pending_entries
@@ -196,7 +196,7 @@ class NativeConnectionTests(unittest.TestCase):
             commands.dispatch_entry(session)
             self.assertEqual(engine.cache.orders(), [])
             socket.state = SocketState.CONNECTED
-            live_lifecycle.Observer.on_socket_state(observer, socket)
+            live_lifecycle.Observer._socket_state(observer, socket)
             session.connection.bar_since_reconnect = True
             base = reader.snapshot(["AAAUSDT"])
             for offset in (0, 31 * 10**9):
@@ -265,7 +265,7 @@ class NativeConnectionTests(unittest.TestCase):
                     if disconnected:
                         if not cancel_reaches_venue:
                             session.cancel_entries = Mock()
-                        live_lifecycle.Observer.on_socket_state(observer, socket)
+                        live_lifecycle.Observer._socket_state(observer, socket)
                         # The run goes on: the source keeps running and may still protect and reduce.
                         self.assertTrue(source.is_running())
                         session.node.handle().stop.assert_not_called()
@@ -285,7 +285,7 @@ class NativeConnectionTests(unittest.TestCase):
                             self.assertEqual(engine.cache.order(source.pending.client_order_id).status,
                                              OrderStatus.CANCELED if withdrawn else OrderStatus.FILLED)
                         socket.state = SocketState.CONNECTED
-                        live_lifecycle.Observer.on_socket_state(observer, socket)
+                        live_lifecycle.Observer._socket_state(observer, socket)
                         self.assertTrue(session.account_verified)
                         self.assertEqual(set(session.connection.closed), {"unverified"})
                         if withdrawn and gtd:
