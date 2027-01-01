@@ -611,6 +611,19 @@ class KlineEventTests(unittest.TestCase):
             mock.call.try_cut(mock.ANY)])
 
 
+class RecorderFailureTests(unittest.TestCase):
+    def test_an_exception_out_of_a_recorder_callback_leaves_a_receipt(self):
+        """#6934: Nautilus logs it and goes on, and the run sealed complete with what it lost."""
+        self.addCleanup(paper.strategy_runtime.clear_failures)
+        recorder = paper_recorder.Recorder(paper_recorder.RecorderConfig([str(IID)], {}))
+        for name, args in (("on_start", ()), ("on_stop_timer", (None,)), *((name, (None,)) for name in (
+                "on_socket_state", "on_instrument_status", "on_bar", "on_mark_price", "on_funding_rate", "on_trade"))):
+            paper.strategy_runtime.clear_failures()
+            with self.subTest(name), mock.patch.object(paper_journal, "SESSION", None), self.assertRaises(Exception):  # noqa: B017
+                getattr(recorder, name)(*args)
+            self.assertEqual([item["stage"] for item in paper.strategy_runtime.FAILURES], [f"recorder:{name}"])
+
+
 class CacheLivenessTests(unittest.TestCase):
     """The native cache child is watched every second: a dead one ends the run with a reason, as a refused one."""
 

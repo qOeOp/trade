@@ -247,6 +247,21 @@ class LiveEvidenceTests(unittest.TestCase):
                           {"kind": "kline_socket", "state": "down", "at_ns": 61_000_000_000, "reason": "closed"}])
         self.assertEqual(observer.observe.call_count, 2)
 
+    def test_an_exception_out_of_the_observers_start_or_a_socket_event_ends_the_run(self):
+        """#6934: Nautilus logs it and goes on."""
+        for name, broken in (("on_start", "engine.live_lifecycle.record_missed"),
+                             ("on_socket_state", "engine.live_connection.on_socket_state")):
+            session, _ = self.session()
+            session.node, session.account_verified = Mock(), True
+            observer = live_lifecycle.Observer(session)
+            args = () if name == "on_start" else (SimpleNamespace(client_id="BINANCE", endpoint="e", state="s"),)
+            with self.subTest(name), patch(broken, side_effect=RuntimeError("broken")), \
+                    patch.object(session, "cancel_entries") as cancelled, patch.object(session, "begin_stop") as stopped:
+                getattr(observer, name)(*args)
+                stopped.assert_called_once_with("observer_failure")
+                cancelled.assert_called_once_with("observer_failure")
+                session.node.handle().stop.assert_called_once()
+
     def test_live_warms_its_source_at_t_from_binance_klines_before_on_start(self):
         def klines(instrument_id, period, first_open, end, precisions, proxy_url, get=None, base=None):
             step = warmup.period_ns(period)

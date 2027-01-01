@@ -1,0 +1,3 @@
+- Fixed — Paper: an unexpected error in the runner's own recording leaves a record under `runtime_failures`, as one in the strategy does, so the run is not sealed complete; before, only Nautilus's log had it (#6934).
+- Fixed — Live: an unexpected error while the observer starts or takes a connection event ends the run (`observer_failure`: no position is closed, and its protection stays); before, the run went on without that step (#6934).
+- Fixed — Release: a host without Live's market or passphrase directory is named as the reason a version waits, instead of counting as a busy Live, and a version that waits for a busy Live sends its one notice too (#6984).

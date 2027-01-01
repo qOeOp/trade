@@ -374,3 +374,8 @@ class Recorder(DataActor):
         else:
             OrderRules.cancel_all_orders(cast(Any, strategy), InstrumentId.from_str(iid))
 
+
+# An exception out of one counts as a source's does: it fails the run's result (boundary.receipted; #6934).
+for _name in ("on_start", "on_socket_state", "on_instrument_status", "on_bar", "on_mark_price", "on_funding_rate", "on_trade",
+              "on_stop_timer"):
+    setattr(Recorder, _name, boundary.receipted(f"recorder:{_name}", getattr(Recorder, _name)))

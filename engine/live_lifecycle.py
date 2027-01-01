@@ -128,6 +128,12 @@ class Observer(Strategy):
         self.minute: int | None = None  # the minute of the latest mark price, on the venue's clock
 
     def on_start(self):
+        try:
+            self._start()
+        except Exception as exc:  # Nautilus would log it and go on (#6934): a run whose timer may never have been set
+            self._failed(exc)
+
+    def _start(self):
         self.session.started = time.monotonic()
         record_missed(self.session, self.cache)  # before any instance runs: it is registered first
         self.subscribe_socket_state(client_id=ClientId("BINANCE"), priority=100)
@@ -155,6 +161,12 @@ class Observer(Strategy):
         self.unsubscribe_socket_state(client_id=ClientId("BINANCE"))
 
     def on_socket_state(self, event):
+        try:
+            self._socket_state(event)
+        except Exception as exc:  # a disconnect not taken would leave entries open (#6934)
+            self._failed(exc)
+
+    def _socket_state(self, event):
         session = self.session
         session.event("socket_state", strict=False, client_id=str(event.client_id),
                       endpoint=str(event.endpoint), state=str(event.state))
@@ -184,14 +196,17 @@ class Observer(Strategy):
             self.session.evidence.flush()
             self.observe()
         except Exception as exc:
-            # It closes nothing: the ending event first, as in Session.lose_connection.
-            self.session.event("unresolved", failure_type=type(exc).__name__, reason="observer_failure", strict=False)
-            self.session.begin_stop("observer_failure")
-            # No retry of an ambiguous closing request; retain any venue protection and custody.
-            try:
-                self.session.cancel_entries("observer_failure")
-            finally:
-                self.session.node.handle().stop()
+            self._failed(exc)
+
+    def _failed(self, exc: Exception) -> None:
+        # It closes nothing: the ending event first, as in Session.lose_connection.
+        self.session.event("unresolved", failure_type=type(exc).__name__, reason="observer_failure", strict=False)
+        self.session.begin_stop("observer_failure")
+        # No retry of an ambiguous closing request; retain any venue protection and custody.
+        try:
+            self.session.cancel_entries("observer_failure")
+        finally:
+            self.session.node.handle().stop()
 
     def observe(self):
         session = self.session

@@ -219,8 +219,8 @@ class Release:
             except AccountLockBusy:
                 print("A Live operation holds the account lock; keeping the current Web/control pair", flush=True)
                 return None
-            except LiveBusy as busy:
-                print(f"{busy}; the release waits until Live is idle", flush=True)
+            except (LiveBusy, HostCondition) as condition:
+                self.wait(sha, condition)
                 return None
         image = target["image"]
         paper = self.paper()
@@ -251,10 +251,7 @@ class Release:
                 held()
                 self.github.ensure(target)
                 self.journal(candidate, previous)
-        except LiveBusy as busy:
-            print(f"{busy}; the next tick asks again", flush=True)  # it became busy since the owner was asked
-            return None
-        except HostCondition as condition:
+        except (LiveBusy, HostCondition) as condition:  # Live became busy since the owner was asked
             self.wait(sha, condition)
             return None
         return candidate, previous, protected, paper, paper_plan
