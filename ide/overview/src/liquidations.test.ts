@@ -72,6 +72,15 @@ test("the record keeps each liquidation once for 24 hours and adds them up by co
   assert.deepEqual(Object.fromEntries(record.byCoin().get("BTC")!), { Bybit: { long: 5, short: 0 } });
 });
 
+test("a liquidation stamped later than now counts from now and expires a day later (#6960)", () => {
+  let now = 1793602534217;
+  const record = new Liquidations(() => now);
+  record.add([{ venue: "OKX", market: "BTC-USDT-SWAP", coin: "BTC", side: "long", usd: 9, at: now * 1000, key: "microseconds" }]);
+  assert.equal(record.byCoin().get("BTC")!.get("OKX")!.long, 9);
+  now += 24 * HOUR + 1;
+  assert.equal(record.byCoin().size, 0);
+});
+
 test("expiry keeps what the full rebuild kept, for out-of-order arrivals, and costs what it expires", () => {
   const DAY = 24 * HOUR;
   let now = 2 * DAY, seed = 7;

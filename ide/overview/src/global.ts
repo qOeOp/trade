@@ -13,10 +13,11 @@ export const EMPTY: Global = { marketCap: null, marketCapChange24h: null, btcSha
                                coinbasePremium: null, koreaPremium: null, options: null, dvol: null, altseason: null };
 
 /** CoinGecko `GET /global`. */
-export function cap(body: { data?: Record<string, unknown> }): Pick<Global, "marketCap" | "marketCapChange24h" | "btcShare"> {
+export function cap(body: { data?: Record<string, unknown> }): Pick<Global, "marketCap" | "marketCapChange24h" | "btcShare"> | null {
   const d = body.data ?? {};
   const pick = (v: unknown, key: string) => (v && typeof v === "object" ? num((v as Record<string, unknown>)[key]) : null);
-  return { marketCap: pick(d.total_market_cap, "usd"), marketCapChange24h: num(d.market_cap_change_percentage_24h_usd), btcShare: pick(d.market_cap_percentage, "btc") };
+  const marketCap = pick(d.total_market_cap, "usd");
+  return marketCap === null ? null : { marketCap, marketCapChange24h: num(d.market_cap_change_percentage_24h_usd), btcShare: pick(d.market_cap_percentage, "btc") };
 }
 
 /** alternative.me `GET /fng/?limit=1`. */
