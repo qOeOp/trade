@@ -503,9 +503,11 @@ jobs:
           # its base, as runtime-image.yml does for a pull request, otherwise the branch's current replay image. A
           # commit that changes only the execution image's inputs builds no replay image to wait for.
           # A new branch's first push has no commit before it.
-          case "$EVENT:$BEFORE" in pull_request:*) base="$PR_BASE";; push:*[1-9a-f]*) base="$BEFORE";; *) base="$(git rev-parse HEAD^1)";; esac
-          CI_EVENT_NAME=pull_request CI_BASE_SHA="$base" GITHUB_OUTPUT="$RUNNER_TEMP/runtime" \
-            python3 .github/scripts/replay-changed.py
+          if [ -z "$PAIR" ]; then
+            case "$EVENT:$BEFORE" in pull_request:*) base="$PR_BASE";; push:*[1-9a-f]*) base="$BEFORE";; *) base="$(git rev-parse HEAD^1)";; esac
+            CI_EVENT_NAME=pull_request CI_BASE_SHA="$base" GITHUB_OUTPUT="$RUNNER_TEMP/runtime" \
+              python3 .github/scripts/replay-changed.py
+          fi
           if [ -z "$PAIR" ] && grep -qx 'changed=true' "$RUNNER_TEMP/runtime"; then
             tag="$registry/trade-runtime:sha-$revision-amd64"
             for _ in $(seq 80); do docker buildx imagetools inspect "$tag" >/dev/null 2>&1 && break; sleep 30; done
