@@ -1,0 +1,1 @@
+- Changed — reports: `research history` without `--holdout` no longer computes the multiple-testing reading it leaves out (about a third of its time), a closed line's trials are counted once, and `--account` lists the account rows already read instead of reading the file again (#6973, #6974)

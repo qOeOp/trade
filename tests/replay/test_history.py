@@ -862,6 +862,9 @@ class HistoryRunTests(unittest.TestCase):
             shown, whole = (research_commands.research_history(SimpleNamespace(
                 market=None, at=None, line=line, holdout=holdout))["lines"][0] for holdout in (False, True))
         self.assertEqual(whole, read)
+        with patch.object(testing, "multiple_testing", side_effect=AssertionError("read, then dropped (#6974)")):
+            unread = report_history.research_history(world.profile, lambda: world.market, line=line, gated=False)
+        self.assertEqual(report_history.without_holdout(unread)["lines"], [shown])
         self.assertCountEqual([cell["kind"] for cell in shown["rows"][0]["cells"]], ["veto", "control"],
                               "another line of the quarter holds the rest out; the two replay side by side, "
                               "so either may be recorded first")
