@@ -23,6 +23,10 @@ class BrakeTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
+        # A limit another test of this process was answered would hold the sooner read (#6929).
+        limits = mock.patch.multiple(binance_ban, _ends={}, _bans={}, _limited={})
+        limits.start()
+        self.addCleanup(limits.stop)
         self.output = Path(self.temp.name)
         self.snapshot, _ = fixture()
         self.session = live.Session(manifest(self.snapshot["credential_binding"]), self.output, "run",
