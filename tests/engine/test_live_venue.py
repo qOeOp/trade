@@ -489,7 +489,7 @@ class ReadOnlyVenueTest(unittest.TestCase):
 
 
 class ReadWeightTest(unittest.TestCase):
-    """Account reads weigh what Binance counts (#4225) and wait for 1 800 of its 2 400 a minute, beside the warm-up's half; an
+    """Account reads weigh what Binance counts (#4225) and wait for 1 680 of its 2 400 a minute, beside the warm-up's half; an
     observation weighs the same for any number of contracts, so pacing never holds it past its 30 s (#4682)."""
 
     SYMBOLS = [f"C{number}USDT" for number in range(100)]
@@ -565,11 +565,11 @@ class ReadWeightTest(unittest.TestCase):
         for _ in range(12):  # twelve entries on one bar close (#4682), each with its own account read, unpaced
             self.assertNotIn("commission", self.observe(client, symbols)["symbols"][symbols[0]])
         self.assertEqual(self.now, 0)
-        for _ in range(30):  # past 1 800 a minute the reads wait (their 30 s counts the wait: #4682's leftover case)
+        for _ in range(30):  # past 1 680 a minute the reads wait (their 30 s counts the wait: #4682's leftover case)
             client.snapshot(symbols)
         heaviest = max(sum(weight for at, _, weight in self.sent if begin <= at < begin + 60)
                        for begin, _, _ in self.sent)
-        self.assertLessEqual(heaviest, 1800)  # Binance's 2 400 per IP, without Nautilus's own reads (#6596)
+        self.assertLessEqual(heaviest, 1680)  # Binance's 2 400 per IP, without Nautilus's own reads (#6596)
         self.assertGreaterEqual(self.now, 60)  # the burst was spread, not sent at once
         self.assertNotIn("/fapi/v1/commissionRate", [path for _, path, _ in self.sent])
 
