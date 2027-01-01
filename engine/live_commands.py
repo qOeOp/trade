@@ -7,7 +7,7 @@ from typing import Any, TYPE_CHECKING
 from collections.abc import Callable
 from nautilus_trader.model import OrderStatus, TimeInForce
 from nautilus_trader.trading import Strategy
-from engine import live_connection, live_held, live_observation, live_settlement, unsent
+from engine import live_connection, live_held, live_observation, live_settlement, live_terms, unsent
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_venue import require_admission, require_account_mode, require_clock, require_flat
 from engine.order_rules import ENTRY_EQUITY_MULTIPLE, exposure, native_cache
@@ -41,9 +41,11 @@ def verify_connected_account(session: Session, snapshot: dict) -> None:
     elif session.mode == "run":
         # A contract not TRADING closes entries on it alone (engine.live_connection.contract); the others are admitted.
         live_connection.contract(session, snapshot)
-        require_admission(snapshot, session.manifest, session.brake.budget,
-                          symbols=[symbol for symbol in session.manifest["symbols"]
-                                   if symbol not in session.connection.halted])
+        symbols = [symbol for symbol in session.manifest["symbols"] if symbol not in session.connection.halted]
+        # A start again trades on the terms it loaded, which Binance may have changed since the run was armed (#6931).
+        terms = None if session.armed_ns is None else live_terms.terms(session, snapshot, symbols)
+        require_admission(snapshot, session.manifest, session.brake.budget, terms=terms,
+                          symbols=[symbol for symbol in symbols if symbol not in session.connection.changed])
     else:
         require_account_mode(snapshot, session.manifest)
     session.event({"run": "started", "reconcile": "reconciled", "held": "held", "finish": "held"}[session.mode], mode=session.mode,
@@ -215,7 +217,12 @@ def dispatch_entry(session: Session) -> None:
             return  # its contract is not TRADING (denied natively) or another is again (held)
         if pending not in session.pending_entries:
             return  # a source cancelled it while it handled such a denial
-        equity = require_admission(snapshot, session.manifest, session.brake.budget, flat=False, symbols=[symbol])
+        # Of every entry waiting, the first one's contract last: all are denied on this read, and only one more starts.
+        terms = live_terms.terms(session, snapshot,
+                                 [*dict.fromkeys(symbol_of(item.order.instrument_id) for item in session.pending_entries)][::-1])
+        if pending not in session.pending_entries:
+            return  # Binance changed its contract's terms: denied natively
+        equity = require_admission(snapshot, session.manifest, session.brake.budget, flat=False, symbols=[symbol], terms=terms)
         require_entry(session, pending.order)
         if session.persistence_late:
             return  # found late by this check: the entry waits and reads the account again (engine.live_connection)

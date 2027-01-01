@@ -74,6 +74,7 @@ class Connection:
     connected: dict[str, float] = field(default_factory=dict)  # socket -> when it (re)connected
     closed: dict[str, float] = field(default_factory=dict)  # entry gate: reason -> since
     halted: dict[str, float] = field(default_factory=dict)  # contract not TRADING -> since: its entries are denied
+    changed: dict[str, str] = field(default_factory=dict)  # contract -> how Binance changed its terms since this start loaded it (live_terms)
     observation: Any = None  # engine.live_observation.AccountObservation for a comparison
     agreed: int | None = None  # the monotonic_ns of the current check's first agreeing comparison
     suspect: bool = False  # a periodic comparison disagreed; the next one comes soon

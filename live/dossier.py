@@ -120,7 +120,7 @@ def replay_evidence(research: db.LedgerProfile, research_at: str, source_sha256:
 
 def market_terms(market_root: Path, symbols: list[str]) -> dict:
     """The market's latest market day and each contract's terms there, which the runner compares with exchangeInfo
-    before each entry (TERMS_CHANGED)."""
+    at the first start (TERMS_CHANGED)."""
     from market import files, instrument
     try:
         opened = files.open_market({"root": str(market_root)}, "reader")

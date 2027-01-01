@@ -289,6 +289,17 @@ class LiveViewTests(LiveViewFixture):
         self.native("entries_opened", reasons=["bars_missing"])
         self.assertEqual([row["event"] for row in self.gate()["gate"]], ["entries_opened", "entries_closed", "entries_opened"])
 
+    def test_a_contract_whose_terms_changed_closes_no_entries_of_the_run_and_is_told_with_both_values(self):
+        """#6931"""
+        from live import notify
+        changes = "price_increment: loaded 0.10, exchange 0.01; min_notional: loaded 50, exchange 1E+2"
+        self.native("entries_closed", reason="contract_status", symbol="ETHUSDT", status="TERMS_CHANGED", detail=changes)
+        self.native("entry_denied", detail="entry_terms_changed")
+        run = views.run_view(self.root, self.run_id)
+        self.assertEqual([(row["reasons"], row["symbol"], row["detail"]) for row in run["gate"]], [([], "ETHUSDT", changes)])
+        [(_, told)] = notify._gate_messages(run, "run")
+        self.assertIn(f"of ETHUSDT ({changes})", told)
+
     def test_the_entry_gate_shows_known_reasons_only(self):
         self.native("entries_closed", reason="disconnected", socket="BINANCE wss://fstream.binance.com/ws")
         self.native("entries_checking", reasons=["unverified"])
