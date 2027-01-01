@@ -77,13 +77,14 @@ def cut(run, seconds: float, symbols=SYMBOLS, first=FIRST) -> dict:
 
 class CutBatchTests(unittest.TestCase):
     def test_a_lost_connection_leaves_no_more_than_one_group_without_a_stop_and_sends_nothing_twice(self):
-        """7 seconds: the stops that never arrived are missed once Binance is heard again, and the run ends with everything closed."""
+        """7 seconds: the stops that never arrived are missed once Binance is heard again, and the run ends with everything closed;
+        proven not to be there, they leave nothing to reconcile (#6771)."""
         with Loopback(wallet="5000", symbols=SYMBOLS) as run:
             run.start()
             run.ready()
             found = cut(run, 7)
         self.assertEqual((found["filled_at_cut"], found["stops_at_cut"], found["most_bare"]), (1 + GROUP, 1, GROUP), found)
-        self.assertEqual((found["stopping"], found["exit"], found["left"]), (["protection_missing"], 1, [0, 0, 0]), found)
+        self.assertEqual((found["stopping"], found["exit"], found["left"]), (["protection_missing"], 0, [0, 0, 0]), found)
         self.assertEqual((found["twice"], found["orders"]["BUY order"]), ([], 1 + GROUP), found)
 
     def test_a_connection_lost_for_longer_than_the_run_waits_is_told_with_no_more_than_one_group_left_without_a_stop(self):
