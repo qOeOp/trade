@@ -23,6 +23,7 @@ ENTRY_SECONDS = 9  # a group that reads twice takes 250 of the 1,800 a minute a 
 # The least a GTD entry has left when it is sent: Binance judges its own minimum when the order arrives there, and one it or
 # Nautilus's client refuses then ends the run. The second is for the way; how far this clock is behind comes off too (in_time).
 GTD_SENT_NS = GTD_MINIMUM_NS + 1_000_000_000
+UNREAD_SECONDS = 600  # a trading run's comparisons that cannot read the account are told after this long (unread)
 READ_SECONDS = 5  # what waiting for a limit's end leaves an entry's read, about 20 requests in turn
 
 
@@ -219,3 +220,20 @@ def observed_account(session, purpose: str, observation: AccountObservation | No
     if not observation.result.done():
         return None
     return observation.result.result()
+
+
+def unread(session, failed: float | None) -> None:
+    """A comparison's read failed or came without the account (now, `failed`), or showed the account (None). UNREAD_SECONDS
+    of failures are told once, and their end: nothing says meanwhile whether Binance and the run agree (#6912). A check that
+    keeps entries closed that long is told as `entries_held` alone."""
+    state = session.connection
+    if failed is None:
+        state.unread_since = None
+        if "unread" in state.notified:
+            state.notified.discard("unread")
+            session.event("account_read", strict=False)
+    elif state.unread_since is None:
+        state.unread_since = failed
+    elif failed - state.unread_since >= UNREAD_SECONDS and not state.notified & {"unread", "held"}:
+        state.notified.add("unread")
+        session.event("account_unread", strict=False, seconds=int(failed - state.unread_since))

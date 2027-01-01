@@ -956,6 +956,59 @@ class GateTests(unittest.TestCase):
                          ["held_uncovered"])
         self.assertFalse(self.session.held_flat)
 
+    def test_held_reads_that_fail_now_and_then_are_told_once_an_hour_also_without_the_account(self):
+        self.session.mode = "held"
+        empty = {**self.held(), "positions": {"code": -1000, "msg": "no account"}}  # HTTP 200
+        for failed in (LiveRefusal("LIVE_ACCOUNT_UNAVAILABLE", "HTTP 503"), empty):
+            self.session.connection = live_connection.Connection()
+            self.session.event("case", strict=False)
+            reads = [failed, failed, failed, self.held()] * 60  # two hours
+            with mock.patch.object(live_observation, "observe_account", return_value=object()), \
+                    mock.patch.object(live_observation, "observed_account", side_effect=reads):
+                for read in range(len(reads)):
+                    live_held.held_tick(self.session, Cache(), 30 * read)
+                    live_held.held_tick(self.session, Cache(), 30 * read + 1)
+            rows = [row["unreadable"] for row in self.events() if row["event"] == "held_uncovered"]
+            self.assertEqual(rows, [True, False] * 2 * sum(row["event"] == "case" for row in self.events()))
+
+    def test_an_outage_soon_after_a_told_one_is_told_once_it_lasts(self):
+        self.session.mode = "held"
+        reads = [LiveRefusal("LIVE_ACCOUNT_UNAVAILABLE", "HTTP 503")] * 3
+        reads += [self.held(), *reads * 10]
+        with mock.patch.object(live_observation, "observe_account", return_value=object()), \
+                mock.patch.object(live_observation, "observed_account", side_effect=reads):
+            for read in range(len(reads)):
+                live_held.held_tick(self.session, Cache(), 30 * read)
+                live_held.held_tick(self.session, Cache(), 30 * read + 1)
+        self.assertEqual([row["unreadable"] for row in self.events() if row["event"] == "held_uncovered"], [True, False, True])
+
+    def test_comparisons_that_cannot_be_read_for_ten_minutes_are_told_once_and_their_end(self):
+        failed, state = LiveRefusal("LIVE_ACCOUNT_UNAVAILABLE", "HTTP 503"), self.session.connection
+        for now in range(0, 1501, 300):
+            state.observation = object()
+            with mock.patch.object(live_observation, "observed_account", side_effect=failed):
+                live_connection.tick(self.session, SimpleNamespace(cache=Cache()), now)
+        self.assertIsNone(live_observation.unread(self.session, None))
+        live_observation.unread(self.session, None)
+        self.assertEqual([(row["event"], row.get("seconds")) for row in self.events() if row["event"].startswith("account_")],
+                         [("account_unread", 600), ("account_read", None)])
+
+    def test_held_reads_that_keep_failing_are_told_once_and_what_the_next_good_one_shows_once_more(self):
+        """#6912: two hours of failed reads left no row, no notice."""
+        self.session.mode = "held"
+        failed = LiveRefusal("LIVE_ACCOUNT_UNAVAILABLE", "HTTP 503")
+        reads = [self.held(), failed, failed, self.held(), *[failed] * 9, self.held(), self.held()]
+        with mock.patch.object(live_observation, "observe_account", return_value=object()), \
+                mock.patch.object(live_observation, "observed_account", side_effect=reads):
+            for read in range(len(reads)):
+                live_held.held_tick(self.session, Cache(), 30 * read)
+                live_held.held_tick(self.session, Cache(), 30 * read + 1)
+        rows = [row for row in self.events() if row["event"].startswith("held_")]
+        self.assertEqual([(row["event"], row["unreadable"], row.get("code")) for row in rows],
+                         [("held_uncovered", False, None), ("held_uncovered", True, "LIVE_ACCOUNT_UNAVAILABLE"),
+                          ("held_uncovered", False, None)])
+        self.assertFalse(self.session.stopping or self.session.failed)
+
     def test_an_answer_of_the_wrong_shape_is_a_read_to_take_again_for_the_comparison_and_the_hold(self):
         """20261114-29: HTTP 200 without the field read raised KeyError past both, into the Observer's own failure
         path, which stops the node and closes nothing."""

@@ -93,6 +93,8 @@ class Connection:
     phantom_ns: int | None = None  # monotonic_ns of the first read that found Binance flat, the cache not (phantom), since a failed one or an outage
     phantom_reads: int = 0  # how many found it, failed ones between them or not
     held_cover: dict | None = None  # a held start's latest journalled verdict on its positions' stops (held_verdict)
+    held_failures: int = 0  # a held start's failed account reads in a row (held_failed)
+    unread_since: float | None = None  # when the comparison's reads began to fail (unread); a held start's: when that was last told
     stale_orders: dict[str, list[list[str]]] = field(default_factory=dict)  # compare's, of the latest complete read
     native_only: dict[str, list[str]] = field(default_factory=dict)  # compare's, of the latest complete read
     unlisted: dict[str, int] = field(default_factory=dict)  # a SUBMITTED stop -> monotonic_ns of the first read in a row without it
@@ -525,12 +527,14 @@ def tick(session, observer, now: float) -> None:
         except Refusal as exc:
             state.observation, state.agreed, state.phantom_ns = None, None, None  # native reconciliation's reads failed too
             session.event("comparison", strict=False, agreed=False, found={"observation": [exc.code]})
+            live_observation.unread(session, now)
             return
         if snapshot is not None:
             state.observation = None
             judge(session, observer.cache, snapshot)
         return
     if state.disconnected:
+        state.unread_since = None  # no read is asked: `connection_lost` tells it
         return  # the check starts when every socket is back
     if state.last_compare is None:
         state.last_compare = now  # the start's own account check just agreed; the periodic one follows
@@ -660,6 +664,7 @@ def judge(session, cache, snapshot: dict) -> None:
     if live_settlement.booking(session) or session.settlement.young:
         return  # compared once the engine has booked the settlement
     found = compare(snapshot, cache, session.manifest)
+    live_observation.unread(session, time.monotonic() if "response" in found else None)
     if "response" not in found:
         session.matching = frozenset(str(row["orderId"]) for row in snapshot["orders"] if "orderId" in row)
     settle_stale(state, found)
