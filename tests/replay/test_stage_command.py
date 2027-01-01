@@ -602,7 +602,7 @@ class InputsVolumeTests(unittest.TestCase):
 
     def test_a_failed_fill_leaves_no_volume_and_holds_none(self):
         self.engine.fails = "cp"
-        with self.assertRaisesRegex(RuntimeError, "no space"):
+        with self.assertRaisesRegex(Refusal, "no space"):
             runtime_inputs.mounted(IDENTITY, self.root, "replay-x-native", run=self.engine)
         self.assertEqual((self.engine.volumes, self.engine.containers), (set(), {}))
         self.assertNotIn(str(self.root), runtime_inputs._held)
