@@ -13,7 +13,7 @@ from unittest import mock
 from nautilus_trader.common import SocketState
 from nautilus_trader.model import BarType, InstrumentId, OrderSide, OrderStatus, OrderType, PositionSide, Quantity, TimeInForce
 
-from engine import live, live_bars, live_commands as commands, live_connection, live_held, live_observation, live_session, live_settlement, live_source
+from engine import boundary, live, live_bars, live_commands as commands, live_connection, live_held, live_observation, live_session, live_settlement, live_source
 from engine.live_errors import LiveRefusal
 from engine.membership import Membership
 from engine.live_records import strategy_ids
@@ -676,6 +676,33 @@ class GateTests(unittest.TestCase):
         marks.clear()
         state.trading, state.bar_since_reconnect = None, True
         self.assertTrue(live_connection.fed(self.session))
+
+    def test_a_kline_due_since_a_drop_over_its_close_keeps_entries_closed_though_prices_come(self):
+        close = 30_000_000 * 60 * 10**9
+        source = SimpleNamespace(_runner_klines={"bars": {str(BAR), str(HOUR)}, "flows": set()})
+        self.session.sources = {SYMBOL: source}
+        with mock.patch.object(live_connection.time, "monotonic", return_value=1000.0):
+            self.socket(SocketState.DISCONNECTED)
+            self.socket(SocketState.CONNECTED)
+        self.session.marks[SYMBOL] = (1003.0, None)
+        for minute, hour, at, expected in (
+                (close, close, 35, True), (close - 60 * 10**9, close, 35, False), (close, close - 3600 * 10**9, 35, False),
+                (close, close, 61, False)):
+            source._boundary = {"came": {str(BAR): minute, str(HOUR): hour}}
+            with self.subTest(minute=minute, hour=hour, at=at), \
+                    mock.patch.object(live_connection.time, "time_ns", return_value=close + at * 10**9):
+                self.assertEqual(live_connection.fed(self.session), expected)
+                self.assertTrue(boundary.current(source, close + at * 10**9, lambda _: False))  # it sends none of a contract that does not trade
+
+    def test_a_read_begun_before_the_reconnect_is_not_the_first_of_the_two(self):
+        with mock.patch.object(live_connection.time, "monotonic", return_value=1000.0):
+            self.socket(SocketState.DISCONNECTED)
+            self.socket(SocketState.CONNECTED)
+        self.session.connection.bar_since_reconnect = True
+        with mock.patch.object(live_connection, "compare", return_value={}):
+            for begun, agreed in ((999, None), (1001, 1001 * 10**9)):
+                live_connection.judge(self.session, Cache(), dict(self.snapshot, monotonic_ns=begun * 10**9))
+                self.assertEqual(self.session.connection.agreed, agreed)
 
     def test_a_contract_not_trading_is_read_every_minute_and_reopens_after_two_agreeing_reads(self):
         def read(status, observed_ns):

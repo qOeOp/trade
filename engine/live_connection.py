@@ -45,7 +45,7 @@ from nautilus_trader.model import ClientId, OrderStatus, PositionSide, TimeInFor
 from nautilus_trader.common import SocketState
 from nautilus_trader.trading import Strategy
 
-from engine import delisting, live_observation, live_refused, live_settlement, protection
+from engine import boundary, delisting, live_observation, live_refused, live_settlement, protection
 from engine.live_errors import LiveRefusal as Refusal
 from engine.config import symbol_of
 from engine.live_records import contract as contract_id, journal, keep, owned, pending_orders, strategy_ids
@@ -675,13 +675,15 @@ def trades(session, symbol: str) -> bool:
 
 
 def fed(session) -> bool:
-    """The market's data came again since the last reconnect: a bar, or a mark price of every contract that trades."""
+    """The market's data came again since the last reconnect: a bar, whose gap would show (engine.live_bars), or, while no
+    kline due by now is missing, a mark price of every contract that trades."""
     state = session.connection
     if state.reconnected is None or state.bar_since_reconnect:
         return True
     symbols = [symbol for symbol in session.manifest["symbols"] if trades(session, symbol)]
     return bool(symbols) and all(symbol in session.marks and session.marks[symbol][0] > state.reconnected + MARK_QUEUE_SECONDS
-                                 for symbol in symbols)
+                                 for symbol in symbols) and all(
+        boundary.current(source, time.time_ns(), lambda iid: trades(session, symbol_of(iid))) for source in session.sources.values())
 
 
 def judge(session, cache, snapshot: dict) -> None:
@@ -715,6 +717,8 @@ def judge(session, cache, snapshot: dict) -> None:
         orphans(session, cache, snapshot["monotonic_ns"])
         if not checking:
             return
+        if state.reconnected is not None and snapshot["monotonic_ns"] < state.reconnected * 10**9:
+            return  # begun before the connection was back: not one of the two
         if state.agreed is None:
             state.agreed = snapshot["monotonic_ns"]
         elif snapshot["monotonic_ns"] - state.agreed >= (COMPARE_SPACING_SECONDS - 1) * 1_000_000_000:

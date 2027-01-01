@@ -243,12 +243,12 @@ entry gate; reductions, cancels and closes go on over REST, and exchange stops s
 
 **Reopening** needs every socket back, two comparisons of a REST read with the native cache at least 30 seconds apart that
 both agree (each instance's positions per side and open orders by venue ID, the account modes, nothing on a symbol outside the
-run), and a live bar since the reconnect or a mark price since it from every contract that trades. The entries so sent were
-decided on bars received before the drop; whether the next ones come is not known yet. The comparison also runs every five
-minutes while entries are open; two disagreeing reads in a row close them, or three when the first two are about different
-contracts only (after such two, an agreeing read is followed by another ten seconds later, not five minutes). Orders at
-Binance the cache does not know are canceled with every
-order on their contract, and entries then stay closed for the run, as after changed account modes.
+run), and a live bar since the reconnect or, while no kline due by then is missing, a mark price since it from every contract
+that trades. The entries so sent were decided on bars received before the drop; whether the next ones come is not known yet.
+The comparison also runs every five minutes while entries are open; two disagreeing reads in a row close them, or three when
+the first two are about different contracts only (after such two, an agreeing read is followed by another ten seconds later,
+not five minutes). Orders at Binance the cache does not know are canceled with every order on their contract, and entries
+then stay closed for the run, as after changed account modes.
 
 **A kline Binance did not push** by 15 seconds after its close is read once from its REST (`engine/live_refetch.py`,
 `klines_fetched` with the bar types read and those `unread`) and reaches the source in the same order as a pushed one, with its
