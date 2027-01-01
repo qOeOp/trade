@@ -30,7 +30,8 @@ MAX_BYTES = 16 * 1024 * 1024  # a JSON sample, or one journal row
 MAX_ROWS = 200
 MAX_MINUTES = 1442  # the equity chart's window: one day in minutes, and the minute a run stops in
 HASH = re.compile(r"[0-9a-f]{64}\Z")
-STATUS = re.compile(r"[A-Z_]{1,40}\Z")  # a contract's at Binance
+STATUS = re.compile(r"[A-Z_]{1,40}\Z")  # a contract's at Binance, or TERMS_CHANGED (engine.live_terms)
+CHANGES = re.compile(r"[A-Za-z0-9_.:;,+ -]{1,300}\Z")  # what changed of its terms (engine.contract_terms.terms_changed)
 IDENTIFIER = re.compile(r"[A-Za-z0-9_.:-]{1,128}\Z")
 OBSERVATION = re.compile(r"(?:preflight|connected-account|entry-account|final-account)-[0-9]{1,20}\.json\Z")
 ORDER_EVENTS = frozenset({"OrderInitialized", "OrderDenied", "OrderEmulated", "OrderReleased", "OrderSubmitted",
@@ -270,6 +271,8 @@ def _closing(read: _Read, row: dict) -> None:
     symbol = _text(row.get("symbol"), SYMBOL)
     if row["event"] == "resuming":
         read.halted.clear()
+    elif symbol and read.halted.get(symbol) == "TERMS_CHANGED":
+        pass  # until the next start, whether it trades or not
     elif row["event"] == "entries_checking":
         read.halted.pop(symbol, None)
     elif row["event"] == "entries_closed" and row.get("reason") == "contract_status" and symbol:
@@ -468,10 +471,11 @@ def _gate(rows, sample: _Sample):
                 or row["event"] == "entries_checking" and not row.get("symbol"):
             continue
         reasons = row.get("reasons") if isinstance(row.get("reasons"), list) else [row.get("reason")]
+        detail = row["detail"] if told else _text(row.get("detail"), CHANGES) if row.get("status") == "TERMS_CHANGED" else None
         result.append((line, {"event": row["event"], "observed_ns": str(row["observed_ns"]),
                               "reasons": [reason for reason in reasons if reason in GATE_REASONS] if reasons else [],
                               "symbol": _text(row.get("symbol"), SYMBOL), "held": held,
-                              "status": _text(row.get("status"), STATUS)} | ({"detail": row["detail"]} if told else {})))
+                              "status": _text(row.get("status"), STATUS)} | ({"detail": detail} if detail else {})))
     return [item for i, (line, item) in enumerate(result) if i >= len(result) - MAX_ROWS or line in sample.standing]
 
 

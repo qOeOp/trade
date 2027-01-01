@@ -7,8 +7,7 @@ result) and its evidence pack (out/evidence/: the market rows its source receive
 journal format (engine.realtime.MarketRows), and the native reports each process wrote when it stopped; a process
 that wrote none has its orders from the journal). The replay runs that source on the run's image over the minutes the
 source received, warmed at the same T, on the run's contracts at its leverage and on its contract terms (those of its
-manifest's market day, which it trades on for its whole life: engine.live_venue refuses an entry TERMS_CHANGED
-otherwise), starting from the USDT wallet the run started with. Nothing reaches a ledger: the comparison stays in a new temporary directory, and Live's execution
+manifest's market day; where a later start loaded others, a difference has the cause `contract_terms`), starting from the USDT wallet the run started with. Nothing reaches a ledger: the comparison stays in a new temporary directory, and Live's execution
 records never leave the private root (AGENTS.md).
 
 A run that restarts trades in segments: each trading start (a process that warmed its source; one that held an
@@ -28,6 +27,7 @@ from __future__ import annotations
 
 from bisect import bisect_left
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import suppress
 from datetime import datetime, UTC
 from decimal import Decimal
 import gzip
@@ -39,7 +39,7 @@ from pathlib import Path
 import secrets
 
 from engine.config import instrument_id, symbol_of, utc_text
-from engine.contract_terms import ended
+from engine.contract_terms import ended, venue_terms
 from crosscheck import run_journal
 from live import state
 from crosscheck import comparison as shared, rerun
@@ -270,6 +270,16 @@ def wallet(pack: Mapping) -> tuple[str, dict]:
     return format(value.normalize(), "f"), snapshot
 
 
+def _terms(manifest: Mapping, snapshot: Mapping) -> dict:
+    """{symbol: its terms}: those of the manifest's market day, which the replay trades on, with the compared ones as Binance gave
+    them at this start, which loads them anew: they may have changed since the run was armed (engine.live_terms)."""
+    found = {symbol: dict(terms) for symbol, terms in ((manifest.get("market") or {}).get("terms") or {}).items()}
+    for symbol, terms in found.items():
+        with suppress(KeyError, TypeError):  # the read gives none
+            terms |= venue_terms(snapshot["symbols"][symbol]["instrument"])
+    return found
+
+
 def _fees(snapshot: Mapping, symbols: list[str]) -> dict:
     """{symbol: {maker, taker}}: the account's commission on each contract the observation reported."""
     found = {}
@@ -396,7 +406,7 @@ def parts(pack: Mapping, balance: str, snapshot: Mapping, settled: list[dict]) -
             "events": pack["orders"], "gate": gate(pack["events"]),
             "delisted": delisted(pack), "noticed": noticed(pack["events"]),
             "settlements": settled, "equity": equity,
-            "terms": dict((pack["manifest"].get("market") or {}).get("terms") or {}),
+            "terms": _terms(pack["manifest"], snapshot),
             "fees": _fees(snapshot, list(pack["manifest"]["symbols"]))}
 
 

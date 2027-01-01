@@ -619,7 +619,7 @@ class Sending(Base):
         self.assertEqual(len(told([halted, opened])), 1)  # a brief reconnect, which is not told by itself either
         lost = {"event": "connection_lost", "observed_ns": "2", "reasons": [], "status": None}
         self.assertIn("agree again; entries are open except on ETHUSDT (SETTLING).", told([halted, lost, opened])[-1])
-        self.assertIn("agree again; entries stay closed, since no contract trades: ETHUSDT (SETTLING).",
+        self.assertIn("agree again; entries stay closed on every contract: ETHUSDT (SETTLING).",
                       told([halted, lost, opened], symbols=["ETHUSDT"])[-1])
         warm = [{"event": "rewarming", "observed_ns": "4", "held": None}, {"event": "warmup", "observed_ns": "5", "held": None}]
         self.assertIn("warmed up again after the missing bar; entries are open except on ETHUSDT (SETTLING).",

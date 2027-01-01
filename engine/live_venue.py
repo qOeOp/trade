@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import stat
 import time
+from collections.abc import Mapping
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -402,7 +403,8 @@ def require_account_mode(snapshot: dict, manifest: dict, *, answered: dict | Non
 
 
 def require_admission(snapshot: dict, manifest: dict, budget: Decimal | None, *, flat: bool = True,
-                      symbols: list[str] | None = None, first: Decimal | None = None) -> Decimal:
+                      symbols: list[str] | None = None, first: Decimal | None = None,
+                      terms: Mapping[str, dict] | None = None) -> Decimal:
     """Admit a fresh USDT-funded trial without converting other collateral to cash; return the snapshot's USDT equity
     (wallet plus its unrealized result, as replay's equity), the base of the entry limit. `budget` is the run's cash
     floor (engine.live_brake: a share of the USDT wallet at its first arming): the USDT wallet must cover it, and so
@@ -411,7 +413,8 @@ def require_admission(snapshot: dict, manifest: dict, budget: Decimal | None, *,
     subtracts, so a later entry's floor reads the wallet alone. `symbols` are the contracts
     whose status, terms and minimum size are checked: every contract of the run by default, an entry's own for an
     entry (the user, 2026-11-13). `first` is the USDT wallet of the run's first arming: a refusal on the floor names
-    what is gone since."""
+    what is gone since. `terms` are the terms each contract is held to: the market's at the run's market day by default,
+    which it traded on when it was armed, or those a start has loaded (engine.contract_terms.loaded_terms)."""
     from engine.order_rules import ENTRY_EQUITY_MULTIPLE  # Nautilus: only the runner admits, the control never
     require_account_mode(snapshot, manifest)
     try:
@@ -453,14 +456,15 @@ def require_admission(snapshot: dict, manifest: dict, budget: Decimal | None, *,
             raise Refusal("LIVE_ACCOUNT_RESPONSE", "the venue did not report a finite USDT unrealized result")
         for symbol in manifest["symbols"] if symbols is None else symbols:
             details = snapshot["symbols"][symbol]
-            terms = details["instrument"]
-            if venue_inactive(terms):
+            row = details["instrument"]
+            if venue_inactive(row):
                 raise Refusal("LIVE_INSTRUMENT", f"the trial requires an active USDT-margined perpetual ({symbol})")
-            filters = {row["filterType"]: row for row in terms["filters"]}
-            changed = terms_changed(manifest["market"]["terms"][symbol], venue_terms(terms))
+            filters = {item["filterType"]: item for item in row["filters"]}
+            changed = terms_changed(manifest["market"]["terms"][symbol], venue_terms(row)) if terms is None else \
+                terms_changed(terms[symbol], venue_terms(row), "loaded")
             if changed:
-                raise Refusal("TERMS_CHANGED", f"the venue's terms of {symbol} differ from the market's at "
-                                               f"{manifest['market']['market_day']}: {'; '.join(changed)}")
+                held = f"the market's at {manifest['market']['market_day']}" if terms is None else "those this start loaded"
+                raise Refusal("TERMS_CHANGED", f"the venue's terms of {symbol} differ from {held}: {'; '.join(changed)}")
             minimum = Decimal(filters["MIN_NOTIONAL"]["notional"])
             mark = Decimal(details["mark"]["markPrice"])
             lot = Decimal(filters["LOT_SIZE"]["minQty"])

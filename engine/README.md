@@ -178,15 +178,17 @@ stops it.
 
 Paper and Live also check the contract's terms against the market's (`engine.contract_terms.TERMS_COMPARED`: tick size,
 step size, minimum notional): Paper against the terms `paper start` wrote from the run's market day, at start (the
-loaded instrument) and for each entry; Live at each entry's admission against the terms `prepare` read from the
-market's latest day. For an entry both read Binance's `fapi/v1/exchangeInfo` then (`engine.contract_terms.venue_terms`), as
+loaded instrument) and for each entry; Live at its first start against the terms `prepare` read from the
+market's latest day, and at each entry's admission against those Nautilus loaded at this start. For an entry both read Binance's `fapi/v1/exchangeInfo` then (`engine.contract_terms.venue_terms`), as
 rc7 does not reload a loaded instrument mid-run, off the node's thread: the entry waits unsent while bars, timers and
 reduce-only orders go on (`engine.paper_terms`), and a Paper checkpoint is not cut while one waits. An entry
 its source cancels while it waits (a market exit cancels it too) is never sent and ends `CANCELED` natively
 (`engine.unsent`): in Paper once its read is done, in Live on the Observer's next tick. One a source submits
 during its market exit does not wait: it is denied at once, as in a replay, in Paper by Nautilus and in Live by the
 entry gate (`entry_denied`, detail `entry_during_market_exit`), and Live's run goes on. A difference is
-`TERMS_CHANGED`, with both values: the entry is not sent and the run stops; reduce-only orders are not checked. Paper refuses an entry whose terms Binance's answer lacks the
+`TERMS_CHANGED`, with both values: the entry is not sent and the run stops; reduce-only orders are not checked. Live goes on
+after a finer tick or a smaller minimum notional: only that contract's entries are denied, until the next start loads the new terms
+(`engine.live_terms`). Paper refuses an entry whose terms Binance's answer lacks the
 same way. When Paper's read fails (a Binance ban, a lost connection) it says nothing of the terms: that entry alone is not
 sent, is journalled as `entry_not_sent` (`PAPER_TERMS_UNREAD`), and the run goes on. Every entry Paper gives up while the run
 goes on ends `CANCELED` natively, whatever withheld it, so that a source which waits for its order's end enters again; one still

@@ -22,13 +22,13 @@ DENIED = {"entry_account_incomplete": "Binance's answer about the account was in
 
 
 def open_text(run: dict) -> str:
-    """What a reopening opens: every contract but those that do not trade."""
+    """What a reopening opens: every contract but those that do not trade or whose terms changed."""
     halted = run.get("halted") or []
     named = ", ".join(row["symbol"] + (f" ({row['status']})" if row["status"] else "") for row in halted)
     if not halted:
         return "entries are open"
     if {row["symbol"] for row in halted} >= set(run.get("symbols") or [None]):
-        return f"entries stay closed, since no contract trades: {named}"
+        return f"entries stay closed on every contract: {named}"
     return f"entries are open except on {named}"
 
 
@@ -65,6 +65,12 @@ def gate_messages(run: dict, name: str) -> list[tuple[str, str]]:
             noticed = True
         elif event == "entries_closed" and reasons and reasons[0] == "contract_status":
             symbol = row.get("symbol") or "a contract"
+            if row.get("status") == "TERMS_CHANGED":
+                result.append((key, f"{name}: Binance changed the trading rules of {symbol} ({row.get('detail') or 'not read'}), so "
+                                    "this run opens nothing more on it until it starts again. Its positions keep their stops and the "
+                                    "strategy's exits, and the other contracts go on. The strategy misses these entries, so long "
+                                    "and short may be uneven."))
+                continue
             why = (f"Binance lists {symbol} as {row['status']}" if row.get("status")
                    else f"the delisting time of {symbol} has come")
             result.append((key, f"{name}: {why}, so entries on it are closed: a new one from the strategy is denied and "
