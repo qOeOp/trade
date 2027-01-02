@@ -91,7 +91,7 @@ export function ResearchLoop({ children }: { children?: ReactNode }) {
 
 /** What a candidate passes before it can be registered, and where a failure leads. */
 export function PrecheckLoop({ children }: { children?: ReactNode }) {
-  const label = '发布候选后跑最短预检，再由独立 Agent 审查，四项通过才能登记；有故障或未通过就修源码，作为新候选重新发布';
+  const label = '发布候选后跑最短预检，再由独立 Agent 审查，四项通过才能登记；有故障或未通过就修源码，作为新候选重新发布；只有活动项没过时有例外，见图注';
   return (
     <Figure label="precheck-loop" caption={children}>
       <Drawing w={640} h={126} label={label} on="wide">
@@ -259,7 +259,7 @@ export function EvidenceGates({ children }: { children?: ReactNode }) {
   const gates = [
     {
       title: '第一关：这次回放有效吗', when: '封存时判，几条原因一起列出',
-      checks: ['回放完整结束', '审计通过，没有发现', '没有异常记录', '源码、环境、配置与试验一致', '运行器自检通过', '输入未变，报告和指纹可读'],
+      checks: ['回放完整结束', '审计通过，没有发现', '没有异常记录', '源码、环境、配置与试验一致，覆盖记录与摘要一致', '运行器自检通过', '输入未变，报告和指纹可读'],
       pass: ['有效', '存指标、日收益和持仓周期'], fail: ['无效', '只存原因，指标留空'],
     },
     {

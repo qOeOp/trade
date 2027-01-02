@@ -10,7 +10,7 @@
 
 <ServiceAccess>
 
-横行是服务，左边是谁来找它；竖条是它用到的存储和资源，线在竖条处断开表示不接触。`market-import` 的导入范围可以由 `mcp` 设定。另有三个 Docker 代理，分别只供 `mcp`、`paper`、`live` 使用。
+横行是服务，竖条是它用到的存储和资源，线在竖条处断开表示不接触。宽屏上，服务左边写谁来找它，右边写它连到外面的哪里；手机上看下表。`market-import` 的导入范围可以由 `mcp` 设定。另有三个 Docker 代理，分别只供 `mcp`、`paper`、`live` 使用。
 
 </ServiceAccess>
 
@@ -18,7 +18,7 @@
 
 ### 服务
 
-每个服务只拿到自己要用的账号和目录。镜像都在 `ghcr.io/qoeop/` 下，按摘要固定。
+每个服务只拿到自己要用的目录和尽量少的账号。镜像都在 `ghcr.io/qoeop/` 下，按摘要固定。
 
 | 服务 | 镜像 | 谁能访问 | 读 | 写 |
 |---|---|---|---|---|
@@ -47,7 +47,7 @@ Agent 的入口容器（镜像 trade-entry）不在这份部署里：每个 Agen
 | 远程机器的登记 | paper | 用户在页面上发起，见[远程主机](#remote) |
 | Live 执行记录 | 执行它的那台机器上的 Live 控制 | 只留在私有目录，见 [Live](#live) |
 
-ledger 每次启动为各服务写下只含所需账号的服务文件，放进各自的卷：ide 和 live 得到读者账号（卷 `atelier-ledger-readers`），mcp 得到研究写者和读者，paper 得到 Paper 库的账号和研究读者。它们都看不到 root 密码和 DoltHub 密钥。ide 和 mcp 的账本档案不标生命周期（kind 为 null），所以从不发布（[设计](https://github.com/qOeOp/trade/blob/main/docs/plans/ide-reads-ledger-service.zh.md)）。
+ledger 每次启动为各服务写下只含所需账号的服务文件，放进各自的卷：ide 和 live 共用一份读者账号文件（卷 `atelier-ledger-readers`），里面有研究账本和 Paper 库两个读者账号，但 ide 只配了研究账本的连接，不读 Paper 库；mcp 得到研究写者和读者，paper 得到 Paper 库的账号和研究读者。它们都看不到 root 密码和 DoltHub 密钥。ide 和 mcp 的账本档案不标生命周期（kind 为 null），所以从不发布（[设计](https://github.com/qOeOp/trade/blob/main/docs/plans/ide-reads-ledger-service.zh.md)）。
 
 <a id="docker" />
 
@@ -59,7 +59,7 @@ ledger 每次启动为各服务写下只含所需账号的服务文件，放进�
 
 ## Agent 与更新
 
-研究在用户自己的 Agent（Claude Code、Codex 等）里进行。IDE 不带聊天，只用来看结果和做用户自己的确认。
+研究在用户自己的 Agent（Claude Code 或 Antigravity）里进行。IDE 不带聊天，只用来看结果和做用户自己的确认。
 
 1. **插件**：用户在 Agent 里安装插件；每个会话由它启动一个入口容器。
 2. **入口容器**：把 MCP 服务的工具和 skill 转给 Agent，自己不含研究功能。
