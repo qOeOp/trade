@@ -57,14 +57,16 @@ class Loopback:
     def __init__(self, *, wallet: str = "100", source: str = SOURCE, terms: dict | None = None,
                  environment: str = "live", venue_key: tuple[str, str] | None = None,
                  symbols: tuple[str, ...] = (SYMBOL,), leverage: int = 50, delays: Delays | None = None,
-                 compare_seconds: int | None = None):
+                 compare_seconds: int | None = None, renew_after: int | None = None):
         """`environment`: the run's (its manifest's config.environment); the runner puts the fake venue on that
         environment's hosts alone. `venue_key`: the key the venue's account knows, when not the run's (another
         environment's key). `symbols`: the run's contracts, each with `terms`. `leverage`: the run's and the venue's.
-        `delays`: the venue's. `compare_seconds`: between the run's periodic account comparisons, for the product's."""
+        `delays`: the venue's. `compare_seconds`: between the run's periodic account comparisons, for the product's.
+        `renew_after`: the age in seconds at which a connection is renewed, in any minute of the hour, for the product's."""
         self.environment = environment
         self.symbols = symbols
         self.compare_seconds = compare_seconds
+        self.renew_after = renew_after
         self.temp = tempfile.TemporaryDirectory(prefix="live-loopback-")
         self.root = Path(self.temp.name)
         self.output = self.root / "run"
@@ -137,6 +139,7 @@ class Loopback:
                    "--ws", self.venue.ws_origin, "--environment", self.environment, *(["--memory-cache"] if MEMORY_CACHE else []),
                    "--spend", str(self.root / "spend"), "--clock", os.environ.get(CLOCK, ""),
                    *([] if self.compare_seconds is None else ["--compare-seconds", str(self.compare_seconds)]),
+                   *([] if self.renew_after is None else ["--renew-after", str(self.renew_after)]),
                    *([] if fail is None else ["--fail", fail, str(self.root / "fail")]), "--",
                    "--manifest", str(self.root / "manifest.json"), "--credentials-file",
                    str(self.credentials_file), "--output", str(self.output), "--mode", mode]
