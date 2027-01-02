@@ -1669,11 +1669,11 @@ class GateTests(unittest.TestCase):
         self.socket(SocketState.CONNECTED, "user")
         start = self.session.connection.connected["BINANCE user"]
         old = start + live_connection.RENEW_AFTER_SECONDS
-        with mock.patch.object(live_connection.time, "gmtime", return_value=SimpleNamespace(tm_sec=5)):
+        with mock.patch.object(live_connection.time, "gmtime", return_value=SimpleNamespace(tm_min=30, tm_sec=5)):
             live_connection.renew(self.session, observer, old)
         observer.reconnect_socket.assert_not_called()
         observer.cache = Cache(orders=[order("1")])
-        with mock.patch.object(live_connection.time, "gmtime", return_value=SimpleNamespace(tm_sec=30)):
+        with mock.patch.object(live_connection.time, "gmtime", return_value=SimpleNamespace(tm_min=0, tm_sec=30)):
             live_connection.renew(self.session, observer, old)
             observer.reconnect_socket.assert_not_called()
             observer.cache = Cache()
@@ -1681,3 +1681,28 @@ class GateTests(unittest.TestCase):
             live_connection.renew(self.session, observer, old + 1)  # one attempt
         observer.reconnect_socket.assert_called_once()
         self.assertEqual(observer.reconnect_socket.call_args.args[1], "user")
+
+    def test_a_held_run_renews_old_market_data_alone_mid_hour_while_only_exits_rest(self):
+        market = live_connection.MARKET_ENDPOINT
+        for endpoint in ("user", market, market + "-1"):
+            self.socket(SocketState.CONNECTED, endpoint)
+        old = max(self.session.connection.connected.values()) + live_connection.RENEW_AFTER_SECONDS
+
+        def exit_order(status=OrderStatus.ACCEPTED, reduce_only=True):
+            return SimpleNamespace(**dict(vars(order("1", status)), is_reduce_only=reduce_only))
+
+        def renewed(orders, minute=10, second=30):
+            observer = mock.Mock(cache=Cache(["position"], orders))
+            with mock.patch.object(live_connection.time, "gmtime", return_value=SimpleNamespace(tm_min=minute, tm_sec=second)):
+                live_connection.renew(self.session, observer, old)
+            return [call.args[1] for call in observer.reconnect_socket.call_args_list]
+
+        for status in (OrderStatus.SUBMITTED, OrderStatus.PENDING_CANCEL, OrderStatus.PENDING_UPDATE, OrderStatus.INITIALIZED):
+            self.assertEqual(renewed([exit_order(status)]), [], status)
+        self.assertEqual(renewed([exit_order(), exit_order(reduce_only=False)]), [])  # an entry rests
+        for minute, second in ((9, 30), (50, 30), (59, 30), (0, 30), (10, 19), (10, 41)):
+            self.assertEqual(renewed([exit_order()], minute, second), [], (minute, second))
+        self.session.early_cancels.add("1")  # a stop whose cancel is kept (#6915)
+        self.assertEqual(renewed([exit_order()]), [])
+        self.session.early_cancels.clear()
+        self.assertEqual([renewed([exit_order()]), renewed([exit_order()], 49), renewed([exit_order()])], [[market], [market + "-1"], []])

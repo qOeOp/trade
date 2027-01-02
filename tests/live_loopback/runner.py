@@ -124,6 +124,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--spend", type=Path)
     parser.add_argument("--clock", default="")
     parser.add_argument("--compare-seconds", type=int, help="between the periodic account comparisons; the product's if left out")
+    parser.add_argument("--renew-after", type=int, help="seconds after which a connection is renewed, in any minute of the hour")
     parser.add_argument("rest", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     socket.setdefaulttimeout(None)
@@ -134,6 +135,9 @@ def main(argv: list[str]) -> int:
         threading.Thread(target=spend_when, args=(args.spend, args.http), name="loopback-spend", daemon=True).start()
     if args.compare_seconds is not None:
         applied.append(mock.patch("engine.live_connection.PERIODIC_SECONDS", args.compare_seconds))
+    if args.renew_after is not None:
+        applied += [mock.patch("engine.live_connection.RENEW_AFTER_SECONDS", args.renew_after),
+                    mock.patch("engine.live_connection.RENEW_HOLDING_MINUTES", range(60))]
     for patch in applied:
         patch.start()
     execute = live.execute
