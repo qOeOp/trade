@@ -1665,15 +1665,16 @@ class EventFieldTests(unittest.TestCase):
 class TermsTests(unittest.TestCase):
     MARKET = {"price_increment": "0.10", "size_increment": "0.001", "min_notional": "50"}
 
-    def check(self, *, missing: bool = False, resumed: bool = False, **changes):
-        """`missing`: the loader gave no instrument for the contract."""
+    def check(self, *, missing: bool = False, resumed: bool = False, held: tuple = (), **changes):
+        """`missing`: the loader gave no instrument for the contract; `held`: a resumed run's open orders on it."""
         loaded = {"price_increment": Price.from_str("0.10"), "size_increment": Quantity.from_str("0.001"),
                   "min_notional": Money(50, Currency.from_str("USDT")), "margin_init": Decimal("0.1"),
                   "margin_maint": Decimal("0.1"), **changes}
-        recorder = paper_recorder.Recorder(paper_recorder.RecorderConfig([str(IID)], {str(IID): self.MARKET}))
+        self.market = dict(self.MARKET)
+        recorder = paper_recorder.Recorder(paper_recorder.RecorderConfig([str(IID)], {str(IID): self.market}))
         self.addCleanup(paper_journal.STOP.clear)
         self.addCleanup(paper_journal.STOP_REASON.clear)
-        cache = SimpleNamespace(instrument=lambda iid: None if missing else SimpleNamespace(**loaded))
+        cache = SimpleNamespace(instrument=lambda iid: None if missing else SimpleNamespace(**loaded), orders_open=lambda instrument_id: list(held))
         with mock.patch.object(paper_recorder.Recorder, "cache", new_callable=mock.PropertyMock, return_value=cache), \
                 mock.patch.object(paper_journal, "SESSION", SimpleNamespace(saved={"cut_ns": 1} if resumed else None)), \
                 mock.patch.object(paper_journal, "journal") as journal:
@@ -1696,7 +1697,7 @@ class TermsTests(unittest.TestCase):
                 paper_journal.STOP_REASON.clear()
 
     def test_a_resumed_run_goes_on_with_a_finer_tick_and_with_no_other_change(self):
-        """#6933: what it holds keeps its stops; each entry is refused alone (EntryTermsTests)."""
+        """#6933: what it holds keeps its stops, and its entries trade on the new terms."""
         finer = {"price_increment": Price.from_str("0.01")}
         for changes, stops in ((finer, False), ({"min_notional": Money(5, Currency.from_str("USDT"))}, False),
                                ({"price_increment": Price.from_str("1.00")}, True), ({"size_increment": Quantity.from_str("0.0001")}, True),
@@ -1707,6 +1708,19 @@ class TermsTests(unittest.TestCase):
                 self.assertEqual(paper_journal.STOP_REASON, ["TERMS_CHANGED"] * stops)
                 paper_journal.STOP.clear()
                 paper_journal.STOP_REASON.clear()
+
+    def test_a_resumed_runs_entries_are_read_against_the_terms_it_loaded(self):
+        self.check(resumed=True, price_increment=Price.from_str("0.01"))
+        self.assertEqual(self.market, {**self.MARKET, "price_increment": "0.01"})
+
+    def test_an_order_off_the_loaded_tick_stops_a_resume(self):
+        """A tick that became finer, then the market's again in a pause: an order on the finer one has no such price."""
+        order = SimpleNamespace(client_order_id="O-1", price=None, trigger_price=Price.from_str("99.37"))
+        journal = self.check(resumed=True, held=(SimpleNamespace(client_order_id="O-2", trigger_price=Price.from_str("99.30")), order))
+        self.assertEqual(journal.call_args.kwargs["changed"], ["price_increment: O-1 at 99.37, exchange 0.10"])
+        paper_journal.STOP.clear()
+        paper_journal.STOP_REASON.clear()
+        self.assertFalse(self.check(resumed=True, held=(order,), price_increment=Price.from_str("0.01")).called)
 
     def test_a_contract_the_loader_gave_no_instrument_for_stops_the_run(self):
         journal = self.check(missing=True)
@@ -1803,8 +1817,8 @@ class EntryTermsTests(unittest.TestCase):
         """#6933; the owner, 2027-01-02: as in Live (#6931)."""
         smaller = self.exchange("0.10")
         smaller["symbols"][1]["filters"][2]["notional"] = "5"
-        for answer, change in ((self.exchange("0.01"), "price_increment: market 0.10, exchange 0.01"),
-                               (smaller, "min_notional: market 50, exchange 5")):
+        for answer, change in ((self.exchange("0.01"), "price_increment: loaded 0.10, exchange 0.01"),
+                               (smaller, "min_notional: loaded 50, exchange 5")):
             with self.subTest(change=change):
                 self.journal.reset_mock()
                 self.ended.reset_mock()
@@ -1832,7 +1846,7 @@ class EntryTermsTests(unittest.TestCase):
         self.assertEqual(paper_journal.STOP_REASON, ["TERMS_CHANGED"])
         self.journal.assert_called_once_with("refusal", code="TERMS_CHANGED", instrument_id=str(IID),
                                              client_order_id="O-1",
-                                             changed=["price_increment: market 0.10, exchange 1.00"])
+                                             changed=["price_increment: loaded 0.10, exchange 1.00"])
         self.assertEqual(get.call_args.args, ("https://fapi.binance.com/fapi/v1/exchangeInfo", None))
 
     def test_an_entry_on_the_markets_terms_is_sent(self):

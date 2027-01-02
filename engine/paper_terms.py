@@ -8,7 +8,8 @@ shows the contract's delisting scheduled sends none either (PAPER_NOT_A_MEMBER),
 membership (engine.delisting.listed) or a resumed run has made one. A read that fails (a Binance ban, a lost connection)
 says nothing of the terms: its entries alone are not sent (PAPER_TERMS_UNREAD) and the run goes on, as Live goes on when
 an entry's account read fails (#6748). A finer tick, or a smaller minimum notional, costs the contract's entries alone too, each
-TERMS_CHANGED, and the run goes on, also when it resumes on them (engine.contract_terms.still_sendable, as in Live; #6933).
+TERMS_CHANGED, and the run goes on (engine.contract_terms.still_sendable, as in Live; #6933); a resume loads the new terms, and the
+contract trades on them.
 
 As Live's account observation, an entry's read runs off the node's thread: the entry waits in QUEUE, unsent, while
 bars, timers and reduce-only orders go on, and the recorder's tick (`release`) sends it, or refuses it, once its read is
@@ -24,7 +25,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from decimal import Decimal
 from functools import cache
@@ -54,13 +55,21 @@ LOADER_MARGIN = Decimal("0.1")
 Answer = tuple[str | None, list[str] | None]  # an entry's (engine.paper_terms.entries)
 
 
-def loaded(market: dict, instrument, resumed: bool = False) -> list[str]:
+def loaded(market: dict, instrument, held: Iterable[Any] | None = None) -> list[str]:
     """The differences of the loaded instrument (None: the loader gave none) from the market's terms and the rates its
-    leverage is set from; for a `resumed` run but for terms it goes on with (still_sendable), on which each entry is refused."""
+    leverage is set from. A resumed run (`held`: its open orders on the contract) goes on with terms it can (still_sendable), which
+    `market` then holds: its entries trade on them (`entries`). An order of it off the loaded tick is a difference: the tick
+    became coarser again while it was paused."""
     if instrument is None:
         return ["the loader gave no instrument"]
     terms = loaded_terms(instrument)
-    changed = [] if resumed and still_sendable(market, terms) else terms_changed(market, terms)
+    if held is not None and still_sendable(market, terms):
+        changed = [f"price_increment: {order.client_order_id} at {price}, exchange {terms['price_increment']}" for order in held
+                   for name in ("price", "trigger_price", "activation_price") if (price := getattr(order, name, None)) is not None
+                   and Decimal(str(price)) % Decimal(str(terms["price_increment"]))]
+        market.update({name: str(value) for name, value in terms.items()})
+    else:
+        changed = terms_changed(market, terms)
     return changed + [f"{name}: {rate}, leverage set from {LOADER_MARGIN}" for name, rate in
                       (("margin_init", instrument.margin_init), ("margin_maint", instrument.margin_maint))
                       if Decimal(str(rate)) != LOADER_MARGIN]
@@ -68,8 +77,8 @@ def loaded(market: dict, instrument, resumed: bool = False) -> list[str]:
 
 def entries(market_terms: dict, instrument_ids: list[str], proxy_url: str | None) -> list[Answer]:
     """For each of `instrument_ids`, of one read of Binance's contracts now (engine.klines.contracts): why the contract
-    takes no entry (engine.contract_terms.venue_inactive) or None, and the differences of its terms from the market's
-    (`market_terms`, by symbol), [] when it takes none; terms an answer does not give are one too. With both, the
+    takes no entry (engine.contract_terms.venue_inactive) or None, and the differences of its terms from those this start
+    loaded (`market_terms`, by symbol: the market's, or what `loaded` put there), [] when it takes none; terms an answer does not give are one too. With both, the
     differences cost the entry alone; without the first they end the run. When the read failed: why, and None."""
     try:
         rows = klines.contracts(proxy_url)
@@ -85,7 +94,7 @@ def _entry(market_terms: dict, rows: list[dict], instrument_id: str) -> Answer:
         if inactive or scheduled_ms(row) is not None:
             return inactive or SCHEDULED, []
         market, terms = market_terms[klines.symbol(instrument_id)], venue_terms(row)
-        changed = terms_changed(market, terms)
+        changed = terms_changed(market, terms, "loaded")
         return f"Binance changed the contract's terms ({'; '.join(changed)})" if changed and still_sendable(market, terms) else None, changed
     except Exception as exc:  # an answer without the contract, its fields or filters
         return None, [f"Binance's answer does not give the terms ({type(exc).__name__}: {exc})"]
