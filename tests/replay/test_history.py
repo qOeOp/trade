@@ -795,12 +795,10 @@ class ReservationTests(unittest.TestCase):
 class HistoryRunTests(unittest.TestCase):
     def setUp(self):
         self.world = ReplayWorld("history")
+        self.addCleanup(self.world.close)  # after the contexts below, which restore the world's seams
         # Room for three replays at once, so these tests run the segments concurrently.
         self.enterContext(replay_seams.use(memory=lambda _: (3 * STAGE_MEMORY_BYTES + room.MARGIN, 0, 0, 0)))
         self.enterContext(patch.object(room, "reservation", lambda *_: STAGE_MEMORY_BYTES))
-
-    def tearDown(self):
-        self.world.close()
 
     def test_a_line_closes_only_after_every_segment_has_a_history_run(self):
         world = self.world
