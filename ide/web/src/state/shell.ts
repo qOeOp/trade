@@ -1,38 +1,37 @@
 // The shell's state: the page the editor shows (the research view, Market, Runs or History), which tool
 // window is open in each slot (one per slot, as IntelliJ), the last one opened there, each slot's size in
 // pixels, the island the user last worked in, and the command palette.
-// The left side is the research view's: opening a left tool window shows that view, and Market, Runs and
-// History have none beside them, so the left stripe marks one thing at a time. The slots and sizes persist
-// in browser storage when it is available. Right tools are shared; bottom tools follow the page, including
+// The slots and sizes persist in browser storage when it is available. Right tools are shared; bottom tools follow the page, including
 // when a saved layout or the side shortcut reopens them.
 import { atom, persistedAtom, useAtom } from "./atom";
 import { bottomToolOnPage, DEFAULT_BOTTOM, TOOL_PAGES, type ToolPage } from "../model/toolScope";
 import { chooseStage } from "./stage";
 
-export type Side = "left" | "right" | "bottom";
-export const SIDES: readonly Side[] = ["left", "right", "bottom"];
-/** `runsShown`, `marketShown`: that page has shown once, so it no longer opens its sides itself. */
+export type Side = "right" | "bottom";
+export const SIDES: readonly Side[] = ["right", "bottom"];
+/** `source`: the research page shows the selected version's source in place of the lineage.
+ *  `runsShown`, `marketShown`: that page has shown once, so it no longer opens its sides itself. */
 type ShellState = {
-  page: ToolPage;
+  page: ToolPage; source: boolean;
   open: Record<Side, string | null>; last: Record<Side, string>; size: Record<Side, number>;
   runsShown?: boolean; marketShown?: boolean;
 };
 
 const DEFAULTS: ShellState = {
-  page: "research",
-  open: { left: null, right: "inspector", bottom: "progress" },
-  last: { left: "versions", right: "inspector", bottom: "progress" },
-  size: { left: 400, right: 420, bottom: 260 },
+  page: "research", source: false,
+  open: { right: "inspector", bottom: "progress" },
+  last: { right: "inspector", bottom: "progress" },
+  size: { right: 420, bottom: 260 },
 };
 
 const isState = (v: unknown): v is ShellState => {
   const s = v as ShellState | null;
-  return !!s && TOOL_PAGES.includes(s.page)
+  return !!s && TOOL_PAGES.includes(s.page) && typeof s.source === "boolean"
     && SIDES.every((side) => typeof s.size?.[side] === "number" && typeof s.last?.[side] === "string"
       && (s.open?.[side] === null || typeof s.open?.[side] === "string"));
 };
 
-export const shell = persistedAtom<ShellState>("rg-shell@6", DEFAULTS, isState);
+export const shell = persistedAtom<ShellState>("rg-shell@7", DEFAULTS, isState);
 export const useShell = () => useAtom(shell);
 /** Whether the editor shows the Runs page. */
 export const useOnRunsPage = () => useAtom(shell).page === "runs";
@@ -41,8 +40,8 @@ export const useOnMarketPage = () => useAtom(shell).page === "market";
 
 const update = (f: (s: ShellState) => ShellState) => {
   const s = f(shell.get()), fallback = DEFAULT_BOTTOM[s.page];
-  shell.set({ ...s,
-    open: { ...s.open, left: s.page === "research" ? s.open.left : null, bottom: s.open.bottom === null || bottomToolOnPage(s.open.bottom, s.page) ? s.open.bottom : fallback },
+  shell.set({ ...s, source: s.source && s.page === "research",
+    open: { ...s.open, bottom: s.open.bottom === null || bottomToolOnPage(s.open.bottom, s.page) ? s.open.bottom : fallback },
     last: { ...s.last, bottom: bottomToolOnPage(s.last.bottom, s.page) ? s.last.bottom : fallback ?? s.last.bottom },
   });
 };
@@ -58,13 +57,12 @@ if (shell.get().page !== "research" && new URLSearchParams(window.location.searc
   update((s) => ({ ...s, page: "research" }));
 }
 
-// A saved layout with a left tool window beside another page.
-if (shell.get().page !== "research" && shell.get().open.left) update((s) => s);
+/** The research page: the lineage, or with `source` the selected version's source. */
+export const showResearchPage = (source: boolean) => update((s) => ({ ...s, page: "research", source }));
 
-/** Opens `id` on `side`; at the left, with the research view in the editor: the lineage, or the open file while
- *  `id` is Sources (shell/Editor.tsx). */
+/** Opens `id` on `side`. */
 export function showToolWindow(id: string, side: Side): void {
-  update((s) => ({ ...s, page: side === "left" ? "research" : s.page, open: { ...s.open, [side]: id }, last: { ...s.last, [side]: id } }));
+  update((s) => ({ ...s, open: { ...s.open, [side]: id }, last: { ...s.last, [side]: id } }));
 }
 
 /** Opens `id` on `side`, or hides the side when `id` is what it shows. */

@@ -9,7 +9,7 @@ import { loader } from "./load.mjs";
 const { react, render } = hooks();
 const box = (v) => { let x = v; return { get: () => x, set: (y) => { x = y; }, subscribe: () => () => {} }; };
 const theme = box("system"), island = box("editor");
-const shellState = { open: { left: null, right: null, bottom: null }, size: {}, page: "lineage" };
+const shellState = { open: { right: null, bottom: null }, size: {}, page: "lineage" };
 let launching = false;
 const shown = { stage: null }, hidden = [];
 const Stripe = () => null, empty = () => null, CommandPalette = () => null, view = { widgets: [] };
@@ -21,7 +21,7 @@ const { Shell } = await loader({ stubs: {
   "state/market": { useOverviewService: () => "absent" },
   "state/paper": { usePaperPanel: () => false },
   "widgets/paper/PaperDialogs": { PaperDialogs: empty }, "widgets/machines/MachinesDialog": { MachinesDialog: empty },
-  "state/shell": { SIDES: ["left", "right", "bottom"], setSideSize() {}, useShell: () => shellState, shell: box(shellState),
+  "state/shell": { SIDES: ["right", "bottom"], setSideSize() {}, useShell: () => shellState, shell: box(shellState),
                    activeIsland: island, paletteOpen: box(false), hideSide: (side) => hidden.push(side), showHistoryPage() {}, showLivePage() {},
                    showMarketPage() {}, showRunsPage() {}, toggleSide() {}, toggleToolWindow() {} },
   "state/theme": { theme, THEME_LABEL: { system: "System", light: "Light", dark: "Dark" }, cycleTheme() {}, useTheme: () => theme.get() },

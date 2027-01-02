@@ -21,8 +21,6 @@ import chartScatter from "lucide-static/icons/chart-scatter.svg?raw";
 import check from "lucide-static/icons/check.svg?raw";
 import chevronDown from "lucide-static/icons/chevron-down.svg?raw";
 import chevronRight from "lucide-static/icons/chevron-right.svg?raw";
-import chevronsDownUp from "lucide-static/icons/chevrons-down-up.svg?raw";
-import chevronsUpDown from "lucide-static/icons/chevrons-up-down.svg?raw";
 import circleAlert from "lucide-static/icons/circle-alert.svg?raw";
 import info from "lucide-static/icons/info.svg?raw";
 import star from "lucide-static/icons/star.svg?raw";
@@ -31,9 +29,6 @@ import monitor from "lucide-static/icons/monitor.svg?raw";
 import ellipsisVertical from "lucide-static/icons/ellipsis-vertical.svg?raw";
 import fileCode from "lucide-static/icons/file-code.svg?raw";
 import fileText from "lucide-static/icons/file-text.svg?raw";
-import folder from "lucide-static/icons/folder.svg?raw";
-import folderCode from "lucide-static/icons/folder-code.svg?raw";
-import folderOpen from "lucide-static/icons/folder-open.svg?raw";
 import gitCompare from "lucide-static/icons/git-compare.svg?raw";
 import gitFork from "lucide-static/icons/git-fork.svg?raw";
 import listTree from "lucide-static/icons/list-tree.svg?raw";
@@ -64,8 +59,6 @@ export const ICONS = {
   "panel-bottom": { svg: panelBottom },
   "panel-right": { svg: panelRight },
   locate: { svg: locate },
-  "expand-all": { svg: chevronsUpDown },
-  "collapse-all": { svg: chevronsDownUp },
   more: { svg: ellipsisVertical },
   hide: { svg: minus },
   copy: { svg: copy },
@@ -73,12 +66,9 @@ export const ICONS = {
   settings: { svg: settings },
   ledger: { svg: gitFork },
   "file.python": { svg: fileCode },
-  folder: { svg: folder },
-  "folder-open": { svg: folderOpen },
   diff: { svg: gitCompare },
   "tool.versions": { svg: listTree },
   "tool.inspector": { svg: fileText },
-  "tool.sources": { svg: folderCode },
   "tool.progress": { svg: chartColumn },
   "tool.readings": { svg: chartScatter },
   "tool.table": { svg: table },

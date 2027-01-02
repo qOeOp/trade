@@ -6,15 +6,15 @@ import { loader } from "./load.mjs";
 
 // The source view's state outside React: its hooks read their atoms directly.
 const atomModule = await loader().namespace("state/atom.ts");
-const shell = atomModule.atom({ page: "runs", last: { left: "versions" } }), selected = [];
+const shell = atomModule.atom({ page: "runs", source: false }), selected = [];
 const { useComparing, openSource, openDiff, toggleDiff, showLineage } = await loader({ sources: ["state/editors"], stubs: {
   "state/atom": { ...atomModule, useAtom: (a) => a.get() }, "state/selection": { select: (id) => selected.push(id) }, "state/linking": { requestFocus: () => {} },
-  "state/shell": { shell, showToolWindow: (id) => shell.set({ page: "research", last: { left: id } }) },
+  "state/shell": { shell, showResearchPage: (source) => shell.set({ page: "research", source }) },
 } }).namespace("state/editors.ts");
 
 test("a version's source opens whole and selects the version, so the editor and Details show the same one", () => {
   openSource("rsi@5");
-  assert.deepEqual([selected.at(-1), shell.get().last.left, useComparing()], ["rsi@5", "sources", false]);
+  assert.deepEqual([selected.at(-1), shell.get().source, useComparing()], ["rsi@5", true, false]);
 });
 
 test("the comparison stays on from version to version until it is turned off or the source view is left", () => {
@@ -23,7 +23,7 @@ test("the comparison stays on from version to version until it is turned off or 
   assert.equal(useComparing(), true);
   toggleDiff();
   assert.equal(useComparing(), false);
-  for (const leave of [showLineage, () => shell.set({ page: "runs", last: { left: "sources" } })]) {
+  for (const leave of [showLineage, () => shell.set({ page: "runs", source: false })]) {
     openDiff("rsi@3");
     assert.deepEqual([selected.at(-1), useComparing()], ["rsi@3", true], "Details' Diff opens the comparison");
     leave();
