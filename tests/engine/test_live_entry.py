@@ -1595,6 +1595,29 @@ class NativeEntryTests(unittest.TestCase):
                 live_lifecycle.source_outcome(self.session, self.engine.cache)
                 self.assertTrue(self.session.failed)
 
+    def test_a_close_the_stops_own_left_nothing_for_does_not_fail_a_run_that_ends(self):
+        for case, failed in (("close", False), ("stop order", True), ("rewarming", True), ("interrupted", True)):
+            with self.subTest(case):
+                if failed:
+                    self.doCleanups()
+                    self.setUp()
+                position = self.owned_position()
+                last = self.reduction("0.500") if case != "stop order" else self.source.order_factory.stop_market(
+                    self.iid, OrderSide.SELL, Quantity.from_str("0.500"), Price.from_str("90.00"), reduce_only=True)
+                if case == "interrupted":
+                    self.session.interrupt_requested.set()
+                    self.session.observe_stop_intent()
+                else:
+                    self.session.begin_stop("requested")
+                    self.session.rewarming = case == "rewarming"
+                for order in (self.reduction("0.500"), last):
+                    Strategy.submit_order(self.source, order, position_id=position.id)
+                    self.advance("99.00", "100.00")
+                self.assertEqual(self.engine.cache.order(last.client_order_id).status, OrderStatus.DENIED)
+                live_lifecycle.source_outcome(self.session, self.engine.cache)
+                self.assertEqual((self.session.failed, self.session.native_order_failure), (failed, failed), self.read_events("source_findings"))
+                self.assertEqual(len(self.read_events("close_refused")), not failed)
+
     def test_a_refused_stop_of_a_closed_position_ends_the_run_at_once(self):
         self.refused_close(self.source.order_factory.stop_market(self.iid, OrderSide.SELL, Quantity.from_str("0.500"),
                                                                  Price.from_str("90.00"), reduce_only=True))

@@ -311,9 +311,8 @@ def record_native(session, owner, kind: str, event, *, stop: bool) -> None:
         session.native_order_failure = session.failed = True
         if stop:
             session.begin_stop("native_order_failure")
+    if kind == "order" and name in {"OrderDenied", "OrderRejected", "OrderExpired"}:
         resend_close(session, native_cache(owner), event)  # read only here: a dispatching cache is borrowed
-    elif kind == "order" and name == "OrderExpired":
-        resend_close(session, native_cache(owner), event)
     try:
         payload = native_event(event)
     except Exception:
