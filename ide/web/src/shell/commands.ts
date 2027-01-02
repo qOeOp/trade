@@ -3,21 +3,23 @@ import { cycleTheme, THEME_LABEL, type ThemeChoice } from "../state/theme";
 import { requestFocus } from "../state/linking";
 import { showLineage } from "../state/editors";
 import { activeIsland, hideSide, paletteOpen, shell, showHistoryPage, showLivePage, showMarketPage, showRunsPage, SIDES, toggleSide, toggleToolWindow, type Side } from "../state/shell";
+import type { ToolPage } from "../model/toolScope";
 import type { ToolWindow } from "./toolWindows";
 import { executionPlane } from "../lib/plane";
 import { openLiveCredentials, openLiveLaunch } from "../state/liveWorkspace";
 
-export type Action = { id: string; label: string; keys?: string; binding?: string; whileTyping?: boolean; run: () => void };
+export type Action = { id: string; label: string; keys?: string; binding?: string; whileTyping?: boolean; closes?: () => boolean; run: () => void };
 
-/** `market`: the page's server has market data, so the Market page can open. `theme`: the current choice, which the
- *  theme command names, so the caller rebuilds the list when it changes. */
-export function commands(windows: readonly ToolWindow[], market: boolean, theme: ThemeChoice): Action[] {
+/** `market`: the page's server has market data, so the Market page can open. `page`: the one shown. `theme`: the current
+ *  choice, which the theme command names, so the caller rebuilds the list when it changes. */
+export function commands(windows: readonly ToolWindow[], market: boolean, page: ToolPage, theme: ThemeChoice): Action[] {
   return [
-    { id: "palette", label: "Go to a version or run a command", keys: "⌘K", binding: "$mod+KeyK", whileTyping: true, run: () => paletteOpen.set(!paletteOpen.get()) },
+    { id: "palette", label: "Go to a version or run a command", keys: "⌘K", binding: "$mod+KeyK", whileTyping: true, closes: () => paletteOpen.get(), run: () => paletteOpen.set(!paletteOpen.get()) },
     // From anywhere, without tabbing through every island first.
     { id: "toolbar", label: "Focus the main toolbar", keys: "⌥T", binding: "Alt+KeyT", whileTyping: true,
       run: () => document.querySelector<HTMLElement>("#main-toolbar button:not([disabled])")?.focus() },
-    { id: "axis-start", label: "Back to the axis start", keys: "Home", binding: "Home", run: () => requestFocus("") },
+    // Elsewhere Home is the browser's: it scrolls the page shown to its top.
+    ...(page === "research" ? [{ id: "axis-start", label: "Back to the axis start", keys: "Home", binding: "Home", run: () => requestFocus("") }] : []),
     ...windows.map((w): Action => ({
       id: `tool:${w.id}`, label: `Toggle ${w.renderer.title}`, keys: w.shortcut?.keys, binding: w.shortcut?.binding,
       run: () => toggleToolWindow(w.id, w.side),

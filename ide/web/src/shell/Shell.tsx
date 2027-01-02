@@ -39,8 +39,8 @@ export function Shell({ notices }: { notices: ReactNode }) {
   const { open, size, page } = useShell();
   const windows = useMemo(() => toolWindows(view.widgets, market, page), [view.widgets, market, page]);
   const theme = useTheme();
-  const actions = useMemo(() => commands(windows, market, theme), [windows, market, theme]);
-  useEffect(() => bind(actions.flatMap((a) => (a.binding ? [{ keys: a.binding, run: a.run, whileTyping: a.whileTyping }] : []))), [actions]);
+  const actions = useMemo(() => commands(windows, market, page, theme), [windows, market, page, theme]);
+  useEffect(() => bind(actions.flatMap((a) => (a.binding ? [{ keys: a.binding, run: a.run, whileTyping: a.whileTyping, closes: a.closes }] : []))), [actions]);
   const shown = (side: Side) => windows.find((w) => w.side === side && w.id === open[side]);
   const left = shown("left"), right = shown("right"), bottom = shown("bottom");
   const refs = { left: usePanelRef(), right: usePanelRef(), bottom: usePanelRef() };
