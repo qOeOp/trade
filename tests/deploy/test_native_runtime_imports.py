@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from tests.live_loopback.harness import MEMORY_CACHE
+from tests.live_loopback.harness import MEMORY_CACHE, test_ids
 
 
 SCRIPT = Path(__file__).resolve().parents[2] / ".github/scripts/check-native-runtime.py"
@@ -103,16 +103,19 @@ class NativeRuntimeImportTests(unittest.TestCase):
         self.preimports("service", written=pair, decided="")
         self.preimports("service", written="", decided=pair)
 
-    def test_the_runtime_check_runs_each_live_loopback_test_that_skips_without_redis(self):
-        root = SCRIPT.parents[2]
-        names = CHECK["redis_restart_tests"](root)
+    def test_the_runtime_check_and_quality_together_run_every_live_loopback_test_once(self):
+        redis, others = test_ids(redis=True), test_ids(redis=False)
         self.assertIn("tests.live_loopback.test_begun_stop.BegunStopTests."
-                      "test_an_open_position_is_closed_by_the_next_start", names)
-        if MEMORY_CACHE:  # where Redis is missing, unittest's own skip mark says which tests those are
-            suite = unittest.defaultTestLoader.discover(str(root / "tests/live_loopback"), top_level_dir=str(root))
-            skipped = {test.id() for test in CHECK["_cases"](suite) if getattr(test, "__unittest_skip__", False)
-                       or getattr(getattr(test, test._testMethodName), "__unittest_skip__", False)}
-            self.assertEqual(set(names), skipped)
+                      "test_an_open_position_is_closed_by_the_next_start", redis)
+        def cases(suite):
+            for test in suite:
+                yield from cases(test) if isinstance(test, unittest.TestSuite) else (test,)
+        root = SCRIPT.parents[2]
+        found = list(cases(unittest.defaultTestLoader.discover(str(root / "tests/live_loopback"), top_level_dir=str(root))))
+        self.assertEqual(sorted([*redis, *others]), sorted(test.id() for test in found))
+        if MEMORY_CACHE:  # where Redis is missing, unittest's own skip mark says which tests need it
+            self.assertEqual(set(redis), {test.id() for test in found if getattr(test, "__unittest_skip__", False)
+                                          or getattr(getattr(test, test._testMethodName), "__unittest_skip__", False)})
 
     def test_runtime_preimports_remain_engine_only(self):
         self.assertEqual(self.preimports("runtime"), ["engine"])

@@ -4,7 +4,6 @@ The small protected-entry replay is a packaging regression check, not the paired
 """
 
 import argparse
-from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 import importlib
@@ -171,31 +170,9 @@ def check_live_native_cache_failure() -> None:
         check=True, timeout=25)
 
 
-def _cases(suite: unittest.TestSuite) -> Iterator[unittest.TestCase]:
-    for test in suite:
-        if isinstance(test, unittest.TestSuite):
-            yield from _cases(test)
-        else:
-            yield test
-
-
-def redis_restart_tests(root: Path) -> list[str]:
-    """The Live loopback tests that start a run again on its native cache (tests.live_loopback.harness.needs_redis).
-    Quality runs the others, and skips these: it has no Redis."""
-    suite = unittest.defaultTestLoader.discover(str(root / "tests/live_loopback"), top_level_dir=str(root))
-    names = []
-    for test in _cases(suite):
-        method = getattr(type(test), test._testMethodName, None)
-        if method is None:  # a module that does not import
-            test.debug()
-        if getattr(test, "needs_redis", False) or getattr(method, "needs_redis", False):
-            names.append(test.id())
-    return names
-
-
 def check_live_restarts(root: Path) -> None:
-    """Each test in its own process, 12 at once at least (at 8 the job came within half a minute of its 30),
-    as run-tests.py runs the other Live loopback tests: they wait on the real clock. Engine code is the image's; the tests,
+    """Each test in its own process, 32 at once at least, as run-tests.py runs the other Live loopback tests: they wait
+    on the real clock. Engine code is the image's; the tests,
     and the host packages they read a journal with, are the checkout's."""
     environment = {**os.environ, "PYTHONPATH": os.pathsep.join(("/opt/trade", str(root))), "PYTHONSAFEPATH": "1"}
 
@@ -214,10 +191,12 @@ def check_live_restarts(root: Path) -> None:
             done = subprocess.CompletedProcess(exc.cmd, 1, "", f"{exc}\n{exc.stderr!r}")
         return name, done, time.monotonic() - start
 
-    names = redis_restart_tests(root)
+    from tests.live_loopback.harness import test_ids
+
+    names = test_ids(redis=True)
     assert names, "no Live loopback test needs Redis"
     failed = []
-    with ThreadPoolExecutor(max(12, os.process_cpu_count() or 1)) as pool:
+    with ThreadPoolExecutor(max(32, os.process_cpu_count() or 1)) as pool:
         for name, done, seconds in pool.map(run, names):
             passed = done.returncode == 0 and "skipped=" not in done.stderr
             print(f"=== {name}: {'ok' if passed else 'FAILED'} in {seconds:.1f} s", flush=True)
