@@ -72,6 +72,7 @@ on:
       - tests/registration/__init__.py
       - tests/registration/world.py
       - tests/research_graph/__init__.py
+      - tests/research_graph/graph_contract.py
       - tests/research_graph/test_research_graph.py
       - tests/research_graph/test_research_sync.py
       - tests/research_graph/test_serve.py
@@ -446,7 +447,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         # A main build is named by its sha-REV index only: releases pin digests, and nothing reads a `main` tag of
-        # these three images (ghcr-retention.py keeps every main commit's sha-REV versions).
+        # these images (ghcr-retention.py keeps every main commit's sha-REV versions).
         run: |
           revision="$(git rev-parse HEAD)"
           alias=''

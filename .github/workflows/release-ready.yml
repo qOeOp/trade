@@ -1,18 +1,10 @@
 name: release-ready
 
 on:
-  # The eligibility tests run only when the publisher, its tests or the runtime inputs they parse change.
-  pull_request:
-    branches: [main]
-    paths:
-      - .github/workflows/release-ready.yml
-      - .github/scripts/release-ready.cjs
-      - .github/scripts/release-ready.test.cjs
-      - deploy/runtime_inputs.py
-      - engine/runtime/Dockerfile
   # A version tag pushed by hand wakes the publisher for deploy-ready. The release workflow's own tag never does (a tag
   # made with GITHUB_TOKEN starts no workflow), so release.cjs dispatches this workflow instead. GitHub does not
-  # evaluate path filters for tag pushes, so `paths` below limits only main pushes.
+  # evaluate path filters for tag pushes, so `paths` below limits only main pushes: the publisher, its tests and the
+  # runtime inputs they parse. A pull request runs the tests in quality, which it needs to merge.
   push:
     branches: [main]
     tags: ['v*']
@@ -30,9 +22,10 @@ on:
   # release tick (deploy/release.py choose, ensure) then holds instead of switching to, or finishing a switch to, a
   # commit that is no longer the channel's newest decision.
   workflow_run:  # zizmor: ignore[dangerous-triggers]
-    # Every workflow whose check can land on a version's commit while it is main's head: green() reads every check
-    # there, so each one's end must decide again (the schedule below runs hours apart, #4934). docs-pages is not part
-    # of a release.
+    # Every workflow whose check lands on a version's commit for a push: green() reads every check there, so each
+    # one's end must decide again (the schedule below runs hours apart, #4934). docs-pages is not part of a release.
+    # ghcr-retention, zizmor and rehearse-setup land there by schedule or by hand; they are left out because their
+    # start would withhold a version already admitted (#7106), and the next callback or the schedule decides after them.
     workflows: [quality, ide-web, ide-image, runtime-image, runtime-image-sbom, release, release-plane, CodeQL, main-red]
     types: [in_progress, completed]
     branches: [main, 'release/0.*']
@@ -46,15 +39,14 @@ permissions:
   contents: read
 
 concurrency:
-  # Main callbacks keep one publisher; a queued PR test must not be replaced by a main callback.
-  group: ${{ github.event_name == 'pull_request' && format('release-ready-pr-{0}', github.event.pull_request.number) || 'release-ready' }}
+  group: release-ready  # one publisher
   cancel-in-progress: false
 
 jobs:
   # The tests run the production runtime input helper with system python3. A callback, tag push or scheduled run
-  # executes main's publisher, whose own pull request and main push already ran them.
+  # executes main's publisher, whose own pull request (quality) and main push already ran them.
   eligibility-tests:
-    if: github.event_name == 'pull_request' || github.event_name == 'push' && github.ref_type == 'branch'
+    if: github.event_name == 'push' && github.ref_type == 'branch'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -69,7 +61,7 @@ jobs:
   release-ready:
     # On a main push the publisher waits for its tests; on a tag push or any other main event they are skipped.
     if: >-
-      !cancelled() && github.event_name != 'pull_request' &&
+      !cancelled() &&
       (needs.eligibility-tests.result == 'success' ||
        (github.event_name != 'push' || github.ref_type == 'tag') && needs.eligibility-tests.result == 'skipped')
     needs: eligibility-tests

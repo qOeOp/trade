@@ -542,6 +542,8 @@ class ReplaySelectorTests(ReplayScriptCase):
         self.assertFalse(select(), "the image installs with --no-install-project and never builds the package")
         write('["cli", "engine", "shared"]', dependencies='["a", "b"]')
         self.assertTrue(select(), "a declared dependency is a replay input")
+        self.commit({"pyproject.toml": "[project\n"})
+        self.assertTrue(select(), "a file that cannot be read is a changed one")
 
     def test_a_pull_request_compares_with_its_base_and_other_events_build(self):
         self.assertFalse(self.select("pull_request", base=self.built))
