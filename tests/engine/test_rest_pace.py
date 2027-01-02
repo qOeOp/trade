@@ -78,8 +78,17 @@ class PaceTests(unittest.TestCase):
             for _ in range(rest_pace.FUNDING_PAGES_PER_5_MINUTES + 1):
                 self.take(f"{FAPI}/fapi/v1/fundingRate?limit=1000")
             self.assertEqual(sum(self.slept), 600.0)
-            self.take(f"{FAPI}/fapi/v1/fundingRate?symbol=AAAUSDT&limit=200")
+            for _ in range(rest_pace.FUNDING_PER_5_MINUTES - 2):  # a pre-read of each contract's own history
+                self.take(f"{FAPI}/fapi/v1/fundingRate?symbol=AAAUSDT&limit=200")
             self.assertEqual(sum(self.slept), 600.0)
+            self.now[0] += 300  # the pages' window is over
+            self.take(f"{FAPI}/fapi/v1/fundingInfo")
+            for _ in range(rest_pace.FUNDING_PER_5_MINUTES - 3):
+                self.take(f"{FAPI}/fapi/v1/fundingRate?symbol=AAAUSDT&limit=200")
+            for owed, waited in ((2, 600.0), (3, 900.0)):  # fundingInfo and contracts with a short history at T
+                with mock.patch.object(warmup_read.TABLE, "owed", owed):
+                    warmup_read.start(["AAAUSDT"])
+                self.assertEqual(sum(self.slept), waited, owed)
 
 
 if __name__ == "__main__":

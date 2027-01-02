@@ -109,10 +109,12 @@ def room(origin: str, units: int, clock=None, sleep=None, *, account: bool = Tru
           sleep or time.sleep, count=False, stopped=stopped)
 
 
-def funding_room(origin: str, pages: int, stopped=lambda: False) -> None:
-    """Wait until `origin` may be asked for `pages` fundingRate pages of more than FUNDING_ROWS, without counting them."""
-    _wait(f"{urllib.parse.urlsplit(origin).netloc} funding pages", pages, 300.0, FUNDING_PAGES_PER_5_MINUTES, time.monotonic,
-          time.sleep, count=False, stopped=stopped)
+def funding_room(origin: str, pages: int, others: int, stopped=lambda: False) -> None:
+    """Wait until `origin` may be asked for `pages` fundingRate pages of more than FUNDING_ROWS and `others` funding reads
+    (at most the whole of their budget), without counting them."""
+    for budget, units, size in (("funding pages", pages, FUNDING_PAGES_PER_5_MINUTES), ("funding", others, FUNDING_PER_5_MINUTES)):
+        _wait(f"{urllib.parse.urlsplit(origin).netloc} {budget}", min(units, size), 300.0, size, time.monotonic, time.sleep,
+              count=False, stopped=stopped)
 
 
 def fits(origin: str, units: int) -> bool:

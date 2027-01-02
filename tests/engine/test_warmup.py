@@ -265,7 +265,7 @@ class FundingTests(unittest.TestCase):
         now = (base + 798 * hour + 30 * 60_000) * NS
         names = ("AAAUSDT-PERP.BINANCE", "BBBUSDT-PERP.BINANCE")
         summary = warmup_read.preread(names, (), 90, now, None, get)
-        self.assertEqual((summary["reads"], summary["failed"]), (3, 1))
+        self.assertEqual((summary["reads"], summary["failed"], warmup_read.TABLE.owed), (3, 1, 2))  # fundingInfo and B at T
         self.assertEqual(sorted(asked), [("AAAUSDT", 200), ("BBBUSDT", 200)])
         asked.clear(), failing.clear()
         for name, symbol in zip(names, ("AAAUSDT", "BBBUSDT"), strict=True):
@@ -276,6 +276,25 @@ class FundingTests(unittest.TestCase):
         with mock.patch.object(warmup_read.time, "time_ns", lambda: now + 30 * 60 * 10**9):
             warmup_read.settlements(names[0], now + 2 * 60_000 * NS, 90, None, get)
         self.assertEqual(len(asked), 2)
+
+    def test_a_settlement_published_late_is_read_again_for_a_t_a_minute_after_its_hour(self):
+        hour, base, clock = 3_600_000, 1_759_276_800_000, [0]
+        times = [base + index * 8 * hour for index in range(5)]
+        at = times[4] * NS + 60 * 10**9
+
+        def get(url, proxy_url):
+            if url.endswith("/fapi/v1/fundingInfo"):
+                return [{"symbol": "AAAUSDT", "fundingIntervalHours": 8}]
+            shown = times if clock[0] >= at + 25 * 10**9 else times[:4]  # 85 s after the hour
+            return [{"symbol": "AAAUSDT", "fundingTime": stamp, "fundingRate": "0.0001"} for stamp in funding_page(url, shown)]
+        self.addCleanup(history.clear)
+        with mock.patch.object(warmup_read.time, "time_ns", lambda: clock[0]):
+            clock[0] = at + 15 * 10**9
+            with self.assertRaises(warmup_read.FundingPending):
+                warmup_read.settlements(IID, at, 3, None, get)
+            clock[0] = at + 26 * 10**9
+            self.assertEqual([update.ts_event for update in warmup_read.settlements(IID, at, 3, None, get)[0]],
+                             [stamp * NS for stamp in times[2:]])
 
     def test_a_start_at_a_settlement_hour_waits_until_binance_publishes_it(self):
         hour = 3_600_000
