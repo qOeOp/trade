@@ -50,7 +50,6 @@ IDE 是看研究、Paper、Live 和市场的页面，也是用户自己做确认
 | 访问 | 只接受配置的 Host；跨站请求除打开页面本身外一律拒绝；不发 CORS 头 |
 | 写请求 | 研究图接口没有写口。转发给 Paper（`/api/paper/`）、首次启动设置（`/api/setup/`）和远程机器的请求只有 GET 和 POST；POST 须同源（`Sec-Fetch-Site: same-origin`）并带服务启动时生成、放进页面的令牌（`X-Trade-Paper-Token`），缺一即回 403、不转发。Live 的请求同样检查 |
 | 市场概览 | `/api/overview/` 只转发 GET，其他方法回 405；它只读公开行情与消息 |
-| 发布主机 | 带 `--execution-plane`：只服务 Paper、Live、路线列表和各路线的推荐读数；研究图和它背后的读取一律回 409 `RESEARCH_ON_WORKSTATION`，研究只在工作站的 IDE 里看 |
 
 ## 镜像
 

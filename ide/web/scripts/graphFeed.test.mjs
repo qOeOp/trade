@@ -332,7 +332,7 @@ test("a dropped stream the browser cannot reconnect is said until it is served a
   assert.equal(p.urls.length, 1, "the browser reconnects it, not the page");
 });
 
-test("a closed stream is not reopened behind a hidden page, twice, or once the sign-in expired", async () => {
+test("a closed stream is not reopened behind a hidden page, or twice", async () => {
   const p = await page();
   await p.answer(0, 200, view("a"));
   p.fail(true);
@@ -348,12 +348,6 @@ test("a closed stream is not reopened behind a hidden page, twice, or once the s
   await p.wait();
   assert.equal(p.streams(), 1);
   await p.answer(2, 200, view("a"));
-  p.fail(true);
-  await p.wait();
-  await p.answer(3, 401, {});
-  await p.wait();
-  assert.equal(p.streams(), 0);
-  assert.equal(p.requests.length, 4);
 });
 
 test("the lines to choose from come back after the service did not answer", async () => {

@@ -5,12 +5,6 @@ import { RoleMark } from "../icons/marks";
 import { PredictionMark } from "./PredictionMark";
 import { ReadingBadge } from "./ReadingBadge";
 
-/** A version's name alone, where the page has no reading of it (the release host). */
-export const VersionName = ({ version }: { version: string }) => {
-  const [name, revision] = version.split("@");
-  return <span className="flex min-w-0 font-mono"><span className="truncate font-semibold">{name}</span>{revision && <span className="shrink-0 text-fg-faint">@{revision}</span>}</span>;
-};
-
 // One version on one line, the same wherever it appears (canvas, tree, palette, status bar): role
 // mark, reading badge, a fixed slot for the prediction mark, then the name, at fixed gaps. A version that
 // lost eligibility has no badge, and `dim` fades all but its mark (the only red on it) to 40%. The badge's edge shows

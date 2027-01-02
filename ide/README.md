@@ -19,8 +19,7 @@ checks of each request.
 - **The view.** The page reads `/api/view?line=&since=&at=` (200 a view, 202 a state, 503 the failure while no head can be read)
   and follows `/api/events` (Server-Sent Events, a heartbeat every 15 s). Without `line` the graph is the only open line's; with
   several open the page lists them. An explicit `at` always reads exactly that snapshot.
-- **Following the head.** While a page without `at` is open the head is read every 5 s; with `--research` (a mirror) it comes
-  from the mirror's controller, which syncs from DoltHub every 60 s. When it moves, the page replaces its view in place and keeps
+- **Following the head.** While a page without `at` is open the head is read every 5 s. When it moves, the page replaces its view in place and keeps
   the selected version. A failed refresh is told over the view the page holds, and the status bar names the update's target
   apart from the snapshot shown. A hidden page closes its stream and stops its polls. A phone draws no graph and reads neither.
 - **The Research line menu** lists every line, closed ones too (`/api/lines`), and the open line's gates before the next
@@ -35,7 +34,6 @@ checks of each request.
 | `--paper=URL` | `/api/paper/` from the paper daemon (`python -m cli.main paper serve`, port 8767; `paper/serve.py`): ▶ and ■ on each version and the Runs page. ▶ asks where to run once a remote machine is registered (Settings → Remote machines); a run there is known as `<machine>/<id>`. The daemon writes only through the command line ([design](../docs/plans/paper-trading-design.zh.md)) |
 | `--overview=URL` | GETs under `/api/overview/` (any other method is 405) from the market overview service (`overview/`, Node 24, no runtime dependencies): the Market page. It reads public market data and headlines with no credential and keeps everything in memory ([design](../docs/plans/ide-market-overview.zh.md)); check it with `npm test` and `npm run check` there |
 | `--market-import=FILE` | `/api/market-import`, the status file `market follow` writes, with `stale` once its round began over 26 hours ago (503 without a readable status); the status bar names the service's state |
-| `--execution-plane` | the release host's Web: Paper, Live, `/api/lines`, `/api/readings`, `/api/about` and `/api/market-import` only. The graph, every read behind it and `/api/market/local` answer 409 `RESEARCH_ON_WORKSTATION`. It opens on Runs, and the toolbar's Version picks the version for Run paper and Live's launch |
 
 ## Developing the page
 

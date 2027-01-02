@@ -38,7 +38,6 @@ async function reload(sessionStorage, accepted, health = async () => ({}), runs 
     "state/phone": { phoneNow: () => phone, openRun: (r) => shown.push(["openRun", r.kind, r.id]) },
     "state/shell": { showRunsPage: () => shown.push(["showRunsPage"]) },
     "state/stage": { chooseRun: (r) => shown.push(["chooseRun", r.paper_id]), pickWanted: () => false },
-    "state/session": { sessionRequired: atom(false) },
   } });
   const paper = { ...await graph.namespace("state/paper.ts"), ...await graph.namespace("state/paperRunActions.ts") };
   const pending = graph.loaded("lib/pendingStarts.ts");

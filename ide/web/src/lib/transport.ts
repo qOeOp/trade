@@ -23,18 +23,6 @@ export const errorText = (e: unknown) => (e instanceof ApiError ? `${e.code}: ${
 /** The page's token for Paper, setup and Live writes; empty when none of them is configured. */
 const paperToken = () => document.querySelector<HTMLMetaElement>('meta[name="trade-paper-token"]')?.content ?? "";
 
-// An expired sign-in: OAuth2 Proxy in front of a deployment answers every /api request 401 once its session cookie
-// lapses, and keeps doing so until the operator signs in again, which reloads the page. From the first 401 the page
-// stops asking (lib/polled.ts checks signedOut) and says to sign in (state/session.ts).
-let expired = false;
-let onExpired: () => void = () => {};
-/** What the page says in place of the graph when it cannot read it for an expired sign-in. */
-export const SIGN_IN = "Sign in again to read the ledger.";
-/** Whether an answer of the page's server has said its sign-in expired. */
-export const signedOut = () => expired;
-/** What to do once when the sign-in expires. */
-export const whenSignedOut = (act: () => void) => { onExpired = act; if (expired) act(); };
-
 /** Any request to the page's own server. A write refused before forwarding after a release can renew its nonce and
  *  retry exactly once. */
 export async function pageFetch(url: string, init: RequestInit = {}): Promise<Response> {
@@ -49,7 +37,6 @@ export async function pageFetch(url: string, init: RequestInit = {}): Promise<Re
   const renewed = writing && response.status === 403 ? response.headers.get("x-trade-paper-token") : null;
   const meta = renewed && document.querySelector<HTMLMetaElement>('meta[name="trade-paper-token"]');
   if (meta && renewed) { meta.content = renewed; response = await send(); }
-  if (response.status === 401 && !expired) { expired = true; onExpired(); }
   return response;
 }
 
@@ -58,8 +45,8 @@ const steps = (found: unknown): string[] =>
   Array.isArray(found) ? found.filter((step): step is string => typeof step === "string") : [];
 
 /** One JSON request to the service `name` (PAPER) under `url`; throws its refusal as an ApiError, `name`_UNAVAILABLE
- *  when nothing answered and `name`_FAILED when the answer is not JSON. `signIn`, when given, is what a 401 says. */
-export async function serviceApi<T>(name: string, url: string, init: { method?: string; body?: unknown } = {}, signIn?: string): Promise<T> {
+ *  when nothing answered and `name`_FAILED when the answer is not JSON. */
+export async function serviceApi<T>(name: string, url: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
   let response: Response;
   try {
     response = await pageFetch(url, {
@@ -70,7 +57,6 @@ export async function serviceApi<T>(name: string, url: string, init: { method?: 
   } catch (error) {
     throw new NoAnswer(`${name}_UNAVAILABLE`, String(error));
   }
-  if (signIn && response.status === 401) throw new ApiError("AUTH_REQUIRED", signIn);
   if (response.status === 204) return undefined as T;
   const body = await response.json().catch(() => ({ code: `${name}_FAILED`, message: `${response.status} ${response.statusText}` }));
   if (!response.ok) {

@@ -6,7 +6,6 @@
 import type { Candle } from "./bars";
 import type { JournalLine } from "./journal";
 import { liveApiAt } from "./liveTradingApi";
-import type { Place } from "./place";
 import { getJson, type Unread } from "./transport";
 
 type Bars = { bars: { columns: string[]; rows: (string | number)[][] } };
@@ -24,8 +23,8 @@ export type FetchedMinutes = { kind: "bars"; bars: JournalLine[] } | { kind: "ab
 
 const MINUTE_NS = 60e9;
 
-/** `symbol`'s minutes in `environment`, read by the Live control at `place`, opening from `from` up to `to` (ms), each stamped at its close as a paper bar is. */
-export async function fetchMinutes(place: Place, environment: "live" | "demo", symbol: string, from: number, to: number): Promise<FetchedMinutes> {
+/** `symbol`'s minutes in `environment`, read by the Live control of the machine `place`, opening from `from` up to `to` (ms), each stamped at its close as a paper bar is. */
+export async function fetchMinutes(place: string, environment: "live" | "demo", symbol: string, from: number, to: number): Promise<FetchedMinutes> {
   let minutes: number[][];
   try { minutes = (await liveApiAt(place)<{ minutes: number[][] }>(`/minutes/${environment}/${encodeURIComponent(symbol)}/${from}/${to}`)).minutes; }
   catch (error) { return { kind: "absent", message: error instanceof Error ? error.message : String(error) }; }

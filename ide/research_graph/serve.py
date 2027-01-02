@@ -12,8 +12,7 @@ profile given or the active one), `market coverage` for the contracts the market
 the container's memory has room for their peak (`GRAPH` for a graph, `HISTORY` for `research history`, `HEAVY` for another read of research data,
 `LIGHT` for a ledger head, status or line list), so a page's burst of reads fits it and further reads wait their turn; the kernel kills a product process
 before this server or the overview, and such a read is answered `OUT_OF_MEMORY`, which a page may ask again. While
-a page without `at` is open the head is read every `poll` seconds (a research mirror's from its controller, the
-only place a Sync moves it, so no product process runs per read); when it moves, each open page's graph is fetched
+a page without `at` is open the head is read every `poll` seconds; when it moves, each open page's graph is fetched
 once at the new head, the latest only. Graphs are asked for in one queue, oldest first, an open page's first: one draw
 runs at a time, and a question about a kept graph never waits behind it. A graph is spared its draw when `research
 unchanged` says a named line's graph drawn at another commit is the same at the new one: the live graph this server
@@ -26,8 +25,7 @@ Every other product read (a trial's report, a version's comparison, a line's sta
 bars, the market directory's contracts, read once per UTC day) is kept by what it was read for in one cache of at most `KEPT` bytes of JSON, least recently used dropped first,
 and the ledger's state `/api/about` gives (`ledger service status`) for the head for up to `STATUS_SECONDS`.
 A head whose history does not continue the one read before (the old head is not in its log: the ledger was replaced) drops every view, failure and read kept for the old history's commits.
-With --execution-plane (the release host) the graph, every read behind it and `/api/market/local` answer
-RESEARCH_ON_WORKSTATION. Nothing is written anywhere.
+Nothing is written anywhere.
 
 The product's command line is `product.Product` (that module sets `GRAPH`, `HEAVY`, `HISTORY` and `LIGHT`) and what is held of
 the ledger is `hub.Hub` (that module sets `CACHED`, `KEPT` and `STATUS_SECONDS`); this module holds the routes, the
@@ -93,7 +91,7 @@ from .released import Released
 from . import exec_remote, live_proxy, render
 from .machines import Fleet
 from .hub import Client, Hub
-from .product import COMMIT, Product, ProductError, _failure, mirror_head
+from .product import COMMIT, Product, ProductError, _failure
 
 HEARTBEAT = 15.0
 FORWARDED_HEADERS = ("Content-Type", "Accept", "Sec-Fetch-Site", "Sec-Fetch-Mode")
@@ -109,11 +107,6 @@ ACTION = {"method": ("METHOD_NOT_ALLOWED", "only GET and POST are forwarded"),
           "length": ("BAD_REQUEST", "{}"), "size": ("TOO_LARGE", "{} bytes"),
           "unframed": ("LENGTH_REQUIRED", "an action names its content length"),
           "incomplete": ("BAD_REQUEST", "the request body is incomplete")}
-# What an execution-plane Web (the release host) refuses: the graph, every read behind it and the Market page's held
-# contracts; it mounts no market directory.
-RESEARCH_READS = frozenset({"/api/view", "/api/events", "/api/history", "/api/trial", "/api/comparison", "/api/state", "/api/testing", "/api/bars",
-                            "/api/market/local"})
-ELSEWHERE = {"code": "RESEARCH_ON_WORKSTATION", "message": "this host serves Paper and Live only; research is read in the workstation IDE"}
 DEV = "/"  # with --dev-assets: what is not the page or under /api/ goes to the Vite dev server
 SYMBOL = re.compile(r"[^\W_]+\Z")  # engine.config.SYMBOL: a contract as the market holds it, a non-ASCII coin included
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")  # a UTC day
@@ -180,38 +173,26 @@ def _takes_gzip(accepted: str | None) -> bool:
 @dataclass(frozen=True)
 class Options:
     """What a deployment adds to the graph, each `ide.py serve` option of that name (cli.py): the services forwarded
-    to, the market-import status file, Live's socket and router, the registered remote machines, the dev server, and
-    whether this is the execution plane (the release host)."""
+    to, the market-import status file, the registered remote machines and the dev server."""
 
     paper: str | None = None
     market_import: Path | None = None
     overview: str | None = None
-    research: str | None = None
     setup: str | None = None
-    live_socket: Path | None = None
-    live_router: str | None = None
     version: str | None = None
     dev_assets: str | None = None
-    execution: bool = False
     remote: Path | None = None
     admission: Path | None = None  # this computer's research-only Live control's socket (exec_remote)
 
 
 def handler(hub: Hub, hosts: frozenset[str], options: Options) -> type[BaseHTTPRequestHandler]:
-    if (options.live_socket is None) != (options.live_router is None):
-        raise ValueError("Live needs both its private socket and trusted router name")
     token = secrets.token_urlsafe(24)
     fleet = Fleet(options.remote)
 
     def dressed(page: bytes) -> bytes:
         """The page with the metas only this service puts in it."""
-        if options.paper or options.setup or options.live_socket or options.remote:
+        if options.paper or options.setup or options.remote:
             page = page.replace(b"</head>", f'<meta name="trade-paper-token" content="{token}">'.encode() + b"</head>", 1)
-        if options.execution:
-            page = page.replace(b"</head>", b'<meta name="trade-plane" content="execution"></head>', 1)
-        if options.remote and not options.live_socket:  # this page's Live is a remote machine's (exec_remote; ide/web
-            # lib/plane.ts)
-            page = page.replace(b"</head>", b'<meta name="trade-live" content="remote"></head>', 1)
         return page
 
     page, assets = (b"", {}) if options.dev_assets else (dressed(_page()), render.built_assets())
@@ -407,13 +388,11 @@ def handler(hub: Hub, hosts: frozenset[str], options: Options) -> type[BaseHTTPR
                 self.close_connection = True
 
         def handle_any(self) -> None:
-            """Every method: the page's checks, then Live and the remote machines (each admits its own
+            """Every method: the page's checks, then the remote machines (which admit their own
             methods), then a GET or another method."""
             if not self.admitted():
                 return
-            if live_proxy.matches(self.path):
-                live_proxy.forward(self, options.live_socket, options.live_router, token, PAPER_TOKEN)
-            elif exec_remote.matches(self.path):
+            if exec_remote.matches(self.path):
                 exec_remote.forward(self, fleet, token, PAPER_TOKEN, options.admission)
             elif self.command == "GET":
                 self.get()
@@ -447,9 +426,6 @@ def handler(hub: Hub, hosts: frozenset[str], options: Options) -> type[BaseHTTPR
             if DEV in targets and url.path != "/" and not url.path.startswith("/api/"):
                 return self.forward(DEV)
             query = {name: values[0] for name, values in parse_qs(url.query).items() if values and values[0]}
-            if options.execution and url.path in RESEARCH_READS:
-                self.json(409, ELSEWHERE)
-                return
             if url.path == "/":
                 self.show_page()
                 return
@@ -580,8 +556,7 @@ def handler(hub: Hub, hosts: frozenset[str], options: Options) -> type[BaseHTTPR
 
 
 def serve(product: Product, build: str, host: str, port: int, hosts: list[str], options: Options) -> None:
-    hub = Hub(product, build, mirror=mirror_head(options.research) if options.research else None,
-              version=options.version, released=Released())
+    hub = Hub(product, build, version=options.version, released=Released())
     server = Server((host, port), handler(hub, frozenset(hosts or [f"127.0.0.1:{port}", f"localhost:{port}"]), options))
     for target in (hub.watch, hub.work, hub.work):
         threading.Thread(target=target, daemon=True).start()

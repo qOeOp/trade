@@ -1,5 +1,4 @@
 import { ago } from "../../lib/format";
-import { remoteLive } from "../../lib/plane";
 import { heldBy, unavailableReason } from "../../model/liveLaunchText";
 import type { LiveTradingView } from "../../model/liveTrading";
 import { slotHeld } from "../../model/liveLaunchRows";
@@ -25,14 +24,13 @@ function state({ live, paper }: Machine, view: LiveTradingView | undefined, held
   return { why: null, text: [version && `Version ${version}`, free !== undefined && gibFree(free)].filter(Boolean).join(" · ") || "Ready" };
 }
 
-/** Where a Live run starts, and whose keys and notifications the settings show, on a page whose Live is on remote
- *  machines: one of the registered ones, each with its state. Nothing where this page's own server runs Live. Registering
+/** Where a Live run starts, and whose keys and notifications the settings show: one of the registered
+ *  machines, each with its state. Registering
  *  another is the Paper daemon's (paper/machines.py), so only a page with one offers it; its dialog opens over the settings,
  *  which keep what is typed in them: the machine shown stays the chosen one once there are two. */
 export function LiveRunOn({ disabled, className }: { disabled: boolean; className?: string }) {
   const all = useMachines(), { machine } = useLivePlace(), { places } = useLiveTrading(), prepared = useLiveDraft()?.preparedId ?? null, now = useNow(5000);
   const paper = usePaperPanel();
-  if (!remoteLive()) return null;
   const register = paper && <TextButton className="-mx-1" disabled={disabled} onClick={() => { liveMachine.set(machine); machinesDialog.set({ page: "register" }); }}>Register a machine…</TextButton>;
   if (!all.length) return register && <div className={`text-small ${className ?? ""}`}>{register}</div>;
   return <div className={className}><PlaceList places={all.map((m): At => {

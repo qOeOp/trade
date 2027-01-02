@@ -16,7 +16,6 @@ import { openRun, phoneNow } from "./phone";
 import { showRunsPage } from "./shell";
 import { chooseRun, pickWanted } from "./stage";
 import { confirmStart, pendingStart, unconfirmedStarts, unsettled, type PendingStart, type Scope } from "../lib/pendingStarts";
-import { sessionRequired } from "./session";
 
 const POLL_MS = 3000, PHONE_POLL_MS = 15_000;
 // A failure stays longer: a start can fail minutes after its click, when nobody watches the bar.
@@ -104,7 +103,6 @@ export function say(text: string, failed = false): void {
   window.setTimeout(() => { if (notice.get()?.n === n) notice.set(null); }, failed ? FAILED_MS : NOTICE_MS);
 }
 export function refuse(title: string, error: unknown): void {
-  if (error instanceof ApiError && error.code === "AUTH_REQUIRED") sessionRequired.set(true);
   refusal.set(error instanceof ApiError ? { title, code: error.code, message: error.message, next: error.next }
     : { title, code: "PAPER_FAILED", message: String(error), next: [] });
 }
@@ -126,7 +124,6 @@ async function refreshRuns(): Promise<boolean> {
     if (paperService.get() === "present") void askAgain();
     return true;
   } catch (error) {
-    if (error instanceof ApiError && error.code === "AUTH_REQUIRED") sessionRequired.set(true);
     if (error instanceof ApiError && MISSING.has(error.code)) {
       if (++missed >= MISSES || paperService.get() !== "present") paperService.set("offline");
       return false;
@@ -141,7 +138,6 @@ async function poll(): Promise<void> {
   try {
     await paperApi("/health");
   } catch (error) {
-    if (error instanceof ApiError && error.code === "AUTH_REQUIRED") sessionRequired.set(true);
     const status = error instanceof NoAnswer ? null : error instanceof ApiError && error.code === "NOT_FOUND" ? 404 : 0;
     return void paperService.set(presence(paperService.get(), status, false));
   }

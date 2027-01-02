@@ -1,4 +1,4 @@
-// Live as the page holds it: the control of its own server, or of each registered remote machine, apart (state/livePlace.ts),
+// Live as the page holds it: the control of each registered remote machine, apart (state/livePlace.ts),
 // and their runs together (state/liveTrading.ts).
 import type { Place } from "../lib/place";
 import { LIVE_UNAVAILABLE, type LiveTradingActions, type LiveTradingView } from "./liveTrading";
@@ -6,12 +6,12 @@ import { LIVE_UNAVAILABLE, type LiveTradingActions, type LiveTradingView } from 
 /** `read` is false, and the view's reason `LIVE_READING`, until the first read of Live has answered or failed, so that
  *  state is not taken for a failed read. */
 export type LivePlace = { machine: Place; view: LiveTradingView; actions: LiveTradingActions; read: boolean };
-/** `places`: each control on its own; one, this server's, where Live is not remote. */
+/** `places`: each control on its own. */
 export type LiveState = Omit<LivePlace, "machine"> & { places: readonly LivePlace[] };
 
 const absent = (place: LivePlace) => place.view.reason === "EXEC_LIVE_ABSENT", again = (place: LivePlace) => place.view.reason === "EXEC_MACHINE_READING";
 /** Whether every place has said what Live runs it has: only then is "no Live run" known. */
-export const allListed = ({ places, read }: LiveState) => read && places.every((place) => place.read && (place.view.availability === "ready" || absent(place) || place.view.reason === "LIVE_NOT_CONFIGURED"));
+export const allListed = ({ places, read }: LiveState) => read && places.every((place) => place.read && (place.view.availability === "ready" || absent(place)));
 /** Whether a place was asked and does not say what its Live does. */
 export const silent = (place: LivePlace) => place.read && place.view.availability !== "ready" && !absent(place) && !again(place);
 /** What the other places (`fleet`) say of the real account beside `machine`: their runs, the machines that do not answer (`unread`) and

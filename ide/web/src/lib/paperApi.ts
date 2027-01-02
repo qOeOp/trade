@@ -88,13 +88,12 @@ export const runName = (run: PaperRun) => `run ${run.paper_id}${run.machine ? ` 
 /** Where the run `key`'s requests go: this computer's daemon, or its machine's over SSH. */
 const runPath = (key: string) => { const { machine, id } = placeOf(key); return `${machine ? `/api/exec/remote/${machine}/paper` : "/api/paper"}/runs/${id}`; };
 
-const SIGN_IN = "Sign in again; Paper runs continue on the server";
 /** One JSON request to this computer's paper daemon; throws its refusal as an ApiError. */
 export const paperApi = <T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> =>
-  serviceApi<T>("PAPER", `/api/paper${path}`, init, SIGN_IN);
+  serviceApi<T>("PAPER", `/api/paper${path}`, init);
 /** The same of the run `key`, to the daemon that has it. */
 export const runApi = <T>(key: string, path: string, init: { method?: string; body?: unknown } = {}): Promise<T> =>
-  serviceApi<T>("PAPER", `${runPath(key)}${path}`, init, SIGN_IN);
+  serviceApi<T>("PAPER", `${runPath(key)}${path}`, init);
 /** A machine's requests that this computer's daemon serves: a start is prepared here, a comparison replayed here. */
 export const viaHere = (machine: Place | undefined) => machine ? `/remote/${machine}` : "";
 /** The run `key`'s comparison with its replay, always made on this computer. */

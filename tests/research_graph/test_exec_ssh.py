@@ -497,7 +497,6 @@ class RemoteLiveTests(Sockets):
 
     def post(self, path, body, server=None):
         server = server or self.server
-        self.assertIn(b'name="trade-live" content="remote"', ask(self, server, "GET", "/").read())
         result = ask(self, server, "POST", path, json.dumps(body).encode(),
                      **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: page_token(self, server)})
         return result.status, json.loads(result.read())

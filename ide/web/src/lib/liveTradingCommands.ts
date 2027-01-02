@@ -1,4 +1,4 @@
-import { liveApiAt, LiveApiError, type LiveApi } from "./liveTradingApi";
+import { LiveApiError, type LiveApi } from "./liveTradingApi";
 import type { LiveWriteReply } from "./liveTradingDto";
 
 /** One user command as this page sent it: `no_reply` when no answer from Live came back, so whether it took effect is
@@ -11,11 +11,11 @@ export type LiveRequest = {
 };
 type Sent = { request: LiveRequest; path: string; body: Record<string, unknown> };
 /** `runId`: the page's name of a run Live names (lib/place.ts). */
-type Options = { api?: LiveApi; runId?: (id: string) => string; onRequest: (request: LiveRequest) => void; onDrop?: (id: string) => void; onError: (error: LiveApiError) => void; refresh: () => Promise<void> };
+type Options = { api: LiveApi; runId?: (id: string) => string; onRequest: (request: LiveRequest) => void; onDrop?: (id: string) => void; onError: (error: LiveApiError) => void; refresh: () => Promise<void> };
 
 // No answer from Live itself: the page could not reach it, could not read it, the session lapsed, or Live could not
 // confirm its own records, or a machine's answer was lost on the way back. Every other code is Live's refusal.
-const NO_REPLY = new Set(["LIVE_UNAVAILABLE", "LIVE_RESPONSE_UNKNOWN", "AUTH_REQUIRED", "LIVE_RECORD_UNAVAILABLE",
+const NO_REPLY = new Set(["LIVE_UNAVAILABLE", "LIVE_RESPONSE_UNKNOWN", "LIVE_RECORD_UNAVAILABLE",
   "EXEC_RESPONSE_UNKNOWN"]);
 // Refusals from before a machine's Live (ide/research_graph/exec_remote.py): of a request sent again they say nothing of
 // the first one, which may still be on its way.
@@ -30,7 +30,7 @@ export const newLiveRunId = () => `web-${Array.from(crypto.getRandomValues(new U
 /** A user-command client, not a retry queue: each click sends once. A command with no reply keeps its body in this
  *  tab's memory only (never storage), so Send again repeats it with the same request ID; Live does it at most once and
  *  answers a repeat of a done command without doing it again. A reply of any kind drops the body. */
-export function createLiveCommands({ api = liveApiAt(null), runId = (id) => id, onRequest, onDrop = () => {}, onError, refresh }: Options) {
+export function createLiveCommands({ api, runId = (id) => id, onRequest, onDrop = () => {}, onError, refresh }: Options) {
   const active = new Map<string, Promise<LiveRequest>>();
   const unanswered = new Map<string, Sent>();
   const send = (sent: Sent): Promise<LiveRequest> => {

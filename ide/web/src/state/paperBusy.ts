@@ -1,4 +1,4 @@
-// Which versions a version picker (a phone's Run paper, the release host's toolbar) shows as unable to start now.
+// Which versions a phone's Run paper shows as unable to start now.
 import { ACTIVE } from "../model/chain";
 import { useAtom } from "./atom";
 import { placeOf } from "../lib/place";

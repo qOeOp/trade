@@ -12,9 +12,7 @@ export const keyOnHost = (environment: LiveEnvironment, ref?: string) =>
 
 const REASONS: Record<string, string> = {
   LIVE_READING: "Reading Live.",
-  LIVE_NOT_CONFIGURED: "This IDE has no Live: Live runs only from the release host's IDE. Open that IDE's Live page to start a run.",
   LIVE_UNAVAILABLE: "Live is not answering for this IDE. Refresh in a moment; if it stays away, check the Live service on the server.",
-  AUTH_REQUIRED: "Your sign-in has expired. Sign in again; runs on the server continue.",
   LIVE_RELEASE_UNAVAILABLE: "Live is switching to a new release and takes no new runs for now. Wait, then refresh.",
   LIVE_RESPONSE_UNKNOWN: "Live did not answer clearly. Refresh in a moment.",
   EXEC_REMOTE_UNCONFIGURED: "A run on the real account needs a remote machine, and none is registered yet. Register one first.",

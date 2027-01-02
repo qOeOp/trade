@@ -62,10 +62,6 @@ test("where Live is not answering every column is still drawn, each row it holds
   for (const id of ["candidate", "history", "contracts", "leverage", "evidence", "paper", "key", "drawdown_brake", "alone"]) {
     assert.equal(row(columns(closed, null, { source: null }), id).mark, "wait", `${id}: held back by Live, not failed`);
   }
-  // An IDE with no Live (a workstation) says so, and points to the release host's IDE; its rows wait the same way.
-  const absent = { ...closed, reason: "LIVE_NOT_CONFIGURED" };
-  assert.match(model.unavailableReason(absent), /This IDE has no Live.*release host's IDE/);
-  assert.ok(columns(absent, null, { source: null }).flatMap((column) => column.rows).every((item) => item.mark !== "fail"));
   // A row that does not depend on Live keeps its own answer: malformed contracts fail on their own words.
   const typed = row(columns(closed, null, { edits: { contracts: "BTC" } }), "contracts");
   assert.deepEqual([typed.mark, typed.reason], ["fail", "Binance USDT perpetuals such as BTCUSDT, each once."]);
@@ -396,7 +392,7 @@ test("a row says what is asked for it: being read, no answer, or neither where i
   const held = (reason) => { const cols = columns(view({ availability: "unavailable", reason, credentials: { live: [], demo: [] }, planFields: [], notify: null })); return [row(cols, "key").asked, row(cols, "check").asked, row(cols, "drawdown_brake").asked]; };
   assert.deepEqual(held("LIVE_READING"), ["reading", undefined, "reading"]);
   for (const code of ["LIVE_UNAVAILABLE", "EXEC_REMOTE_UNAVAILABLE", null]) assert.deepEqual(held(code), ["silent", undefined, "silent"], String(code));
-  assert.deepEqual(held("LIVE_NOT_CONFIGURED"), [undefined, undefined, undefined]);
+  assert.deepEqual(held("EXEC_LIVE_ABSENT"), [undefined, undefined, undefined]);
   assert.equal(row(columns(view(), checked(), { awaited: ["osaka"] }), "alone").asked, "reading");
   // A version not found either is held back by Live, not refused; and a replay asked from the wallet turns its row.
   const both = columns(view({ availability: "unavailable", reason: "LIVE_READING" }), null, { source: { ...source(null), read: "reading", sourceHash: null } });

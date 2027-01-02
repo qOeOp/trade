@@ -4,7 +4,6 @@
 // event to highlight, the Trades window's tab, and the day picked in the calendar.
 import { streamUrl, type Readings, type PaperState, type Seal } from "../lib/paperApi";
 import type { JournalLine, RuntimeFailure } from "../lib/journal";
-import { signedOut } from "../lib/transport";
 import { CATEGORIES, type Category } from "../model/paper";
 import { atom, persistedAtom, useAtom } from "./atom";
 
@@ -133,6 +132,6 @@ function open(key: string, symbol: string | null): void {
   events.onerror = () => {
     update((s) => ({ ...s, link: "lost" }));
     events.close();
-    setTimeout(() => { if (source === events && !signedOut()) open(key, symbol); }, RETRY_MS);
+    setTimeout(() => { if (source === events) open(key, symbol); }, RETRY_MS);
   };
 }

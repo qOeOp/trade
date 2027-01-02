@@ -7,7 +7,6 @@ from collections.abc import Callable
 import contextlib
 from dataclasses import dataclass, field
 from datetime import date
-import http.client
 import json
 from pathlib import Path
 import os
@@ -15,12 +14,10 @@ import re
 import signal
 import subprocess
 import threading
-from urllib.parse import urlsplit
 
 from shared import page_steps
 
 
-RESEARCH = "/api/research/"
 # A product read's peak memory the kernel cannot reclaim. A graph's draw 781 MiB anon and kernel (2027-01-02, #6999: the
 # largest of six lines, 43 to 781; the version count does not predict it), with room for a line to grow; any other read
 # of research data (multiple testing, comparison, trial, bars) 336 MiB at most that day, 430 on 2026-11-19; `research history` 767
@@ -77,24 +74,6 @@ def container_memory(cgroup: Path = CGROUP) -> tuple[int, int]:
     except (OSError, ValueError):
         pass
     return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES"), 0
-
-
-def mirror_head(url: str) -> Callable[[], str]:
-    """A research mirror's head as its controller (`ledger mirror`, already running) answers the sync status, in
-    place of a product process per read; a controller that does not give one raises OSError or ValueError."""
-    target = urlsplit(url)
-
-    def read() -> str:
-        connection = http.client.HTTPConnection(target.hostname or "127.0.0.1", target.port, timeout=10)
-        try:
-            connection.request("GET", RESEARCH + "sync", headers={"Host": target.netloc})
-            commit = json.loads(connection.getresponse().read()).get("ledger_commit")
-        finally:
-            connection.close()
-        if not isinstance(commit, str) or not COMMIT.fullmatch(commit):
-            raise ValueError(f"no head from {target.netloc}")
-        return commit
-    return read
 
 
 @dataclass

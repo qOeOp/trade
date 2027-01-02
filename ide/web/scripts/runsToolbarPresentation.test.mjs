@@ -22,8 +22,6 @@ const fixtures = {
   "widgets/registry": { RENDERERS: { summary: { Component: empty } } },
   "shell/toolbar/LedgerWidget": { LedgerWidget: empty },
   "shell/toolbar/LineWidget": { LineWidget: empty },
-  "shell/toolbar/VersionWidget": { VersionWidget: empty },
-  "lib/plane": { executionPlane: () => false },
   "shell/toolbar/RecommendationWidget": { RecommendationWidget: empty },
   "shell/toolbar/SettingsMenu": { SettingsMenu: empty },
   "ui/hooks/useNow": { useNow: () => 0 },
@@ -152,9 +150,8 @@ test("Live's toolbar action opens Settings and never dispatches a trading comman
 });
 
 test("the Runs page heads a selected version's unread or missing chart with its stage tabs, so Live is one click away", async () => {
-  let page, backtest = { kind: "reading" }, items = [{ id: "v@1" }], service = "present", execution = false;
+  let page, backtest = { kind: "reading" }, items = [{ id: "v@1" }], service = "present";
   const pageGraph = loader({ stubs: {
-    "lib/plane": { executionPlane: () => execution },
     "model/view": { useWidget: (type) => (type === "candidate-detail" ? { items } : undefined) },
     "state/backtest": { backtestNote: () => "Reading the backtest", useBacktest: () => backtest },
     "lib/transport": { serviceApi() {} },
@@ -177,9 +174,6 @@ test("the Runs page heads a selected version's unread or missing chart with its 
   assert.match(draw({ version: null }), /Pick a version in the lineage/);
   items = [];
   assert.match(draw({ version: null }), /No versions to show/, "no lineage to pick from on a view without versions");
-  execution = true;
-  assert.match(draw({ version: null }), /Pick a version or a run in the toolbar/, "#4913: an execution-plane Web picks in its toolbar");
-  execution = false;
   // Paper not answering: a version's ledger backtest is still drawn, and its Paper stage says why it draws nothing.
   service = "offline";
   assert.match(draw({ version: "v@1", trial: { trial_id: 3 }, run: paperRun, stage: "paper" }), /data-stages="true true"[^]*Paper not answering[^]*The Paper daemon/);

@@ -2,9 +2,9 @@ import { useEffect, type ReactNode } from "react";
 import { Icon } from "../icons/Icon";
 import { shortSha } from "../lib/format";
 import type { Presence } from "../lib/presence";
-import { commitHref, guideHref, releaseBehind, releaseHref, ledgerGap, paperLine, placeOf, runtimeDigest, type About } from "../model/about";
+import { commitHref, guideHref, releaseBehind, releaseHref, ledgerGap, paperLine, placeOf, publicCopyFault, runtimeDigest, type About } from "../model/about";
 import { summary } from "../model/marketImport";
-import { copyFault, readAbout, useAbout, usePaperHealth, usePublicCopy, useReleaseBehind } from "../state/about";
+import { readAbout, useAbout, usePaperHealth, usePublicCopy, useReleaseBehind } from "../state/about";
 import { useOverviewService } from "../state/market";
 import { useMarketImport } from "../state/marketImport";
 import { openLedgerPage } from "../state/ledgerPages";
@@ -30,7 +30,7 @@ function Row({ name, children }: { name: string; children: ReactNode }) {
 }
 
 function Ledger({ about, leave }: { about: About; leave: () => void }) {
-  const gap = ledgerGap(about), place = about.ledger?.remote ? placeOf(about.ledger.remote) : null, fault = copyFault(about);
+  const gap = ledgerGap(about), place = about.ledger?.remote ? placeOf(about.ledger.remote) : null, fault = publicCopyFault(about);
   return (
     <>
       <Row name="Ledger">

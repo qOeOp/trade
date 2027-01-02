@@ -5,7 +5,6 @@ import { showLineage } from "../state/editors";
 import { activeIsland, hideSide, paletteOpen, shell, showHistoryPage, showLivePage, showMarketPage, showRunsPage, toggleSide, toggleToolWindow, type Side } from "../state/shell";
 import type { ToolPage } from "../model/toolScope";
 import type { ToolWindow } from "./toolWindows";
-import { executionPlane } from "../lib/plane";
 import { openLiveCredentials, openLiveLaunch } from "../state/liveWorkspace";
 
 export type Action = { id: string; label: string; keys?: string; binding?: string; whileTyping?: boolean; closes?: () => boolean; run: () => void };
@@ -28,9 +27,8 @@ export function commands(windows: readonly ToolWindow[], market: boolean, page: 
       run: () => (shell.get().page === "market" ? showLineage() : showMarketPage()) }] : []),
     { id: "runs", label: "Toggle Runs page", keys: "⌥8", binding: "Alt+Digit8",
       run: () => (shell.get().page === "runs" ? showLineage() : showRunsPage()) },
-    // An execution-plane Web refuses research history (lib/plane.ts).
-    ...(executionPlane() ? [] : [{ id: "history", label: "Toggle Line-close history page",
-      run: () => (shell.get().page === "history" ? showLineage() : showHistoryPage()) }]),
+    { id: "history", label: "Toggle Line-close history page",
+      run: () => (shell.get().page === "history" ? showLineage() : showHistoryPage()) },
     { id: "live", label: "Open live runs", run: showLivePage },
     { id: "live:new", label: "New live run", run: openLiveLaunch },
     { id: "live:credentials", label: "Live settings…", run: openLiveCredentials },

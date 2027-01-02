@@ -13,7 +13,6 @@ import { MachinesDialog } from "../../widgets/machines/MachinesDialog";
 import { PaperDialogs } from "../../widgets/paper/PaperDialogs";
 import { MarketTab } from "./MarketTab";
 import { ResearchTab } from "./ResearchTab";
-import { executionPlane } from "../../lib/plane";
 import { RunsTab } from "./RunsTab";
 
 const NAMES: Record<PhoneTab, string> = { runs: "Runs", market: "Market", research: "Research" };
@@ -38,8 +37,7 @@ export function PhoneShell() {
   const items: PhoneTabItem<PhoneTab>[] = [
     { id: "runs", icon: "tool.runs", label: NAMES.runs, dot },
     ...(market ? [{ id: "market" as const, icon: "tool.market" as const, label: NAMES.market, dot: overview === "offline" ? "fail" as const : undefined }] : []),
-    // An execution-plane Web (the release host) serves no research: its Run paper… lists the versions to start.
-    ...(executionPlane() ? [] : [{ id: "research" as const, icon: "tool.versions" as const, label: NAMES.research }]),
+    { id: "research", icon: "tool.versions", label: NAMES.research },
   ];
   const shown = items.some((item) => item.id === tab) ? tab : "runs";
   return (

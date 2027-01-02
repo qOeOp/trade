@@ -66,7 +66,7 @@ running, cut short and at a limit.
 ## Use
 
 - **pages** [empty records offline reload setup host dev-assets docs-site]: each IDE page in a real browser on its own
-  `ide/ide.py serve` (also on a first start, `--setup`, as the release host serves it, `--execution-plane`, and from
+  `ide/ide.py serve` (also on a first start, `--setup`, and from
   `--dev-assets`), never the user's, and the published docs site; the artifact is the drawn text. A wrong address can silently
   draw the first page with status 200, so check which page was drawn; judge at realistic density.
 - **usability** [any]: keyboard, contrast, narrow screens, and a reader without context deciding

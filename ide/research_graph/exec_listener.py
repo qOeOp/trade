@@ -4,13 +4,12 @@
 not by browser headers: no page reaches it. Only GET and POST under /api/live and /api/paper are forwarded, to the
 committed release's Live control (`committed_live`, read for each request) and the Paper router; nothing is retried
 and no answer is changed. It runs as its own long-lived service of the service image (`ide.py exec`,
-deploy/remote/compose.yaml `exec`), apart from the Web (docs/plans/remote-execution-removal-20261220.zh.md E1).
+deploy/remote/compose.yaml `exec`) (docs/plans/remote-execution-removal-20261220.zh.md).
 
 A Live action is forwarded only to a Live control whose configuration says that it only executes
 (TRADE_LIVE_EXECUTION_ONLY); a release writes it before the control starts and never changes it while the control
 exists (deploy/live_host.py prepare). That control asks a first start for the host's passphrase and checks the
-material the workstation sends. Any other Live control's only human step is the Web's sign-in, which this socket does
-not have, so its actions answer EXEC_LIVE_READ_ONLY. A Live preparation's body carries that material and a Paper start's what the
+material the workstation sends. Any other Live control asks for neither, so its actions answer EXEC_LIVE_READ_ONLY. A Live preparation's body carries that material and a Paper start's what the
 workstation prepared for it: each may be up to MATERIAL_BODY, and at most LARGE of them are read at once.
 """
 

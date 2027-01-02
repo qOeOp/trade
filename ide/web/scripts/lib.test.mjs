@@ -72,7 +72,7 @@ import { loader, namespace } from "./load.mjs";
   test("a start refused because the version already has a run is settled, not sent again on the next load", async () => {
     const p = await page(storage());
     assert.equal(p.unsettled("PAPER_RUN_ACTIVE"), false);
-    for (const code of ["PAPER_UNAVAILABLE", "PAPER_FAILED", "AUTH_REQUIRED"]) assert.equal(p.unsettled(code), true, code);
+    for (const code of ["PAPER_UNAVAILABLE", "PAPER_FAILED"]) assert.equal(p.unsettled(code), true, code);
   });
 }
 
@@ -134,11 +134,6 @@ import { loader, namespace } from "./load.mjs";
     assert.deepEqual({ ...await api.makeKey() }, { code: "SETUP_UNAVAILABLE", message: "200" }, "a first start's answer is not the running ledger's");
     reply = () => { throw new TypeError("Failed to fetch"); };
     for (const ask of [() => api.makeKey(), () => api.askSetup("o/r")]) assert.deepEqual({ ...await ask() }, { code: "SETUP_UNAVAILABLE", message: "TypeError: Failed to fetch" });
-  });
-
-  test("a setup request of an expired sign-in says so, not that its page is no JSON", async () => {
-    const { askSetup } = await loader({ stubs: { "lib/transport": { pageFetch: async () => new Response("<html>", { status: 401 }) } } }).namespace("lib/setupApi.ts");
-    assert.equal((await askSetup({ local: true })).code, "AUTH_REQUIRED");
   });
 
   test("a step reads as a sentence without the remote's host", async () => {

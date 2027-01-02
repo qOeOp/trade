@@ -27,7 +27,6 @@ const { Shell } = await loader({ stubs: {
   "state/theme": { theme, THEME_LABEL: { system: "System", light: "Light", dark: "Dark" }, cycleTheme() {}, useTheme: () => theme.get() },
   "state/linking": { requestFocus() {} },
   "state/editors": { showLineage() {} },
-  "lib/plane": { executionPlane: () => false },
   "state/shown": { useShown: () => shown }, "state/liveRun": { useLaunching: () => launching },
   "state/liveWorkspace": { openLiveCredentials() {}, openLiveLaunch() {} },
   "shell/CommandPalette": { CommandPalette },

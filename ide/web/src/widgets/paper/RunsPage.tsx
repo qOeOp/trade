@@ -14,7 +14,6 @@ import { useWidget } from "../../model/view";
 import type { DetailWidget } from "../../model/types";
 import { LiveRunCanvas } from "../live/LiveRunCanvas";
 import { RunStages } from "../runs/RunStages";
-import { executionPlane } from "../../lib/plane";
 
 // The page's one line when there is no chart to draw, or a chart skeleton while it is being read. With a version
 // selected its stage tabs head it where the chart's sit, so Live can be chosen before a chart is read, or without one;
@@ -65,7 +64,7 @@ export function RunsPage() {
   if (!run || !data || runKey(data.run) !== runKey(run)) {
     // Said here only: the Trades window, on the same page, shows no paper run without saying why.
     const paper = service === "absent" ? "Paper runs are not served by this IDE" : offline ? "Paper not answering" : null;
-    const pick = executionPlane() ? "Pick a version or a run in the toolbar" : versions ? "Pick a version in the lineage, or a run in the toolbar" : "No versions to show";
+    const pick = versions ? "Pick a version in the lineage, or a run in the toolbar" : "No versions to show";
     if (version === null) return <Empty>{[pick, paper].filter(Boolean).join(" · ")}</Empty>;
     if (run) return <Empty busy={coming} stages={stages}>Reading the paper runs…</Empty>;
     // A version with no paper run says nothing of it: the toolbar's ▶ already offers one.

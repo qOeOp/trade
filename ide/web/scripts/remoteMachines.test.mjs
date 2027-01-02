@@ -238,7 +238,7 @@ test("a look-up from before a start was sent again does not drop it", async () =
 test("Live's Register a machine is off with its form and needs a Paper daemon", async () => {
   let paper = true, machines = [], reason = "EXEC_REMOTE_UNAVAILABLE", availability = "unavailable"; const dialogs = [], chosen = [], PlaceList = () => null;
   const { LiveRunOn } = await loader({ stubs: {
-    "state/machines": { useMachines: () => machines, machinesDialog: { set: (value) => dialogs.push(value) } }, "ui/hooks/useNow": { useNow: () => 0 }, "lib/plane": { remoteLive: () => true },
+    "state/machines": { useMachines: () => machines, machinesDialog: { set: (value) => dialogs.push(value) } }, "ui/hooks/useNow": { useNow: () => 0 },
     "state/liveTrading": { useLiveTrading: () => ({ places: ["tokyo", "osaka"].map((machine) => ({ machine, view: { availability, reason, runs: [] } })) }), liveMachine: { set: (name) => chosen.push(name) } }, "widgets/machines/RunOn": { gibFree: () => "" },
     "state/paper": { usePaperPanel: () => paper }, "widgets/machines/PlaceList": { PlaceList }, "ui/TextButton": { TextButton: "button" },
     "state/liveWorkspace": { useLiveDraft: () => null, useLivePlace: () => ({ machine: "tokyo" }) },

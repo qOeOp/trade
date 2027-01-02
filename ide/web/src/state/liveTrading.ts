@@ -1,23 +1,20 @@
-// Live as the page shows it: the control of this page's own server, or on a workstation those of the registered remote
-// machines (state/machines.ts reads them, one apart from the other), their runs in one list. An action goes to the control
-// of the run it names; the launch page and the Live settings work with one place at a time (state/liveWorkspace.ts).
+// Live as the page shows it: the controls of the registered remote machines (state/machines.ts reads them, one apart
+// from the other), their runs in one list. An action goes to the control of the run it names; the launch page and the
+// Live settings work with one place at a time (state/liveWorkspace.ts).
 import { atom, useAtom } from "./atom";
 import { LOST, machines, machinesLost, readMachine, readMachines, type Machine } from "./machines";
 import { liveAt, type LiveState } from "../model/livePlaces";
 import { LIVE_UNAVAILABLE, type LiveTradingActions, type LiveTradingView } from "../model/liveTrading";
 import type { LiveHomeDto } from "../lib/liveTradingDto";
 import { placeOf, type Place } from "../lib/place";
-import { remoteLive } from "../lib/plane";
-import { polled, type Poll } from "../lib/polled";
-import { liveFailure, livePlace, READING, type LiveRead } from "./livePlace";
+import { livePlace, READING, type LiveRead } from "./livePlace";
 
 export const liveTrading = atom<LiveState>({ view: READING, actions: {}, read: false, places: [] });
 export const useLiveTrading = () => useAtom(liveTrading);
 /** The remote machine the launch page and the Live settings work with, once chosen. Not stored. */
 export const liveMachine = atom<Place>(null);
 
-const controls = new Map<Place, ReturnType<typeof livePlace>>();
-let poll: Poll | null = null;
+const controls = new Map<string, ReturnType<typeof livePlace>>();
 
 /** The action of the run's own control. */
 const byRun = (state: () => LiveState, name: "preflight" | "start" | "stop" | "reconcile" | "inspect") =>
@@ -29,7 +26,6 @@ const offered = ["preflight", "start", "stop", "reconcile", "inspect"] as const;
 
 function publish(): void {
   const places = [...controls.values()].map((control) => control.shown());
-  if (!remoteLive()) { const [own] = places; if (own) liveTrading.set({ view: own.view, actions: own.actions, read: own.read, places }); return; }
   const lost = machines.get() === null && machinesLost.get(), read = lost || machines.get() !== null && places.every((place) => place.read), ready = places.filter((place) => place.view.availability === "ready");
   const view: LiveTradingView = !places.length ? { ...LIVE_UNAVAILABLE, reason: lost ? LOST.code : read ? "EXEC_REMOTE_UNCONFIGURED" : READING.reason, notice: lost ? LOST.message : read ? null : READING.notice } : {
     // A place that does not answer says so on its own runs and where a run is started, not over the others' runs.
@@ -67,30 +63,17 @@ function takeMachines(all: readonly Machine[]): void {
 }
 const taken = new Map<string, Machine>(), keys = new Map<string, string | null>();
 
-let reading: Promise<void> | null = null, without = false, listed = false;
-async function readOwn(): Promise<void> {
-  if (reading) return reading;
-  if (!controls.has(null)) controls.set(null, livePlace(null, readOwn, publish));
-  const own = controls.get(null)!;
-  reading = own.api<LiveHomeDto>("").then((home) => { listed = true; without = false; own.take({ home }); }, (error: unknown) => {
-    const failed = liveFailure(error);
-    without = !listed && failed.code === "LIVE_NOT_CONFIGURED";
-    own.take(failed);
-  });
-  try { await reading; } finally { reading = null; }
-}
-
 /** Startup, visibility changes and manual refresh read only; none sends a command again. */
 export async function refreshLiveTrading(): Promise<void> {
-  if (!remoteLive()) { await (poll ? poll.read() : readOwn()); return; }
   await readMachines();
   await Promise.all((machines.get() ?? []).map((machine) => readMachine(machine.name).catch(() => {})));
 }
-/** Reads Live every 15 s, except on an IDE that has shown none: it does not change by itself, so the page asks again when
- *  refreshed or reloaded. The machines are read with their Paper (state/machines.ts). */
+/** Follows Live: the machines are read with their Paper (state/machines.ts). */
+let following = false;
 export async function detectLiveTrading(): Promise<void> {
-  if (poll) return;
-  if (remoteLive()) { machines.subscribe(() => takeMachines(machines.get() ?? [])); machinesLost.subscribe(publish); await readMachines(); return; }
-  poll = polled(readOwn, () => without ? null : 15_000);
-  await poll.read();
+  if (following) return;
+  following = true;
+  machines.subscribe(() => takeMachines(machines.get() ?? []));
+  machinesLost.subscribe(publish);
+  await readMachines();
 }

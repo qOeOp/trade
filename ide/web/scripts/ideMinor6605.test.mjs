@@ -50,30 +50,6 @@ test("a first start takes the repositories the service takes (ledger/first_run.p
   for (const text of ["https://github.com/owner/repo", "https://www.dolthub.com/owner/repo", "a/b/c", "owner/", "my repo/x y", ""]) assert.ok(!namesRepository(text), text);
 });
 
-test("the release host's palette offers its open lines' versions, the recommended one first", async () => {
-  const items = [], done = [], atom = (v) => ({ get: () => v, set: (n) => { v = n; } });
-  const tag = (name) => (props) => { if (name === "Item") items.push(props); return createElement(React.Fragment, null, props.heading, props.children); };
-  const { namespace } = loader({ stubs: {
-    cmdk: { Command: Object.fromEntries(["Dialog", "Input", "List", "Empty", "Group", "Item"].map((n) => [n, tag(n)])) },
-    "state/atom": { atom, useAtom: (a) => a.get() }, "state/shell": { paletteOpen: atom(true), showRunsPage: () => done.push("runs") },
-    "state/navigate": { showVersion: () => done.push("graph"), showCoin() {} }, "state/market": { useSnapshot: none },
-    "state/selection": { useSelection: none, select: (id) => done.push(id) },
-    "state/researchLines": { useResearchLines: () => ({ lines: [{ name: "old", closed: true, candidates: ["x@1"] }, { name: "trend", closed: false, candidates: ["t@1", "t@2", "t@3"] }] }) },
-    "state/researchReadings": { useLineReadings: () => ({ lines: { trend: { recommended: "t@2" } } }) },
-    "state/machines": { machinesDialog: atom(null), useMachines: () => [] },
-    "state/paper": { isStopping: () => false, startDialog: atom(null), starting: atom(new Map()), stopDialog: atom(null), stopping: atom(new Set()), usePaperRuns: none, usePaperService: () => "present" },
-    "lib/plane": { executionPlane: () => true }, "icons/Icon": { Icon: none }, "icons/marks": { RoleMark: none }, "state/testing": { useGates: none },
-    "widgets/PredictionMark": { PredictionMark: none }, "widgets/ReadingBadge": { ReadingBadge: none }, "shell/returnFocus": { returnFocus: none },
-  } });
-  const { CommandPalette } = await namespace("shell/CommandPalette.tsx");
-  const html = flat(renderToStaticMarkup(createElement(CommandPalette, { actions: [] })));
-  assert.match(html, /Run paper….*3 versions not running.*Versions · 3/);
-  const versions = items.filter((i) => /^t@/.test(i.value ?? ""));
-  assert.deepEqual(versions.map((i) => i.value), ["t@2 trend", "t@3 trend", "t@1 trend"]);
-  versions[0].onSelect();
-  assert.deepEqual(done, ["t@2", "runs"], "a pick does what the toolbar's does");
-});
-
 test("a sector tile's foot shows only what fits whole", async () => {
   const { namespace } = loader({ stubs: { "icons/Icon": { Icon: none }, "state/phone": { usePhone: () => false } } });
   const { HeatTile } = await namespace("ui/HeatTile.tsx");
@@ -94,7 +70,7 @@ test("a first start whose request is refused does not say that the key was added
   const { react, render } = hooks(), FormButton = none;
   const { namespace } = loader({ stubs: { react, "lib/clipboard": { copyText: none }, "ui/Typing": { Typing: none }, "ui/primitives": { External: none, Pressable: none },
     "ui/Field": { FormButton, TextField: none }, "state/atom": { useAtom: none }, "state/paper": { paperService: {} },
-    "lib/transport": { signedOut: () => false, pageFetch: async () => ({ status: 400, json: async () => ({ code: "REMOTE_INVALID", message: "no" }) }) } } });
+    "lib/transport": { pageFetch: async () => ({ status: 400, json: async () => ({ code: "REMOTE_INVALID", message: "no" }) }) } } });
   const { FirstRun } = await namespace("widgets/FirstRun.tsx");
   const setup = { state: "waiting", repository: "owner/ledger", local: false, public_key: "ssh-ed25519 AAAA", key_refusal: null, step: null, refusal: null };
   const page = () => walk(render(FirstRun, { setup, onReady() {}, onOpen() {} }));
@@ -104,20 +80,19 @@ test("a first start whose request is refused does not say that the key was added
   assert.equal(answers.props.keyAdded, false);
 });
 
-test("the desktop's notices take a row of its layout, all of them, so none covers a control; the phone's lie over it, and an expired session over a first start", async () => {
-  const names = ["SessionNotice", "UnresolvedRuns", "MissingVersion", "PaperRefusal"], marks = Object.fromEntries(names.map((n) => [n, () => n]));
-  const page = async (phone, first) => {
+test("the desktop's notices take a row of its layout, all of them, so none covers a control; the phone's lie over it", async () => {
+  const names = ["UnresolvedRuns", "MissingVersion", "PaperRefusal"], marks = Object.fromEntries(names.map((n) => [n, () => n]));
+  const page = async (phone) => {
     const Shell = () => null, { namespace } = loader({ stubs: {
       "radix-ui": { Tooltip: { Provider: none } }, "widgets/FirstRun": { FirstRun: none }, "model/view": { NO_VIEW: {}, ViewProvider: none },
-      "state/atom": { useAtom: () => first }, "state/firstRun": { firstRun: {} }, "state/phone": { usePhone: () => phone }, "shell/phone/PhoneShell": { PhoneShell: none },
-      "shell/Shell": { Shell }, "widgets/MissingVersion": marks, "widgets/paper/PaperRefusal": marks, "widgets/SessionNotice": marks,
+      "state/atom": { useAtom: none }, "state/firstRun": { firstRun: {} }, "state/phone": { usePhone: () => phone }, "shell/phone/PhoneShell": { PhoneShell: none },
+      "shell/Shell": { Shell }, "widgets/MissingVersion": marks, "widgets/paper/PaperRefusal": marks,
       "widgets/live/LiveDialogs": { LiveDialogs: none }, "widgets/ledger/LedgerPages": { LedgerPages: none }, "widgets/live/UnresolvedRuns": marks } });
     const tree = (await namespace("App.tsx")).App({ view: null });
-    return { over: walk(tree).find((el) => /\bfixed\b/.test(el.props?.className ?? "")), row: phone || first ? null : find(tree, Shell).props.notices };
+    return { over: walk(tree).find((el) => /\bfixed\b/.test(el.props?.className ?? "")), row: phone ? null : find(tree, Shell).props.notices };
   };
   const shown = (node) => walk(node).map((el) => names.find((n) => marks[n] === el.type)).filter(Boolean);
   const desktop = await page(false);
   assert.deepEqual([desktop.over, shown(desktop.row)], [undefined, names]);
-  assert.deepEqual(shown((await page(true)).over), ["SessionNotice", "PaperRefusal"]);
-  for (const phone of [false, true]) assert.deepEqual(shown((await page(phone, { setup: {} })).over), ["SessionNotice"]);
+  assert.deepEqual(shown((await page(true)).over), ["PaperRefusal"]);
 });

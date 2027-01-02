@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createContext } from "node:vm";
 import { test } from "node:test";
-import { loader, namespace } from "./load.mjs";
+import { namespace } from "./load.mjs";
 
 async function page(replies) {
   const meta = { content: "old" }, requests = [];
@@ -33,24 +33,4 @@ test("only the pre-forward renewal marker permits one retry", async () => {
   const get = await page([reply(403, "next")]);
   assert.equal((await get.pageFetch("/api/paper/runs")).status, 403);
   assert.equal(get.requests.length, 1);
-});
-
-test("a 401 says once that the sign-in expired, and from then on no poll asks again (oauth2-proxy logged one every ~2 s for days)", async () => {
-  const timers = [], said = [];
-  const window = { setTimeout: (tick) => timers.push(tick), clearTimeout: () => {} };
-  const context = createContext({
-    window, Headers, document: { hidden: false, querySelector: () => null, addEventListener: () => {}, removeEventListener: () => {} },
-    fetch: async () => new Response("<html>sign in</html>", { status: 401 }),
-  });
-  const graph = loader({ context, sources: ["lib/transport", "lib/polled"], packages: [] });
-  const transport = await graph.namespace("lib/transport.ts");
-  const { polled } = await graph.namespace("lib/polled.ts");
-  transport.whenSignedOut(() => said.push("sign in"));
-  const answers = [];
-  await polled("/api/about", 3000, (answer) => answers.push(answer?.status)).read();
-  assert.deepEqual(answers, [401]);
-  assert.equal(transport.signedOut(), true);
-  assert.equal(timers.length, 0, "nothing is asked again");
-  await transport.pageFetch("/api/market-import");
-  assert.deepEqual(said, ["sign in"]);
 });

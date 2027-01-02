@@ -4,7 +4,7 @@ import type { SummaryWidget, View } from "./model/types";
 import { forgetKept, keep, readKept } from "./lib/storage";
 import { update, type Choice } from "./state/update";
 import { lineHref, withoutHref } from "./lib/lines";
-import { pageFetch, SIGN_IN, signedOut } from "./lib/transport";
+import { pageFetch } from "./lib/transport";
 import { readResearchLines, researchLines } from "./state/researchLines";
 import { onPhoneChange, phoneNow } from "./state/phone";
 
@@ -104,10 +104,6 @@ export function follow(show: (view: View | null) => void, status: (text: string,
     let received = false;
     try {
       const response = await pageFetch(`/api/view${query}${have}`, { cache: "no-store" });
-      if (response.status === 401) {  // the sign-in expired: the session notice says so, the last view stays
-        if (shown === null) status(SIGN_IN);
-        return;
-      }
       const body = await response.json();
       if (response.status === 200) {
         shown = (body as View).scope?.ledger_commit ?? null;
@@ -184,7 +180,7 @@ export function follow(show: (view: View | null) => void, status: (text: string,
       const closed = opened.readyState === EventSource.CLOSED, again = dropped;
       dropped = true;
       if (closed) events = latest = null;  // what it last said is of the service before it closed
-      if ((closed || again) && shown !== null && !signedOut()) update.set({ stage: "failed", commit: null, shown, error: { code: "UNAVAILABLE", message: `The trade IDE service did not answer: the event stream ${closed ? "closed" : "dropped"}.` } });
+      if ((closed || again) && shown !== null) update.set({ stage: "failed", commit: null, shown, error: { code: "UNAVAILABLE", message: `The trade IDE service did not answer: the event stream ${closed ? "closed" : "dropped"}.` } });
       if (closed) window.setTimeout(() => void reopen(), RECONNECT_MS);
     };
     events.onmessage = (event) => {
@@ -193,8 +189,8 @@ export function follow(show: (view: View | null) => void, status: (text: string,
       apply(latest);
     };
   };
-  const follows = () => !document.hidden && !events && !signedOut();
-  // The read comes first: it finds an expired sign-in, and the stream's first event settles whatever it left.
+  const follows = () => !document.hidden && !events;
+  // The read comes first: the stream's first event settles whatever it left.
   const reopen = async () => {
     if (!follows()) return;
     await load();

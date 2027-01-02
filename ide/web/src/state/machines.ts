@@ -2,7 +2,6 @@
 // Live list, when that was read and why the latest read failed. A machine that does not answer keeps what it last said.
 // state/paper.ts lists their Paper runs beside this computer's, state/liveTrading.ts their Live runs.
 import { paperApi, type Listing, type PaperRun } from "../lib/paperApi";
-import { executionPlane } from "../lib/plane";
 import { polled, type Poll } from "../lib/polled";
 import { shared } from "../lib/shared";
 import { serviceApi } from "../lib/transport";
@@ -58,9 +57,8 @@ async function readList(): Promise<Machine[] | null> {
     if (at === changes) return found;
   }
 }
-/** Reads them now and goes on reading them; nothing on the release host's own page, which has none. */
+/** Reads them now and goes on reading them. */
 export async function readMachines(): Promise<void> {
-  if (executionPlane()) return;
   if (poll) return poll.read();
   poll = polled(readList, (found) => {
     const now = found ?? machines.get();

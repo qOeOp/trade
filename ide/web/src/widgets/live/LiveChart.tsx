@@ -39,7 +39,7 @@ export function LiveChart({ run, symbol }: { run: LiveRun; symbol: string | null
   useEffect(() => {
     if (!plan) return;
     let current = true;
-    const asked = run.environment ? fetchMinutes(placeOf(run.id).machine, run.environment, plan.symbol, plan.from, plan.to)
+    const asked = run.environment ? fetchMinutes(placeOf(run.id).machine!, run.environment, plan.symbol, plan.from, plan.to)
       : Promise.resolve<FetchedMinutes>({ kind: "absent", message: "the run's environment is not known" });
     void asked.then((got) => {
       if (!current) return;

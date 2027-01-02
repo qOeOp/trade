@@ -10,7 +10,6 @@ import { useWidget } from "../model/view";
 import { LiveApiError, researchApi } from "../lib/liveTradingApi";
 import type { LiveCandidateDto, LiveEvidenceReadDto, LiveHistoryReadDto, LivePaperReadDto } from "../lib/liveTradingDto";
 import { polled } from "../lib/polled";
-import { useLineReadings } from "./researchReadings";
 import { useAtom } from "./atom";
 import { liveAt } from "../model/livePlaces";
 import { useLiveTrading } from "./liveTrading";
@@ -44,15 +43,11 @@ export function useLiveCanvas(): LiveCanvasView {
   return { run, version, view, actions, first, backtestAvailable: trial !== null, paperAvailable };
 }
 
-/** A Live candidate's research reading, as the drawn research graph has it, or with no graph the line list's reading
- *  of a recommended version (null where neither has one), for the launch page's reading rows. */
+/** A Live candidate's research reading, as the drawn research graph has it (null where it has none), for the launch page's
+ *  reading rows. */
 export function useLaunchReading(candidate: string | null): { annual_return: number | null; max_drawdown: number | null } | null {
-  const lineage = useWidget<LineageWidget>("lineage"), { lines: readings } = useLineReadings();
-  // Without a graph drawn (an execution-plane Web), a line's recommended version has its reading from the line list.
-  const recommended = candidate && !lineage ? Object.values(readings).find((r) => r?.recommended === candidate) ?? null : null;
-  const reading = candidate ? lineage?.nodes.find((node) => node.id === candidate)?.reading
-    ?? (recommended && { annual_return: recommended.annual_return, max_drawdown: recommended.max_drawdown }) ?? null : null;
-  return reading;
+  const lineage = useWidget<LineageWidget>("lineage");
+  return candidate ? lineage?.nodes.find((node) => node.id === candidate)?.reading ?? null : null;
 }
 
 /** A version the Live control can read: strategy_id@revision (live/configuration.py CANDIDATE). */
@@ -70,16 +65,15 @@ function usePolledByKey<T>(key: string | null, ask: () => Promise<T>, next: (val
 }
 
 /** The launch page's candidate, the version selected in the research graph, as the Live control reads it at the
- *  research head (live/control.py candidate): read once per version, again after a while when Live did not answer,
- *  but not on an IDE served without Live (`LIVE_NOT_CONFIGURED`, which does not change until a reload). */
+ *  research head (live/control.py candidate): read once per version, again after a while when Live did not answer. */
 export function useLiveSource(version: string | null): LiveSource | null {
   const candidate = version && REF.test(version) ? version : null;
-  const { found, asking } = usePolledByKey(candidate, () => researchApi<LiveCandidateDto>(candidatePath(candidate!)).catch((error): "absent" | "unknown" | "no-live" =>
-    !(error instanceof LiveApiError) ? "unknown" : error.code === "LIVE_SOURCE_MISSING" ? "absent" : error.code === "LIVE_NOT_CONFIGURED" ? "no-live" : "unknown"),
+  const { found, asking } = usePolledByKey(candidate, () => researchApi<LiveCandidateDto>(candidatePath(candidate!)).catch((error): "absent" | "unknown" =>
+    !(error instanceof LiveApiError) ? "unknown" : error.code === "LIVE_SOURCE_MISSING" ? "absent" : "unknown"),
   (read) => read === "unknown" ? UNKNOWN_MS : null);
   if (!version) return null;
   // A version Live cannot name is no candidate it can run; one not read yet is still being read.
-  return { ...liveSourcePresentation(version, !candidate ? "absent" : found === "no-live" ? "unknown" : found ?? "reading", null), asking };
+  return { ...liveSourcePresentation(version, !candidate ? "absent" : found ?? "reading", null), asking };
 }
 
 /** The candidate's closing history test at the research head (live/control.py history_view), asked of the Live

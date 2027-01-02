@@ -1,5 +1,3 @@
-import type { Place } from "./place";
-import { remoteLive } from "./plane";
 import { pageFetch } from "./transport";
 import { REFUSAL_WORDS } from "./liveRefusals";
 import type { LiveReply } from "./liveTradingDto";
@@ -19,7 +17,6 @@ const liveCall = async <T,>(live: string, path: string, input: { body?: unknown 
       body: input.body === undefined ? undefined : JSON.stringify(input.body),
     });
   } catch { throw new LiveApiError("LIVE_UNAVAILABLE", "No reply from Live."); }
-  if (response.status === 401) throw new LiveApiError("AUTH_REQUIRED", "Sign in again. Active runs continue on the server.");
   let reply: LiveReply<T>;
   try { reply = await response.json(); }
   catch { throw new LiveApiError("LIVE_RESPONSE_UNKNOWN", "The Live service did not return a readable reply."); }
@@ -32,7 +29,7 @@ const liveCall = async <T,>(live: string, path: string, input: { body?: unknown 
   throw new LiveApiError("LIVE_RESPONSE_UNKNOWN", "The Live service reply could not be confirmed.");
 };
 
-/** The Live control of one place: this page's own server, or the registered machine `place` (paper/machines.py). */
-export const liveApiAt = (place: Place): LiveApi => (path, input) => liveCall(place ? `/api/exec/remote/${place}/live` : "/api/live", path, input);
+/** The Live control of the registered machine `machine` (paper/machines.py). */
+export const liveApiAt = (machine: string): LiveApi => (path, input) => liveCall(`/api/exec/remote/${machine}/live`, path, input);
 /** A candidate's research, read on this computer whichever machine runs it. */
-export const researchApi: LiveApi = (path, input) => liveCall(remoteLive() ? "/api/exec/live" : "/api/live", path, input);
+export const researchApi: LiveApi = (path, input) => liveCall("/api/exec/live", path, input);

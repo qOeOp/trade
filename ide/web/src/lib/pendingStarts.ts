@@ -8,10 +8,10 @@ export type PendingStart = { op_id: string; candidate: string; scope: Scope; mac
 const KEY = "trade.paper.pending@1";
 const memory = new Map<string, PendingStart>();
 // Answers that leave a start's effect unknown, so its command is kept and asked about on the next page load: the
-// daemon out of reach, a failure without its answer, a sign-in to finish. Any other answer settles it, a refusal
+// daemon out of reach or a failure without its answer. Any other answer settles it, a refusal
 // included. PAPER_RUN_ACTIVE does too: another run of the version (or this very start, still under way) holds it,
 // and sending it again once that run ends would start a run nobody asked for then.
-const UNSETTLED = new Set(["PAPER_UNAVAILABLE", "PAPER_FAILED", "AUTH_REQUIRED", "EXEC_RESPONSE_UNKNOWN"]);
+const UNSETTLED = new Set(["PAPER_UNAVAILABLE", "PAPER_FAILED", "EXEC_RESPONSE_UNKNOWN"]);
 export const unsettled = (code: string) => UNSETTLED.has(code);
 const identity = (candidate: string, scope: Scope, machine: Place | undefined) => JSON.stringify([candidate, scope.symbols ?? null, scope.universe ?? null, machine ?? null]);
 

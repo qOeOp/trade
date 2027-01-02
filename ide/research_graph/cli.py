@@ -35,17 +35,10 @@ def main(argv: list[str] | None = None) -> int:
                          help="Host header a page may use (default: 127.0.0.1:PORT and localhost:PORT); repeatable")
     command.add_argument("--paper", help="URL of the paper daemon (python -m cli.main paper serve) that /api/paper/ "
                                          "requests go to")
-    command.add_argument("--research", help="internal research mirror controller (`ledger mirror`) whose head the page "
-                                            "follows, in place of a product read per poll")
     command.add_argument("--setup", help="URL of `ledger service run --setup`, for a deployment's first start")
-    command.add_argument("--live-socket", type=Path, help="private Unix socket of the operator's Live controller")
-    command.add_argument("--live-router", help="trusted login router's Docker DNS name for Live TCP-peer checks")
     command.add_argument("--overview", help="URL of the Market page's data service (ide/overview) that /api/overview/ GETs go to")
     command.add_argument("--market-import", help="status file of the market-import service (market follow) that "
                                                  "/api/market-import answers")
-    command.add_argument("--execution-plane", action="store_true",
-                         help="serve Paper, Live, the line list and its recommendations only: the research graph and the "
-                              "reads behind it answer RESEARCH_ON_WORKSTATION (the release host)")
     command.add_argument("--remote", type=Path,
                          help="where remote machines are registered, a directory each (host.json, known_hosts, "
                               "id_ed25519): /api/exec/remote/<machine>/live and /paper go there over SSH, and "
@@ -77,9 +70,8 @@ def main(argv: list[str] | None = None) -> int:
     version = tomllib.loads((product / "pyproject.toml").read_text())["project"]["version"]
     serve.serve(serve.Product(product, args.ledger, args.market), build, args.host, args.port, args.hosts, serve.Options(
         paper=args.paper, market_import=Path(args.market_import) if args.market_import else None,
-        overview=args.overview, research=args.research, setup=args.setup, live_socket=args.live_socket,
-        live_router=args.live_router, version=version, dev_assets=args.dev_assets, execution=args.execution_plane,
-        remote=args.remote, admission=args.live_admission))
+        overview=args.overview, setup=args.setup, version=version, dev_assets=args.dev_assets, remote=args.remote,
+        admission=args.live_admission))
     return 0
 
 

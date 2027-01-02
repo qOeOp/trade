@@ -58,7 +58,6 @@ test("a live frame keeps the lines it adds nothing to, and the bars likewise", a
 
 test("a switch, a switch back and a lost stream ask only for what the page lacks; a journal not resumed starts over", async () => {
   const opened = [], timers = [];
-  let signedOut = false;
   class EventSource {
     constructor(url) { this.url = url; this.listeners = {}; this.readyState = 1; opened.push(this); }
     addEventListener(name, f) { this.listeners[name] = f; }
@@ -68,7 +67,7 @@ test("a switch, a switch back and a lost stream ask only for what the page lacks
   const atom = (initial) => { let value = initial; return { get: () => value, set: (next) => { value = next; } }; };
   const { follow, useStream } = await namespace("state/paperStream.ts", { context: createContext({ EventSource, setTimeout: (f) => timers.push(f) }), packages: [],
     stubs: { "model/paper": { CATEGORIES: [] }, "state/atom": { atom, persistedAtom: atom, useAtom: (a) => a.get() },
-             "lib/transport": { signedOut: () => signedOut }, "lib/paperApi": { streamUrl: (_, symbol, at, barsAt) => `${symbol} at ${at} bars at ${barsAt}` } } });
+             "lib/paperApi": { streamUrl: (_, symbol, at, barsAt) => `${symbol} at ${at} bars at ${barsAt}` } } });
   const bar = (symbol, t) => ({ kind: "bar", wall_ns: t, ts_event: t, instrument_id: `${symbol}-PERP.BINANCE` });
   const shown = () => { const { lines, bars, loaded, answered } = useStream(); return plain([lines.map((l) => l.wall_ns), bars.map((b) => b.ts_event), loaded, answered]); };
   follow(1, "ETHUSDT");
@@ -103,11 +102,6 @@ test("a switch, a switch back and a lost stream ask only for what the page lacks
   opened[5].onerror();
   timers.shift()();
   assert.equal(opened[6].url, "null at 1 bars at 1", "a refused stream is asked again");
-  opened[6].onerror();
-  signedOut = true;
-  timers.shift()();
-  assert.equal(opened.length, 7, "not once the sign-in expired: every answer is refused until the page is reloaded");
-  signedOut = false;
   opened[6].onerror();
   follow(2, "ETHUSDT");
   assert.deepEqual([shown(), opened[7].url], [[[], [], false, false], "ETHUSDT at  bars at undefined"], "another run");

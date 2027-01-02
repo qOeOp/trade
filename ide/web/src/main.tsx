@@ -4,11 +4,8 @@ import { App } from "./App";
 import { Crashed } from "./ui/Crashed";
 import { Waiting } from "./ui/Waiting";
 import { readSetup, type Setup } from "./lib/setupApi";
-import { SIGN_IN, signedOut } from "./lib/transport";
 import { shared } from "./lib/shared";
 import { followGraph } from "./graphFeed";
-import { executionPlane, RESEARCH_ELSEWHERE } from "./lib/plane";
-import { researchLines } from "./state/researchLines";
 import type { DetailWidget, LineageWidget, View } from "./model/types";
 import { firstRun } from "./state/firstRun";
 import { detectLedger, openLinkedLedgerPage } from "./state/ledgerPages";
@@ -17,14 +14,12 @@ import { detectStatus } from "./state/about";
 import { detectMarketImport } from "./state/marketImport";
 import { detectLiveTrading, liveTrading } from "./state/liveTrading";
 import { liveRunOf } from "./model/liveTrading";
-import { detectPaperService, openLinked, paperRuns } from "./state/paper";
+import { detectPaperService, openLinked } from "./state/paper";
 import { showLiveRun } from "./state/liveWorkspace";
-import { showRunsPage } from "./state/shell";
 import { phoneNow } from "./state/phone";
-import { hasView, initSelection, isKnown, missing, selection } from "./state/selection";
-import { chooseRun, choiceOf, choices as runChoices, restoreLiveRun, restoreStage } from "./state/stage";
+import { initSelection, missing, selection } from "./state/selection";
+import { choiceOf, choices as runChoices, restoreLiveRun, restoreStage } from "./state/stage";
 import { readMachines } from "./state/machines";
-import { ACTIVE, byAge } from "./model/chain";
 import { viewStatus, type Choice } from "./state/update";
 import "virtual:harmonyos-sans-sc.css";
 import "./index.css";
@@ -76,36 +71,16 @@ async function begin(): Promise<void> {
   if (needed()) ask(); else startFollowing();
   status("Reading the ledger…", true);
   if (needed()) return;
-  while (!needed() && answer === "down" && shown === null && !signedOut()) {
+  while (!needed() && answer === "down" && shown === null) {
     await new Promise((resolve) => window.setTimeout(resolve, 3000));
     answer = await readSetup();
   }
-  if (signedOut() && shown === null) status(SIGN_IN);
   if (needed() && shown === null) ask();
 }
 
-/** An execution-plane Web (the release host) draws no research graph and has no first start: the page opens on Runs,
- *  its versions are the line index's (the toolbar's Version, a phone's Run paper…), and the editor says where research
- *  is read instead. The address's version is selected once the index holds it; a desktop then opens the run the address
- *  names (a phone's Copy link), else, with no version named, the newest paper run still going (#4913). */
-function serveExecution(): void {
-  status(RESEARCH_ELSEWHERE);
-  if (!phoneNow()) showRunsPage();
-  const known = () => initSelection(new Set(researchLines.get().lines.flatMap((l) => l.candidates)), selection.get());
-  let landed = phoneNow();
-  const land = () => {
-    const runs = paperRuns.get()?.runs ?? null;
-    if (landed || !hasView() || runs === null) return;
-    landed = true;
-    if (openLinked() || selection.get() !== null) return;
-    const going = runs.filter((r) => ACTIVE.has(r.state) && r.candidate !== null && isKnown(r.candidate)).sort((a, b) => byAge(b, a))[0];
-    if (going) chooseRun(going);
-  };
-  researchLines.subscribe(() => { if (researchLines.get().loaded) known(); land(); });
-  paperRuns.subscribe(land);
-}
-
-if (executionPlane()) serveExecution(); else { openLinkedLedgerPage(); void begin(); detectLedger(); }
+openLinkedLedgerPage();
+void begin();
+detectLedger();
 void detectPaperService();
 void readMachines();
 void detectMarketImport();

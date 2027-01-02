@@ -1,12 +1,11 @@
-"""A research mirror syncs itself; a page follows its head and cannot start a sync."""
+"""A research mirror syncs itself and starts no sync on request."""
 import json
 import threading
 import unittest
 from unittest import mock
 
-from tests.research_graph.test_serve import FakeProduct, ask, serve, started
+from tests.research_graph.test_serve import ask, started
 from ledger import replica
-from research_graph.product import mirror_head
 
 
 class ResearchSyncTests(unittest.TestCase):
@@ -27,29 +26,6 @@ class ResearchSyncTests(unittest.TestCase):
         worker.join(5)
         self.assertFalse(worker.is_alive(), "the loop ends once stopped")
         self.assertEqual(len(calls), 3, "a sync at start and one per interval, none after stop")
-
-    def test_a_mirror_head_comes_from_the_controller_and_a_page_follows_it_with_no_product_read(self):
-        address = f"http://127.0.0.1:{self.upstream.server_port}"
-        product = FakeProduct()
-        hub = serve.Hub(product, "build", mirror=mirror_head(address))
-        hub.refresh(wait=True)
-        self.assertEqual(hub.head, "a" * 32)
-        self.sync.status.return_value = {"state": "ready", "ledger_commit": "b" * 32}
-        hub.refresh(wait=True)
-        self.assertEqual(hub.head, "b" * 32)
-        self.assertFalse(product.reading.is_set(), "no product process per read")
-
-    def test_without_a_head_from_the_controller_the_product_answers(self):
-        address = f"http://127.0.0.1:{self.upstream.server_port}"
-        self.sync.status.side_effect = replica.refuse("REPLICA_REQUIRED", "the mirror is not intact")
-        product = FakeProduct()
-        hub = serve.Hub(product, "build", mirror=mirror_head(address))
-        hub.refresh(wait=True)
-        self.assertEqual(hub.head, product.head)
-        self.assertTrue(product.reading.is_set())
-        product.failure = {"code": "LEDGER_UNAVAILABLE", "message": "down"}
-        hub.refresh(wait=True)
-        self.assertEqual(hub.fault, product.failure, "the product's refusal reaches the page")
 
     def test_the_mirror_answers_its_status_and_starts_no_sync_on_request(self):
         host = f"127.0.0.1:{self.upstream.server_port}"

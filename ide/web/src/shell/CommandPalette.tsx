@@ -6,22 +6,18 @@ import type { LineageWidget } from "../model/types";
 import { useAtom } from "../state/atom";
 import { useSnapshot } from "../state/market";
 import { showCoin, showVersion } from "../state/navigate";
-import { useLineReadings } from "../state/researchReadings";
-import { useResearchLines } from "../state/researchLines";
-import { select, useSelection } from "../state/selection";
-import { paletteOpen, showRunsPage } from "../state/shell";
+import { useSelection } from "../state/selection";
+import { paletteOpen } from "../state/shell";
 import { isStopping, startDialog, starting, stopDialog, stopping, usePaperRuns, usePaperService } from "../state/paper";
-import { offered } from "../lib/lines";
-import { executionPlane } from "../lib/plane";
 import { machinesDialog, useMachines } from "../state/machines";
 import { plural } from "../lib/format";
 import { Kbd, SCRIM } from "../ui/primitives";
-import { VersionLine, VersionName } from "../widgets/VersionLine";
+import { VersionLine } from "../widgets/VersionLine";
 import type { Action } from "./commands";
 import { returnFocus } from "./returnFocus";
 
 const ITEM = "flex cursor-pointer items-center gap-3 rounded-control px-2 py-1";
-/** A version the palette offers: by its reading in the graph, or by name on the release host, which draws none. */
+/** A version the palette offers, by its reading in the graph. */
 type Version = { id: string; value: string; mark: ReactNode; change: string | null; show: () => void };
 
 /** ⌘K: jump to any version by name or by what it changed, to a contract of the Market snapshot already read
@@ -36,14 +32,10 @@ export function CommandPalette({ lineage, actions }: { lineage?: LineageWidget; 
   useEffect(() => { if (!open) { setPage(null); setQuery(""); } }, [open]);
   useEffect(() => returnFocus(paletteOpen), []);
   const coins = useSnapshot()?.coins ?? [];
-  const { lines } = useResearchLines(), { lines: readings } = useLineReadings();
-  // The release host's versions are its toolbar's (shell/toolbar/VersionWidget.tsx), and a pick does the same.
-  const versions = useMemo((): Version[] => executionPlane()
-    ? [...lines].reverse().filter((l) => !l.closed).flatMap((l) => offered(l, readings[l.name]?.recommended).map((id) => (
-      { id, value: `${id} ${l.name}`, mark: <VersionName version={id} />, change: l.name, show: () => { select(id); showRunsPage(); } })))
-    : [...(lineage?.nodes ?? [])].sort((a, b) => (b.x ?? -1) - (a.x ?? -1)).map((n) => (
+  const versions = useMemo((): Version[] =>
+    [...(lineage?.nodes ?? [])].sort((a, b) => (b.x ?? -1) - (a.x ?? -1)).map((n) => (
       { id: n.id, value: `${n.id} ${n.trials.join(" ")} ${n.change ?? ""}`, mark: <VersionLine node={n} />, change: n.change ?? null, show: () => showVersion(n.id) })),
-  [lineage, lines, readings]);
+  [lineage]);
   const close = (run: () => void) => () => { paletteOpen.set(false); run(); };
   const paper = usePaperService() === "present";
   const listing = usePaperRuns(), runs = listing?.runs.filter((r) => ACTIVE.has(r.state)) ?? [];
@@ -91,8 +83,8 @@ export function CommandPalette({ lineage, actions }: { lineage?: LineageWidget; 
                 Run paper…<span className="ml-auto text-small text-fg-faint">{plural(idle.length, "version")}{!several && " not running"}</span>
               </Command.Item>
             )}
-            {!executionPlane() && <Command.Item key="machines" onSelect={close(() => machinesDialog.set({ page: "list" }))}
-                          className="flex cursor-pointer items-center rounded-control px-2 py-1.5 text-fg-muted">Remote machines…</Command.Item>}
+            <Command.Item key="machines" onSelect={close(() => machinesDialog.set({ page: "list" }))}
+                          className="flex cursor-pointer items-center rounded-control px-2 py-1.5 text-fg-muted">Remote machines…</Command.Item>
           </Command.Group>
         )}
         {query && coins.length > 0 && (

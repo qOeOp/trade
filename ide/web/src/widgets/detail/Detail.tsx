@@ -25,7 +25,6 @@ import { StagePerformance } from "./StagePerformance";
 import { controlVersion, perDay, withInterval } from "./versus";
 import { MarketDetails } from "../market/MarketDetails";
 import { LiveRunDetails } from "../live/LiveRunDetails";
-import { executionPlane, VERSION_ELSEWHERE } from "../../lib/plane";
 
 const OUTCOME: Record<string, [string, string]> = {
   held: ["Held", "text-meets-fg"], failed: ["Failed", "text-misses-fg"], untestable: ["Untestable", "text-fg-faint"],
@@ -177,5 +176,5 @@ function SelectedDetail({ widget }: { widget: DetailWidget }) {
   const c = loose ? undefined : widget.items.find((item) => item.id === (selected ?? widget.default));
   if (c) return <VersionDetail c={c} versions={widget.items} />;
   if (waiting) return <VersionDetail c={{ ...PLACEHOLDER, id: run?.candidate ?? selected ?? "" }} loading />;
-  return <p className="p-4 text-fg-faint">{executionPlane() ? VERSION_ELSEWHERE : loose ? "No version of this line declared for this run" : widget.items.length ? "Pick a version in the lineage, the table or the scatter." : "No versions to show"}</p>;
+  return <p className="p-4 text-fg-faint">{loose ? "No version of this line declared for this run" : widget.items.length ? "Pick a version in the lineage, the table or the scatter." : "No versions to show"}</p>;
 }

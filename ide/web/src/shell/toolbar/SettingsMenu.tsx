@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { executionPlane } from "../../lib/plane";
 import { machinesDialog } from "../../state/machines";
 import { usePaperPanel } from "../../state/paper";
 import { resetShell } from "../../state/shell";
@@ -33,7 +32,7 @@ export function SettingsMenu({ phone = false, line = null }: { phone?: boolean; 
           <DropdownItem icon="copy" onSelect={() => void copyText(desktopHref(window.location.href, run, line))}>Copy link for the desktop</DropdownItem>
           <DropdownItem icon="desktop" onSelect={() => desktopLayout.set(true)}>Desktop layout</DropdownItem>
         </> : <DropdownItem onSelect={resetShell}>Reset tool window layout</DropdownItem>}
-        {paper && !executionPlane() && <DropdownItem onSelect={() => machinesDialog.set({ page: "list" })}>Remote machines…</DropdownItem>}
+        {paper && <DropdownItem onSelect={() => machinesDialog.set({ page: "list" })}>Remote machines…</DropdownItem>}
         <DropdownItem onSelect={() => setAbout(true)}>About this deployment</DropdownItem>
       </Dropdown>
       <AboutDialog open={about} onClose={() => setAbout(false)} />

@@ -77,9 +77,9 @@ class CompletedView:
 class Hub:
     """Heads, the jobs that draw or spare graphs, kept views and reads, and the open pages' states."""
 
-    def __init__(self, product: Product, build: str, poll: float = 5.0, mirror: Callable[[], str] | None = None,
+    def __init__(self, product: Product, build: str, poll: float = 5.0,
                  version: str | None = None, released: Callable[[], str | None] = lambda: None):
-        self.product, self.build, self.poll, self.mirror, self.version = product, build, poll, mirror, version
+        self.product, self.build, self.poll, self.version = product, build, poll, version
         self.released = released
         self.reads = Pinned(KEPT)
         self.lock = threading.Condition()
@@ -204,23 +204,13 @@ class Hub:
         self.views.clear()
         self.failed.clear()
 
-    def _head(self) -> str:
-        """The head from the mirror's controller when there is one; else, or when it gives none, from the product,
-        whose refusal is what a page should see."""
-        if self.mirror is not None:
-            try:
-                return self.mirror()
-            except (OSError, ValueError):
-                pass
-        return self.product.commit()
-
     def current_head(self) -> str:
         """The head a read without `at` is answered at: the one read last while a live page keeps it fresh; else (a
         phone's) read once a poll, drawing nothing. ProductError when it cannot be read."""
         with self.lock:
             if time.monotonic() - self.checked <= self.poll and self.head is not None:
                 return self.head
-        return json.loads(self.reads.get(("head", int(time.monotonic() // self.poll)), self._head))
+        return json.loads(self.reads.get(("head", int(time.monotonic() // self.poll)), self.product.commit))
 
     def service(self) -> dict:
         """The ledger's state (`ledger service status`) for the head, read for up to STATUS_SECONDS."""
@@ -234,7 +224,7 @@ class Hub:
             return
         try:
             try:
-                head = self._head()
+                head = self.product.commit()
                 index = None
                 replaced = not self._follows(self.head, head)
                 if replaced:  # reads pinned to the replaced history's commits; a day's bars stay

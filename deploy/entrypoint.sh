@@ -4,15 +4,8 @@
 # The ledger and market profiles under $TRADE_LEDGER_HOME are compose configs. They name the
 # reader-only service file ledger writes (the port and the reader accounts: no root password, no
 # writer) and no lifecycle (kind null), and the service is reached at $TRADE_DOLT_HOST, so nothing in
-# this container can write or publish. Start the Market page's overview, then serve the page. The
-# release host's Web (`--execution-plane`) does not start it: it serves only Paper and Live, and its
-# Live pages read their marks from Live control (docs/plans/remote-execution-plane-only-20261207.zh.md).
+# this container can write or publish. Start the Market page's overview, then serve the page.
 set -eu
-
-workstation=1
-for arg in "$@"; do
-  if [ "$arg" = --execution-plane ]; then workstation=0; fi
-done
 
 # Keep one background service running: nothing else in the container restarts it (doctor 20261116-02, the kernel
 # killed the overview on a memory limit and the Market page answered 502 until the container restarted). A run
@@ -33,13 +26,10 @@ supervise() {
   done
 }
 
-if [ "$workstation" = 1 ]; then
-  # The Market page's data: free public market endpoints read without any credential, kept in memory only. Without
-  # it the server answers /api/overview/ 404 and the page shows no Market button or tab.
-  supervise overview node /opt/trade/ide/overview/src/main.ts --host=127.0.0.1 --port=8768 &
-  set -- --overview=http://127.0.0.1:8768 "$@"
-fi
+# The Market page's data: free public market endpoints read without any credential, kept in memory only. Without
+# it the server answers /api/overview/ 404 and the page shows no Market button or tab.
+supervise overview node /opt/trade/ide/overview/src/main.ts --host=127.0.0.1 --port=8768 &
 
-exec python3 /opt/trade/ide/ide.py serve --ledger=research --market=market --product=/opt/trade \
+exec python3 /opt/trade/ide/ide.py serve --overview=http://127.0.0.1:8768 --ledger=research --market=market --product=/opt/trade \
   --host=0.0.0.0 --port=8765 --allow-host="127.0.0.1:${PUBLISHED_PORT:-8765}" \
   --allow-host="localhost:${PUBLISHED_PORT:-8765}" "$@"

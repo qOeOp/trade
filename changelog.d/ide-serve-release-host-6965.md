@@ -1,0 +1,1 @@
+- Removed — IDE: `ide.py serve` no longer takes `--execution-plane`, `--live-socket`, `--live-router` or `--research`, which only the release host's Web used, and the page no longer says that a sign-in expired: nothing in front of it signs anyone in (#6965).

@@ -1,23 +1,16 @@
-"""The Live-only proxy boundary: trusted router TCP peer, browser CSRF, then a private UDS.
-
-The router's Docker network/name are trusted deployment configuration. Browser headers
-are not service identity; an untrusted backend peer cannot acquire this authority by
-copying a page nonce. This module neither reads venue credentials nor retries a command.
-"""
+"""What an action crosses on its way to Live, Paper or setup: the page's checks (admit), the body's limits (read_body), and
+one request to the service with its answer (relay). Nothing here reads venue credentials or retries a command."""
 
 from __future__ import annotations
 
 import http.client
-import ipaddress
 import json
-from pathlib import Path
 import secrets
-import socket
 from typing import Any
 from urllib.parse import urlsplit
 
 from shared.exec_ssh import MAX_ANSWER
-from shared.http import UnixConnection, body_length
+from shared.http import body_length
 
 
 PREFIX = "/api/live"
@@ -32,21 +25,6 @@ def failure(code: str, message: str) -> dict:
 def matches(path: str) -> bool:
     route = urlsplit(path).path
     return route == PREFIX or route.startswith(PREFIX + "/")
-
-
-def _address(value: str):
-    address = ipaddress.ip_address(value)
-    return address.ipv4_mapped or address if isinstance(address, ipaddress.IPv6Address) else address
-
-
-def router_peer(peer: str, router: str) -> bool:
-    """Resolve on every call; a stale or failed lookup cannot keep an old peer authorized."""
-    try:
-        addresses = {_address(str(result[4][0])) for result in
-                     socket.getaddrinfo(router, None, type=socket.SOCK_STREAM)}
-        return bool(addresses) and _address(peer) in addresses
-    except (OSError, ValueError):
-        return False
 
 
 class Unconfirmed(Exception):
@@ -124,30 +102,3 @@ def relay(upstream: http.client.HTTPConnection, method: str, path: str, body: by
         raise Unconfirmed from None
     finally:
         upstream.close()
-
-
-def forward(handler: Any, path: Path | None, router: str | None, token: str, token_header: str) -> None:
-    if path is None or router is None:
-        handler.refuse(503, failure("LIVE_NOT_CONFIGURED", "This IDE has no Live. Live runs from the release host's IDE."))
-        return
-    # Check before even issuing a nonce renewal. Host, Fetch and forwarded address headers
-    # are intentionally irrelevant to this service-to-service boundary.
-    if not router_peer(handler.client_address[0], router):
-        handler.refuse(403, failure("LIVE_ACCESS", "Live requests must pass through the configured login proxy."))
-        return
-    try:
-        body = admit(handler, token, token_header)
-    except Refused as refused:
-        handler.refuse(refused.status, failure(*refused.words(LIVE)), refused.renew)
-        return
-    try:
-        status, value = relay(UnixConnection(path, 900), handler.command, handler.path, body)
-        if type(value.get("ok")) is not bool:
-            raise Unconfirmed
-    except Unconfirmed:
-        # The request may already have been accepted. No exception text, request body,
-        # response text or UDS path reaches the browser; it must query its request ID.
-        handler.refuse(502, failure("LIVE_RESPONSE_UNKNOWN",
-                                    "Live did not return a confirmed response. Check the original request."))
-        return
-    handler.json(status, value)

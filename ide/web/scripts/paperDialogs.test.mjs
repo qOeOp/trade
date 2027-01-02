@@ -20,7 +20,7 @@ import { loader, namespace } from "./load.mjs";
       react,
       "radix-ui": { Dialog: parts, AlertDialog: parts },
       "state/atom": { useAtom: (a) => a.value },
-      "state/phone": { phoneNow: () => false, usePhone: () => false }, "ui/Contracts": { Contracts: () => null }, "state/machines": NO_MACHINES, "lib/plane": { executionPlane: () => false },
+      "state/phone": { phoneNow: () => false, usePhone: () => false }, "ui/Contracts": { Contracts: () => null }, "state/machines": NO_MACHINES,
       "state/paperRunActions": { deletePaper() {}, stopPaper() {} }, "lib/paperApi": { ...await namespace("lib/paperApi.ts"), startDefaults: () => new Promise(() => {}) },
       // As state/paper.ts answers: the in-flight candidate's second start is refused at once.
       "state/paper": { startDialog: { value: "rsi@3", set() {} }, stopDialog: { value: null }, deleteDialog: { value: null }, useStartBlocks: () => () => null, useListingAt: () => null, useLifecycleBusy: () => null, refusal: { get: () => null, set() {} },
@@ -63,7 +63,7 @@ import { loader, namespace } from "./load.mjs";
 
   async function dialog({ memory = null, startPaper = () => Promise.resolve(false), defaults = new Promise(() => {}), effects = "every" } = {}) {
     const paper = await namespace("state/paper.ts", { stubs: { "state/phone": { openRun() {}, phoneNow: () => false },
-      "state/shell": { showRunsPage() {} }, "state/stage": { chooseRun() {}, pickWanted() {} }, "state/session": { sessionRequired: { set() {} } } } });
+      "state/shell": { showRunsPage() {} }, "state/stage": { chooseRun() {}, pickWanted() {} }, } });
     const listing = { runs: [], running: 0, memory, starting: [] };
     const { react, render: draw, seek } = hooks({ effects });
     let refused = null;
@@ -72,7 +72,7 @@ import { loader, namespace } from "./load.mjs";
       react,
       "radix-ui": { Dialog: parts, AlertDialog: parts },
       "state/atom": { useAtom: (a) => a.value },
-      "state/phone": { phoneNow: () => false, usePhone: () => false }, "ui/Contracts": { Contracts: () => null }, "state/machines": NO_MACHINES, "ui/hooks/useNow": { useNow: () => 0 }, "lib/plane": { executionPlane: () => false },
+      "state/phone": { phoneNow: () => false, usePhone: () => false }, "ui/Contracts": { Contracts: () => null }, "state/machines": NO_MACHINES, "ui/hooks/useNow": { useNow: () => 0 },
       "state/paperRunActions": { deletePaper() {}, stopPaper() {} }, "lib/paperApi": { ...await namespace("lib/paperApi.ts"), startDefaults: () => defaults },
       "state/paper": { startDialog: { value: "rsi@3", set() {} }, stopDialog: { value: null }, deleteDialog: { value: null },
         useStartBlocks: (candidate) => () => paper.startBlocked(listing, candidate), useListingAt: () => listing, useLifecycleBusy: () => null, usePaperRuns: () => listing, refusal,
@@ -170,7 +170,7 @@ import { loader, namespace } from "./load.mjs";
     const { namespace: page } = loader({ stubs: {
       "radix-ui": { Dialog: parts, AlertDialog: parts },
       "state/atom": { useAtom: (a) => a.value },
-      "state/phone": { phoneNow: () => false, usePhone: () => false }, "ui/Contracts": { Contracts: () => null }, "state/machines": NO_MACHINES, "lib/plane": { executionPlane: () => false },
+      "state/phone": { phoneNow: () => false, usePhone: () => false }, "ui/Contracts": { Contracts: () => null }, "state/machines": NO_MACHINES,
       "state/paperRunActions": { deletePaper() {}, stopPaper() {} }, "lib/paperApi": { ...await namespace("lib/paperApi.ts"), startDefaults: () => new Promise(() => {}) },
       "state/paper": { startDialog: { value: null }, stopDialog: { value: clicked }, deleteDialog: { value: doomed }, useStartBlocks: () => () => null, useListingAt: () => null, useLifecycleBusy: () => locked, refusal: { get: () => null, set() {} },
         usePaperRuns: () => ({ runs: listed, running: 1, memory: null, starting: [] }),
