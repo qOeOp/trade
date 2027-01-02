@@ -791,6 +791,20 @@ class Attribution(unittest.TestCase):
         group = compared(bracket("p", close_of(10), close_of(10), "P", qty="16.727"), replay, unbooked=cost, terms=LOT)["groups"][0]
         self.assertEqual((group["orders"][0]["class"], group["cause"], group["evidence"]["unbooked_funding"],
                           group["look_ahead_suspect"]), ("quantity", "unbooked_funding", "-25", False))
+        # What follows is its consequence, also a stop and a target of one moment, each over the part its entry filled, which close
+        # nothing and so stand alone: each pairs with its like, though the run sent both a little later.
+        def part(name, qty, late):
+            at = close_of(20)
+            entry = [order(name + "-E", "ENTRY", "BUY", at, qty=qty, price="100.0"), fill(name + "-E", at, "100.0", "1", "BUY", name.upper())]
+            return [*entry, order(name + "-S", "STOP_LOSS", "SELL", at + late + 2000, qty=qty, kind="STOP_MARKET", price=None, trigger="95.0"),
+                    order(name + "-T", "TAKE_PROFIT", "SELL", at + late + 3000, qty=qty, price="110.0")]
+        for size, judged in (("16.8", "consequence"), ("30.0", "unexplained")):
+            later = compared([*bracket("p", close_of(10), close_of(10), "P", qty="16.727"), *part("q", size, 10**7)], [*replay, *part("s", "16.727", 0)], unbooked=cost, terms=LOT)
+            self.assertEqual([(len(group["orders"]), group["cause"]) for group in later["groups"][1:]],
+                             [(1, judged), *([(1, "consequence")] * 2)], size)
+        # So is one whose stop came in two parts on the run's side, which no money brings about.
+        parts = [*bracket("p", close_of(10), close_of(10), "P", qty="16.727"), order("p-S2", "STOP_LOSS", "SELL", close_of(11), qty="0.027", kind="STOP_MARKET", price=None, trigger="95.0")]
+        self.assertEqual(compared(parts, replay, unbooked=cost, terms=LOT)["groups"][0]["cause"], "unbooked_funding")
         # Controls: Live (its account books funding), the other direction, a settlement after the decision, another class.
         for run, unbooked in ((bracket("p", close_of(10), close_of(10), "P", qty="15.980"), ()),
                               (bracket("p", close_of(10), close_of(10), "P", qty="15.970"), cost),

@@ -113,8 +113,8 @@ def _unbooked_size(group: Mapping, unbooked: Iterable[Mapping], step: Decimal | 
     notional than an entry of at most ENTRY_EQUITY_MULTIPLE times equity moves with it, plus one quantity step of
     rounding (`step`, the contract's size increment; unknown, None). Else None."""
     from engine.order_rules import ENTRY_EQUITY_MULTIPLE  # Nautilus, as late_aggregates
-    row = group["orders"][group["first"]] if group["stage"] == "decision" and group.get("first") is not None else None
-    if (row is None or step is None or row["class"] != "quantity" or row["role"] != "entry"
+    row = group["orders"][0]  # whatever another order of it parts in as well
+    if (group["stage"] != "decision" or step is None or row["class"] != "quantity" or row["role"] != "entry"
             or None in (row["run"]["qty"], row["replay"]["qty"])):
         return None
     owed = sum((item["funding"] for item in unbooked
@@ -175,7 +175,7 @@ def _from_money(group: Mapping, money: Decimal, step: Decimal | None, tick: Deci
                 return None
             sizes = abs(Decimal(run["qty"]) - Decimal(replay["qty"]))
         filled = abs(Decimal(run["fill"]["qty"]) - Decimal(replay["fill"]["qty"])) if run["fill"] and replay["fill"] else Decimal(0)
-        if item["role"] != "entry":
+        if item["role"] != "entry" and group["orders"][0]["role"] == "entry":
             if max(sizes, filled) > apart:
                 return None
         else:
@@ -433,7 +433,7 @@ def traded_alike(group: Mapping) -> bool:
 def size_alone(group: Mapping) -> bool:
     """Whether what `group` first differs in is an entry's quantity alone. Contracts share one account, so one sized from
     equity can differ for what another contract's difference left in it."""
-    entry = group["orders"][group["first"]] if group.get("first") is not None else {}
+    entry = group["orders"][0] if group.get("first") is not None else {}
     return entry.get("class") == "quantity" and group["stage"] == "decision" and entry["role"] == "entry" and all(
         entry["run"].get(term) == entry["replay"].get(term) for term in ("price", "trigger", *(() if entry.get("trail_unknown") else TRAIL_TERMS)))
 

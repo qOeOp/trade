@@ -275,7 +275,7 @@ def _terms_of(order: Mapping | None) -> tuple:
 
 def pair(run: list[dict], replay: list[dict]) -> list[tuple[dict | None, dict | None]]:
     """Run and replay groups paired per contract and side, the nearest entry decisions within PAIR_NS first (an equal
-    order before a different one at the same distance); the rest stand alone. By the earlier side's start."""
+    order before a different one at the same distance, exits that closed no position by their type first); the rest stand alone. By the earlier side's start."""
     def kind(group: Mapping) -> tuple:
         return group["instrument"], group["side"], group["entry"] is None
 
@@ -289,11 +289,12 @@ def pair(run: list[dict], replay: list[dict]) -> list[tuple[dict | None, dict | 
         start, near = _start(mine), starts.get(kind(mine), [])
         for at, j in near[bisect_left(near, (start - PAIR_NS, -1)):bisect_right(near, (start + PAIR_NS, len(replay)))]:
             other = replay[j]
-            candidates.append((abs(start - at), _terms_of(mine["entry"]) != _terms_of(other["entry"]), i, j))
+            unlike = mine["entry"] is None and mine["exits"][0]["type"] != other["exits"][0]["type"]  # a stop and a target of one moment
+            candidates.append((unlike, abs(start - at), _terms_of(mine["entry"]) != _terms_of(other["entry"]), i, j))
     taken_run: set[int] = set()
     taken_replay: set[int] = set()
     pairs: list[tuple[dict | None, dict | None]] = []
-    for _, _, i, j in sorted(candidates):
+    for _, _, _, i, j in sorted(candidates):
         if i not in taken_run and j not in taken_replay:
             taken_run.add(i)
             taken_replay.add(j)
