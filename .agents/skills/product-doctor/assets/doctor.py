@@ -1457,7 +1457,10 @@ def image_of(rev: str) -> str:
     """The execution image of the tree, by digest: CI's build of the last commit that changed its inputs. The
     product's --runtime takes a registry digest alone, which an image built here never has."""
     selector = runpy.run_path(str(SKILL.parents[2] / ".github/scripts/ci-paths.py"))  # what CI itself selects with
-    paths = map(selector["pathspec"], selector["push_paths"](git("show", f"{rev}:{WORKFLOW}").decode()))
+    try:
+        paths = map(selector["pathspec"], selector["push_paths"](git("show", f"{rev}:{WORKFLOW}").decode()))
+    except ValueError as error:
+        raise SystemExit(f"{WORKFLOW} of {rev}: {error}") from None
     last = git("log", "-1", "--format=%H", rev, "--", *paths).decode().strip()
     reference = f"{RUNTIME}:exec-sha-{last}"
     if not docker("pull", "--quiet", reference, timeout=1800, check=False):

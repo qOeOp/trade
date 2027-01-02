@@ -785,6 +785,9 @@ class DoctorTests(RepositoryCase):
                     self.assertEqual([argv[0] for argv in calls], ["pull"])
                 self.assertEqual(git.call_args.args[-3:], (":(top,glob)engine/**", ":(top,glob,exclude)engine/README.md",
                                                            ":(top,glob)uv.lock"))
+        with mock.patch.object(doctor, "git", return_value=b"on:\n  push:\n"), \
+                self.assertRaisesRegex(SystemExit, "runtime-image.yml of HEAD: .*no on.push.paths"):
+            doctor.image_of("HEAD")
 
     @unittest.skipUnless(shutil.which("docker"), "needs Docker")
     @unittest.skipUnless(BINARY, SKIP)
