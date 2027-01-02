@@ -183,6 +183,7 @@ class Binance(BaseHTTPRequestHandler):
 def binance() -> None:
     server = HTTPServer(("127.0.0.1", 443), Binance)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(HOME / "binance.pem")
     server.socket = context.wrap_socket(server.socket, server_side=True)
     server.serve_forever()
