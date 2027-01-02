@@ -3,18 +3,18 @@ import { useStore } from "@xyflow/react";
 import type { FoldBar } from "../../model/lineageTree";
 import type { LineageWidget } from "../../model/types";
 import { v } from "../../theme/roles";
-import { bounds, UNIT } from "./geometry";
+import { bounds, type Frame } from "./geometry";
 
 /** Under the versions and edges (rows unstriped, so the background behind the data stays even; the
  *  crosshair marks the row under the pointer): the before-scope shading, and a rule down from each decision
  *  the ruler marks (dashed: a change of approach, solid: a line decision). The recommendation is not drawn
  *  here: a version's mark says it is recommended, and the toolbar's Recommended menu lists the versions it
  *  rested on in turn. Portalled into the viewport, not a node. */
-export function Backdrop({ widget, folds, inset, head }: { widget: LineageWidget; folds: readonly FoldBar[]; inset: number; head: number }) {
+export function Backdrop({ widget, folds, frame }: { widget: LineageWidget; folds: readonly FoldBar[]; frame: Frame }) {
   const viewport = useStore((s) => s.domNode?.querySelector(".react-flow__viewport") ?? null);
-  const { left, top, right, bottom } = bounds(widget, folds, inset, head);
+  const { left, top, right, bottom } = bounds(widget, folds, frame);
   const width = right - left, height = bottom - top;
-  const X = (t: number) => t * UNIT - left;
+  const X = (t: number) => t * frame.unit - left;
   const scope = widget.axis.scope_start;
   if (!viewport) return null;
   return createPortal(

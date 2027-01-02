@@ -8,9 +8,9 @@ import { reasonLabels } from "../../model/measures";
 import { useMemo, type ReactElement } from "react";
 import { pct, ratio } from "../../lib/format";
 import { Icon } from "../../icons/Icon";
-import { columns, DataTable, type Column } from "../../ui/DataTable";
+import { columns, DataTable, short, type Column } from "../../ui/DataTable";
 import { Missing, Skeleton } from "../../ui/Missing";
-import { InsideFocusable, Tip } from "../../ui/Tip";
+import { Tip } from "../../ui/Tip";
 
 const col = columns<Trial>();
 const value = (x: number | null | undefined, text: string, loading = false) =>
@@ -42,7 +42,7 @@ export function ReplayTable({ trials, loading = false }: { trials: Trial[]; load
       cell: (x) => (loading ? <Skeleton className="w-6" /> : x.getValue()) }) as Column<Trial>,
     col.accessor("purpose", { header: "Use",
       cell: (x) => (loading ? <Skeleton className="w-12" /> : PURPOSE[x.getValue()] ?? x.getValue()) }) as Column<Trial>,
-    col.accessor("annual_return", { header: () => <InsideFocusable.Provider value><Tip content="Annual return"><span className="relative">Annual<span className="sr-only"> return</span></span></Tip></InsideFocusable.Provider>, meta: { numeric: true }, sortUndefined: "last",
+    col.accessor("annual_return", { header: short("Annual", "Annual return"), meta: { numeric: true }, sortUndefined: "last",
       cell: (x) => value(x.getValue(), pct(x.getValue()), loading) }) as Column<Trial>,
     col.accessor("max_drawdown", { header: "Drawdown", meta: { numeric: true }, sortUndefined: "last",
       cell: (x) => value(x.getValue(), pct(x.getValue()), loading) }) as Column<Trial>,

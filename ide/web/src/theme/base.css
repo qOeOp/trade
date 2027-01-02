@@ -26,7 +26,7 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 /* Keyboard focus is one blue ring; it sits in the base layer so a component that draws its own
-   focus (a tree row, a menu item, the palette input) turns it off with outline-none. */
+   focus (a menu item, the palette input) turns it off with outline-none. */
 @layer base { :focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; } }
 
 /* Selection follows IntelliJ: the active island's selection is the brand fill, others are muted. */
@@ -34,11 +34,6 @@ body {
 .bg-popup { --selection: var(--selection-popup); }
 [data-selected] { background: var(--selection-inactive); }
 [data-island-active] [data-selected] { background: var(--selection); }
-/* A row's trailing control pinned to a scrolled panel's right edge (the ▶ of a version) covers the
-   text under it with the row's own fill while the row is hovered. */
-.group:hover > .row-end { background: linear-gradient(var(--row-hover), var(--row-hover)), var(--island); }
-.group:hover[data-selected] > .row-end { background: var(--selection-inactive); }
-[data-island-active] .group:hover[data-selected] > .row-end { background: var(--selection); }
 
 /* An opaque fill for what lies over other content: its tint (--tint) and its row's hover (--row) over the island's
    own. A table cell with .pin stays in place while the rest scrolls under it; a table too narrow to keep them (no

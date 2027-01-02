@@ -8,9 +8,7 @@ import { Notes } from "./Notes";
 import { Progress } from "./Progress";
 import { Recommendation } from "./Recommendation";
 import { Scatter } from "./Scatter";
-import { SourceTree } from "./source/SourceTree";
 import { VersionTable } from "./VersionTable";
-import { VersionTree } from "./VersionTree";
 
 export type Renderer = { title: string; Component: ComponentType<{ widget: Widget }> };
 const r = <W extends Widget>(title: string, Component: ComponentType<{ widget: W }>): Renderer =>
@@ -19,8 +17,6 @@ const r = <W extends Widget>(title: string, Component: ComponentType<{ widget: W
 export const RENDERERS = {
   summary: r("Recommended", Recommendation),
   lineage: r("Lineage", Lineage),
-  tree: r("Versions", VersionTree),
-  sources: r("Sources", SourceTree),
   detail: r("Details", Detail),
   progress: r("Progress", Progress),
   scatter: r("Annual return vs drawdown", Scatter),

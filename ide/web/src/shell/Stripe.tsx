@@ -10,11 +10,10 @@ import type { DataRole } from "../theme/roles";
 import type { Action } from "./commands";
 import type { ToolWindow } from "./toolWindows";
 
-/** A side stripe on the frame: the left one lists Market first while the page's server has market data
- *  (the Market page in the editor, the left tool window closed), the left tool windows, then Runs (the
- *  Runs page likewise; one of these at a time) and Line-close history (the History page likewise), Runs with the dot
- *  the phone's Runs tab shows (model/runSnapshot.ts runsDot), and the bottom ones at
- *  the foot, as IntelliJ places them; the right one lists the right tool windows. Each stripe ends in the
+/** A side stripe on the frame: the left one lists the pages, one of which shows at a time: Market while the page's
+ *  server has market data, Research, Runs with the dot the phone's Runs tab shows (model/runSnapshot.ts runsDot) and
+ *  Line-close history, and the bottom tool windows at the foot, as IntelliJ places them; the right one lists the
+ *  right tool windows. Each stripe ends in the
  *  toggle for the side it serves: the left one in the window's lower-left corner for the bottom side,
  *  the right one in the lower-right for the right side. The pages and side toggles run the palette's
  *  commands (commands.ts), with their shortcuts. */
@@ -27,7 +26,7 @@ export function Stripe({ side, windows, actions }: { side: "left" | "right"; win
     <StripeButton key={w.id} opens={w.id} icon={w.icon} label={w.renderer.title} keys={w.shortcut?.keys}
                   active={open[w.side] === w.id} onClick={() => toggleToolWindow(w.id, w.side)} />
   );
-  const page = (id: "market" | "runs" | "history", icon: IconName, label: string, mark?: DataRole) => {
+  const page = (id: "market" | "research" | "runs" | "history", icon: IconName, label: string, mark?: DataRole) => {
     const a = side === "left" && command(id);
     return a && <StripeButton icon={icon} label={label} keys={a.keys} active={shown === id} dot={mark} onClick={a.run} />;
   };
@@ -37,9 +36,10 @@ export function Stripe({ side, windows, actions }: { side: "left" | "right"; win
     ? <IconButton frame icon="panel-bottom" label="Bottom tool windows" keys={sideToggle.keys} onClick={sideToggle.run} />
     : <IconButton frame icon="panel-right" label="Right tool windows" keys={sideToggle.keys} onClick={sideToggle.run} />);
   return (
-    <nav aria-label={side === "left" ? "Left tool windows" : "Right tool windows"} className={`flex w-(--stripe-w) shrink-0 flex-col items-center gap-1 py-(--stripe-pad) ${side === "left" ? "pl-(--frame-inset) pr-(--frame-near)" : "pl-(--frame-near) pr-(--frame-inset)"}`}>
+    <nav aria-label={side === "left" ? "Pages and bottom tool windows" : "Right tool windows"} className={`flex w-(--stripe-w) shrink-0 flex-col items-center gap-1 py-(--stripe-pad) ${side === "left" ? "pl-(--frame-inset) pr-(--frame-near)" : "pl-(--frame-near) pr-(--frame-inset)"}`}>
       {page("market", "tool.market", "Market", overview === "offline" ? "fail" : undefined)}
-      {at(side)}
+      {page("research", "tool.versions", "Research")}
+      {side === "right" && at("right")}
       {page("runs", "tool.runs", "Runs", dot)}
       {page("history", "tool.history", "Line-close history")}
       <div className="mt-auto flex flex-col items-center gap-1">{side === "left" && at("bottom")}{toggle}</div>

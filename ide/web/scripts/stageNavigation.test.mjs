@@ -92,20 +92,20 @@ test("a History cell picks its replay in this view, or opens its line with the r
   }
 });
 
-test("a version link goes back to the canvas from any page; on the research page it keeps the tool window", async () => {
+test("a version link goes back to the canvas from any page; on the research page an open source stays open", async () => {
   const h = await navigation({ address: "https://fixture.invalid/?line=line-a&at=snapshot" });
   h.arriveResearch();
-  const page = () => h.shell.shell.get().last.left;
+  const at = () => [h.shell.shell.get().page, h.shell.shell.get().source];
   for (const show of [h.shell.showRunsPage, h.shell.showMarketPage, h.shell.showHistoryPage]) {
     show();
     h.navigate.showVersion("live@1");
-    assert.equal(page(), "versions");
+    assert.deepEqual(at(), ["research", false]);
     assert.equal(h.selected.selection.get(), "live@1");
     h.navigate.showVersion("paper@1");
   }
-  h.shell.showToolWindow("sources", "left");
+  h.shell.showResearchPage(true);
   h.navigate.showVersion("live@1");
-  assert.equal(page(), "sources", "a research tool window stays as it is");
+  assert.deepEqual(at(), ["research", true]);
   assert.equal(h.url().hash, "#live@1");
 });
 

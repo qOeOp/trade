@@ -26,6 +26,7 @@ export function commands(windows: readonly ToolWindow[], market: boolean, page: 
     })),
     ...(market ? [{ id: "market", label: "Toggle Market page",
       run: () => (shell.get().page === "market" ? showLineage() : showMarketPage()) }] : []),
+    { id: "research", label: "Show the research page", keys: "⌥1", binding: "Alt+Digit1", run: showLineage },
     { id: "runs", label: "Toggle Runs page", keys: "⌥8", binding: "Alt+Digit8",
       run: () => (shell.get().page === "runs" ? showLineage() : showRunsPage()) },
     // An execution-plane Web refuses research history (lib/plane.ts).
