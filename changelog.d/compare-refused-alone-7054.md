@@ -1,0 +1,1 @@
+- Fixed — Live's daily comparison counts and tells an order that only Live or only its replay had refused, such as a stop Binance rejected, also where nothing else differs. `live compare` lists it under `unexplained`. What came about on a later day than the trade's entry, such a refusal or an exit with no known cause, is told with that day; it was never told (#7054).
