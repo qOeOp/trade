@@ -124,8 +124,6 @@ PAST_LIMIT = {"entry_equity_fell": "the open positions' loss since its submit", 
 
 def past_limit(session: Session, pending: PendingEntry, equity: Decimal, wallet: Decimal) -> str | None:
     """For an entry past the limit that is denied alone: the denial's detail (PAST_LIMIT); None when it is within, or a breach."""
-    if session.entry_gate is None:
-        return None
     if outgrown(session, pending, equity, wallet):
         return "entry_equity_fell"
     if live_absent.only_over_with_lost(session, native_cache(session.any_source()), pending.order, equity):
@@ -278,7 +276,7 @@ def _dispatch(session: Session, shared: tuple[dict, str] | None = None) -> tuple
         try:
             snapshot = shared[0] if shared else live_observation.observed_account(session, "entry")
         except Refusal as exc:
-            if exc.code not in ("LIVE_ACCOUNT_UNAVAILABLE", "LIVE_OBSERVATION_STALE") or session.entry_gate is None:
+            if exc.code not in ("LIVE_ACCOUNT_UNAVAILABLE", "LIVE_OBSERVATION_STALE"):
                 raise
             deny_first(session, "entry_account_unavailable", str(exc))  # the owner, 2026-12-28 (#6652), -31 (#6787)
             return waits
@@ -315,9 +313,7 @@ def _dispatch(session: Session, shared: tuple[dict, str] | None = None) -> tuple
         past = past_limit(session, pending, equity, live_brake.wallet(snapshot))
         if past is None:
             require_entry_size(session, pending.order, equity)
-        if session.entry_gate is None:
-            live_connection.require_send_time(pending)
-        elif live_observation.expired(pending):
+        if live_observation.expired(pending):
             deny_first(session, "entry_hold_expired", "entry_hold_expired")
             return waits
         differences = {} if shared else live_connection.entry_differences(session, snapshot)
@@ -340,7 +336,7 @@ def _dispatch(session: Session, shared: tuple[dict, str] | None = None) -> tuple
             if live_connection.phantom(session, cache := native_cache(session.any_source()), snapshot):
                 live_connection.venue_flat_exit(session, cache, snapshot)  # the STOP path journals the waiting entries
                 return waits
-            if session.entry_gate is not None and less:  # the owner, 2026-12-31 (#6816)
+            if less:  # the owner, 2026-12-31 (#6816)
                 session.pending_entries.pop(0)  # before the gate closes, which holds the entries behind it
                 session.account_observation, session.connection.unsent_since = None, None
                 live_connection.close_entries(session, "unverified", observation=observation, positions=differences["positions"])
@@ -352,7 +348,7 @@ def _dispatch(session: Session, shared: tuple[dict, str] | None = None) -> tuple
         try:
             behind_ms = require_clock(snapshot)  # each read for entries has the venue's time too (design §3.9)
         except Refusal as exc:
-            if getattr(exc, "code", None) != "LIVE_CLOCK" or session.entry_gate is None:
+            if getattr(exc, "code", None) != "LIVE_CLOCK":
                 raise
             deny_first(session, "entry_clock_skew", "clock")  # over the limit and nothing else (the user, 2026-11-13)
             return waits
@@ -382,7 +378,7 @@ def _dispatch(session: Session, shared: tuple[dict, str] | None = None) -> tuple
         # Not raised: the Observer's own failure path stops the node without closing anything, and the run may hold
         # positions (entries join them). The Observer goes on to the STOP path in this same tick.
         code = getattr(exc, "code", type(exc).__name__)
-        if code == "LIVE_ACCOUNT_RESPONSE" and session.entry_gate is not None and session.pending_entries[:1] == [pending]:
+        if code == "LIVE_ACCOUNT_RESPONSE" and session.pending_entries[:1] == [pending]:
             try:  # Binance's answer was incomplete: it says nothing of the account (the owner, 2026-12-31; #6816)
                 deny_first(session, "entry_account_incomplete", str(exc))
                 return waits

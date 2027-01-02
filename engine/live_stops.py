@@ -29,7 +29,7 @@ def early_stop(session, source, order, position, client_id, params) -> bool:
     is kept (#6915; the owner, 2027-01-01). The run goes on, and one that is stopping stops as it would have: no failure.
     The position is short of its stop meanwhile, which Session.check_protection bounds. Any other breach, and a stop submitted
     from within a denial's callbacks, ends the run."""
-    if session.mode != "run" or session.entry_gate is None or session.denying or not own_stop(order):
+    if session.mode != "run" or session.denying or not own_stop(order):
         return False
     cache = native_cache(source)
     if cache.order(order.client_order_id) is not None or violation(source, order, position.id, client_id, params) != STOPS_OVER:

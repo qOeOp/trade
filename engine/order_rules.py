@@ -24,7 +24,7 @@ contract at once (user, 2026-11-11).
    second and the client denies a fraction of one) and expires at least GTD_LEAD_NS after the strategy submits it,
    by the strategy's clock (an entry Paper holds for its terms read counts from its submit, engine.paper_terms):
    Binance's GTD_MINIMUM_NS, which the client requires strictly at its own send time, plus SEND_MARGIN_NS, which
-   Live leaves for an entry's account check (engine.live_connection.require_send_time). The client's denials are in
+   Live leaves for an entry's account check (engine.live_observation.in_time). The client's denials are in
    crates/adapters/binance/src/futures/execution.rs (validate_order, determine_futures_order_lifetime),
    http/client.rs (order_type_to_binance_futures) and common/enums.rs (BinanceTimeInForce) of the pinned version.
    Decided under the user's delegation (2026-11-21; docs/plans/order-rules-live-shapes-20261121.zh.md).

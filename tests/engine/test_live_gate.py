@@ -68,7 +68,7 @@ class GateTests(unittest.TestCase):
         self.snapshot["clock"] = venue_clock()  # a comparison's read bounds the clock too
         self.binding = self.snapshot["credential_binding"]
         self.session = live.Session(manifest(self.binding), Path(self.temp.name), "run", account_verified=True)
-        self.session.node = mock.Mock()
+        self.session.node, self.session.entry_gate = mock.Mock(), mock.Mock()
         self.strategy = strategy_ids(self.session.manifest)[SYMBOL]
 
     def events(self):
@@ -365,7 +365,6 @@ class GateTests(unittest.TestCase):
     def test_a_cache_late_again_and_again_denies_the_entry_alone_after_a_minute(self):
         pending = self.pending(time.time_ns())
         self.session.pending_entries.append(pending)
-        self.session.entry_gate = mock.Mock()
         for late in (True, False, True):
             with mock.patch.object(live_observation, "start_observation"):
                 self.late(self.session, late)
@@ -382,7 +381,6 @@ class GateTests(unittest.TestCase):
     def test_an_entry_denied_for_another_reason_restarts_the_next_ones_minute(self):
         first, second = self.pending(time.time_ns()), self.pending(time.time_ns())
         self.session.pending_entries.extend((first, second))
-        self.session.entry_gate = mock.Mock()
         self.late(self.session)
         waits = self.session.connection.unsent_since
         with mock.patch.object(live_connection.time, "monotonic", return_value=waits + 55):
@@ -455,7 +453,8 @@ class GateTests(unittest.TestCase):
         self.assertFalse(self.session.settle_storage())
         self.assertTrue(self.session.persistence_failed and self.session.stopping)
 
-    def test_without_a_native_denial_a_held_entry_ends_the_run_at_its_deadline_or_at_the_next_bar_of_its_type(self):
+    def test_a_held_entry_whose_denial_fails_ends_the_run_at_its_deadline_or_at_the_next_bar_of_its_type(self):
+        self.session.entry_gate.deny_order.side_effect = RuntimeError("native")
         self.socket(SocketState.DISCONNECTED)
         now = time.time_ns()
         entry = self.pending(now, bar_type=BAR)
@@ -466,10 +465,10 @@ class GateTests(unittest.TestCase):
         self.assertFalse(live_connection.held_bar(self.session, SimpleNamespace(bar_type=other)))
         self.assertTrue(live_connection.held_bar(self.session, SimpleNamespace(bar_type=BAR)))
         self.assertTrue(self.session.stopping and self.session.failed)
-        self.assertEqual([row["detail"] for row in self.events() if row["event"] == "entry_refused"], ["entry_hold_bar"])
+        self.assertEqual([(row["code"], row["detail"]) for row in self.events() if row["event"] == "entry_refused"], [("RuntimeError", "native")])
 
         session = live.Session(manifest(self.binding), self.session.output, "run", account_verified=True)
-        session.node = mock.Mock()
+        session.node, session.entry_gate = mock.Mock(), self.session.entry_gate
         session.connection.closed["disconnected"] = 0.0
         live_connection.hold(session, self.pending(now))
         observer = SimpleNamespace(cache=Cache())
@@ -479,8 +478,7 @@ class GateTests(unittest.TestCase):
         with mock.patch("engine.live_connection.time.time_ns", return_value=now + 60 * 10**9 + 1):
             live_connection.tick(session, observer, 2.0)
         self.assertTrue(session.stopping and session.failed)
-        self.assertEqual([row["detail"] for row in self.events() if row["event"] == "entry_refused"][-1],
-                         "entry_hold_expired")
+        self.assertEqual(sum(row["event"] == "entry_refused" for row in self.events()), 2)
 
     def test_a_held_entry_at_its_limit_is_denied_alone_and_the_run_goes_on(self):
         """#6605: before the source sees the next bar of the type it decided on, and at the deadline."""
@@ -506,7 +504,8 @@ class GateTests(unittest.TestCase):
         self.assertTrue(live_connection.held_bar(self.session, SimpleNamespace(bar_type=BAR)))
         self.assertTrue(self.session.stopping and self.session.failed)
 
-    def test_without_a_native_denial_the_bar_bound_ends_the_run_before_the_source_sees_the_bar(self):
+    def test_the_bar_bound_ends_the_run_before_the_source_sees_the_bar_when_the_denial_fails(self):
+        self.session.entry_gate.deny_order.side_effect = RuntimeError("native")
         seen = []
         on_bar = live_source._gated("on_bar", lambda source, bar: seen.append((bar, self.session.deciding)))
         source = SimpleNamespace(_live=self.session, _live_symbol=SYMBOL)
@@ -559,7 +558,8 @@ class GateTests(unittest.TestCase):
 
     def test_a_bar_handed_after_the_one_that_held_an_entry_ends_the_run_before_the_source_sees_it(self):
         """#5117: the held-bar bound applies when engine.boundary hands a bar, not only when one arrives: the minute
-        that releases an earlier close's minute was checked before that minute held an entry."""
+        that releases an earlier close's minute was checked before that minute held an entry. Its denial fails here."""
+        self.session.entry_gate.deny_order.side_effect = RuntimeError("native")
         from nautilus_trader.trading import Strategy
         seen = []
 
@@ -594,19 +594,17 @@ class GateTests(unittest.TestCase):
         with mock.patch.object(live_observation, "start_observation") as start:
             live_connection.open_entries(session)
         start.assert_called_once_with(session, "entry")  # one at a time, the head first
-        live_connection.require_send_time(first)
-        with mock.patch("engine.live_connection.time.time_ns", return_value=first.deadline_ns + 1):
-            with self.assertRaisesRegex(LiveRefusal, "LIVE_CONNECTION_UNVERIFIED.*entry_hold_expired"):
-                live_connection.require_send_time(first)
+        self.assertFalse(live_observation.expired(first))
+        with mock.patch("engine.live_observation.time.time_ns", return_value=first.deadline_ns + 1):
+            self.assertTrue(live_observation.expired(first))
         # Every GTD entry, held or not, leaves with more than Binance's 600 s and one for the way before it expires: one at rule 5's minimum
         # lead (605 s from its submit) is sent after a one-second account check (#4212).
-        with self.assertRaisesRegex(LiveRefusal, "LIVE_ORDER_UNSUPPORTED"):
-            live_connection.require_send_time(self.pending(now - 59 * 10**9, gtd_seconds=660))  # Binance would get it too late
-        live_connection.require_send_time(self.pending(now - 58 * 10**9, gtd_seconds=660))
-        live_connection.require_send_time(self.pending(now - 10**9, gtd_seconds=605))
+        self.assertTrue(live_observation.expired(self.pending(now - 59 * 10**9, gtd_seconds=660)))  # Binance would get it too late
+        self.assertFalse(live_observation.expired(self.pending(now - 58 * 10**9, gtd_seconds=660)))
+        self.assertFalse(live_observation.expired(self.pending(now - 10**9, gtd_seconds=605)))
         held = self.pending(now - 10**9, gtd_seconds=605)
         held.deadline_ns = live_connection.deadline(held.order)
-        live_connection.require_send_time(held)
+        self.assertFalse(live_observation.expired(held))
 
     def test_reconnect_starts_a_check_and_a_long_outage_is_noticed(self):
         self.session.account_reader = mock.Mock()
@@ -1888,7 +1886,6 @@ class GateTests(unittest.TestCase):
         self.session.cancel_entries.assert_called_once_with("bars_missing")
 
     def test_an_entry_from_within_a_denial_is_refused_and_denials_of_earlier_starts_are_read_back(self):
-        self.session.entry_gate = mock.Mock()
         self.session.denying = True
         with self.assertRaisesRegex(LiveRefusal, "LIVE_CONNECTION_UNVERIFIED"):
             live_connection.deny(self.session, self.pending(time.time_ns()).order, "entry_while_bars_missing")
