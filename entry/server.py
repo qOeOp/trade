@@ -44,7 +44,7 @@ import mcp_types as types
 from pydantic import TypeAdapter
 
 from entry import docker_api
-from entry.releases import (DEADLINE, RELEASE_SECONDS, Release, Unlisted, Withdrawn, later, line, line_name, newest,
+from entry.releases import (DEADLINE, RELEASE_SECONDS, Release, Unlisted, Withdrawn, beyond, later, line, line_name, newest,
                             parse, releases)
 from entry.rules import RULES
 
@@ -334,8 +334,7 @@ def _list_refusal(error: Exception, again: str) -> dict:
     if isinstance(error, Unlisted):
         return refusal("RELEASE_NOT_LISTED", str(error),
                        "Tell the user: services of a line the list does not name answer research reads only; "
-                       "registration, replays and the history test wait until it names one, or until the services move to a "
-                       "later line that `status` says is out.")
+                       "registration, replays and the history test wait until it does, or they move to a later line `status` names.")
     return refusal("RELEASE_LIST_UNREADABLE", f"the release list could not be read: {str(error) or type(error).__name__}",
                    f"Check the network, then {again}.")
 
@@ -376,9 +375,7 @@ async def _status(entry: Entry) -> dict:
         in_line, any_line, found["release_refusal"] = await _newest(
             entry, None if unknown else found["services"] or last)
         if in_line is None and found["services"] and unknown is None and entry._release:
-            # Their own line names nothing to run (withdrawn): a later one is the way on, once the user confirms it.
-            any_line = next((release for release in later(entry._release[1], found["services"])
-                             if line(release.version) != line(parse(found["services"]))), None)
+            any_line = beyond(entry._release[1], found["services"])  # their own names none to run (withdrawn): the way on
     answer: dict[str, Any] = {"version": entry.version, "services": found["services"],
                               "newest_in_line": in_line.text if in_line else None,
                               "newest_release": any_line.text if any_line else None}
@@ -404,8 +401,7 @@ async def _status(entry: Entry) -> dict:
     if answer["services"] and unknown is None and answer["newest_in_line"] and \
             parse(answer["newest_in_line"]) > parse(answer["services"]):
         refused = _behind(found["outcomes"], answer["newest_in_line"], answer["services"])
-    confirm, tried = None, ""  # `tried`: how the move to a later line that the user confirmed ended
-    ready = answer["research"] == "ready"
+    confirm, tried, ready = None, "", answer["research"] == "ready"  # `tried`: how the confirmed move to a later line ended
     if found["release_refusal"]:
         answer["research"], answer["release_refusal"] = "waiting", found["release_refusal"]  # as _release_refusal
     if any_line and (in_line is None or line(any_line.version) != line(in_line.version)):
@@ -706,11 +702,8 @@ async def _prepare(entry: Entry, arguments: dict, action: str) -> tuple[dict, bo
                 raise Unlisted(f"the release list names no release of line {entry._line[1]}, which is installed")
         # Once the services run their line's newest, a later line's newest: when the user confirmed it in the IDE.
         move = next(iter(later(listed, services)), None) if services else None
-        if services and move and line(move.version) != line(parse(services)) and \
-                _agreed(await run(entry.confirmed), move, services):
-            release = move
-        else:
-            release, _ = newest(listed, services)
+        moves = services and move and move == beyond(listed, services) and _agreed(await run(entry.confirmed), move, services)
+        release = move if move and moves else newest(listed, services)[0]
     except Exception as error:  # noqa: BLE001 - a list that cannot be read or names nothing to install
         return _list_refusal(error, "call it again"), True
     task = f"{action}-{release.text}-{int(time.time())}"

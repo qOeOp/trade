@@ -110,3 +110,8 @@ def later(found: list[Release], services: str) -> list[Release]:
                    key=lambda release: release.version)
     return [group[-1] for own in (True, False)
             if (group := [release for release in newer if (line(release.version) == line(running)) is own])]
+
+
+def beyond(found: list[Release], services: str) -> Release | None:
+    """The newest release of a later line than that of version `services`; None without one."""
+    return next((release for release in later(found, services) if line(release.version) != line(parse(services))), None)
