@@ -22,7 +22,6 @@ import sys
 from decimal import Decimal
 from itertools import pairwise
 from pathlib import Path
-from typing import TypedDict
 
 import pandas as pd
 
@@ -38,8 +37,6 @@ REPORTS = ("summary.json", "orders.csv", "fills.csv", "positions.csv", "account.
            ORDER_EVENTS)
 COVERAGE = "input-coverage.json"  # the coverage receipt, in the report directory's parent
 OPEN = {"ACCEPTED", "PARTIALLY_FILLED", "SUBMITTED", "PENDING_UPDATE"}
-PASSIVE_EVENTS = {"OrderSubmitted", "OrderEmulated", "OrderReleased", "OrderTriggered", "OrderPendingUpdate",
-                  "OrderPendingCancel", "OrderModifyRejected", "OrderCancelRejected"}
 
 
 FINDINGS: dict[str, str] = {
@@ -486,47 +483,39 @@ def entry_findings(events: list[dict], summary: dict, coverage: dict | None) -> 
                 low = end
             return low if low < high else None
 
-        quantity, filled, active, previous = _quantity(first["quantity"]), Decimal(0), False, int(first["ts_event"])
+        try:
+            order = Replayed(first)
+        except EventPayloadInvalid:
+            continue  # engine.protection records it
+        previous = int(first["ts_event"])
         timeline = defaultdict(list)
         for event in order_events:
             timeline[int(event["ts_event"])].append(event)
         for at, batch in sorted(timeline.items()):
-            outside = forbidden(previous, at) if active and quantity > filled else None
+            outside = forbidden(previous, at) if order.works else None
             if outside is not None:
-                detail = f"{quantity - filled} unfilled at {_ns_utc(outside)}"
+                detail = f"{order.leaves} unfilled at {_ns_utc(outside)}"
                 break
             if forbidden(at, at + 1) is not None and any(event["type"] in {
                     "OrderSubmitted", "OrderEmulated", "OrderReleased", "OrderUpdated", "OrderFilled"} for event in batch):
                 detail = (f"non-reduce-only submission, update, release or fill at {_ns_utc(at)}; "
-                          f"{quantity - filled} unfilled before event")
+                          f"{order.leaves} unfilled before event")
                 break
-            for event in batch:
-                kind = event["type"]
-                if kind in {"OrderSubmitted", "OrderEmulated", "OrderReleased", "OrderAccepted"}:
-                    active = True
-                elif kind == "OrderUpdated" and event.get("quantity") is not None:
-                    quantity = _quantity(event["quantity"])
-                elif kind == "OrderFilled":
-                    filled += _quantity(event["last_qty"])
-                elif kind in ENDING_EVENTS:
-                    active = False
+            try:
+                for event in batch:
+                    if event is not first:
+                        order.apply(event)
+            except EventPayloadInvalid:
+                break
             previous = at
-        if detail is None and active and quantity > filled:
+        if detail is None and order.works:
             outside = forbidden(previous, window.end_ns)
             if outside is not None:
-                detail = f"{quantity - filled} unfilled at {_ns_utc(outside)}"
+                detail = f"{order.leaves} unfilled at {_ns_utc(outside)}"
         if detail:
             findings.append(finding("ENTRY_ORDER_OUTSIDE_MEMBERSHIP", f"{identity} ({first['strategy_id']}, "
                                     f"{instrument}): {detail}"))
     return findings
-
-
-class _OrderState(TypedDict):
-    """An order's state before a termination, from its events (engine.lifecycle_findings)."""
-    quantity: Decimal | None
-    filled: Decimal
-    ended: bool
-    pending: bool
 
 
 def lifecycle_findings(lifecycle, fills: list[dict], positions: list[dict], events: list[dict],
@@ -594,41 +583,20 @@ def lifecycle_findings(lifecycle, fills: list[dict], positions: list[dict], even
                 continue
             if settled:
                 continue  # the engine cancels and closes at the settlement itself
-            state: _OrderState = {"quantity": None, "filled": Decimal(0), "ended": False, "pending": False}
-            late = []
-            for event in order_events:
-                kind, at = event["type"], int(event["ts_event"])
-                if at >= termination:
-                    late.append(kind)
-                    continue
-                if kind == "OrderInitialized":
-                    state["quantity"] = _quantity(event["quantity"])
-                elif kind == "OrderUpdated":
-                    state["pending"] = False
-                    if event.get("quantity") is not None:
-                        state["quantity"] = _quantity(event["quantity"])
-                elif kind in ("OrderPendingUpdate", "OrderPendingCancel"):
-                    state["pending"] = True
-                elif kind in ("OrderModifyRejected", "OrderCancelRejected"):
-                    state["pending"] = False
-                elif kind == "OrderFilled":
-                    quantity = _quantity(event["last_qty"])
-                    if quantity <= 0 or event["order_side"] not in ("BUY", "SELL"):
-                        return found + [finding("LIFECYCLE_EVIDENCE_INCONSISTENT", f"{instrument}: fill of "
-                                                                                   f"{identity} is invalid")]
-                    state["filled"] += quantity
-                    if state["quantity"] is not None and state["filled"] >= state["quantity"]:
-                        state["pending"] = False  # nothing is left to update or cancel
+            before = [event for event in order_events if int(event["ts_event"]) < termination]
+            late = [event["type"] for event in order_events if int(event["ts_event"]) >= termination]
+            try:
+                order = Replayed(before[0])
+                for event in before[1:]:
+                    order.apply(event)
+            except EventPayloadInvalid as exc:
+                return found + [finding("LIFECYCLE_EVIDENCE_INCONSISTENT", f"{instrument}: {exc}")]
+            for event in before:
+                if event["type"] == "OrderFilled":
                     scope = (event["strategy_id"], event.get("account_id"), event.get("position_id"))
-                    held[scope] += quantity if event["order_side"] == "BUY" else -quantity
-                elif kind in ENDING_EVENTS:
-                    state["ended"], state["pending"] = True, False
-                elif kind != "OrderAccepted" and kind not in PASSIVE_EVENTS:
-                    return found + [finding("LIFECYCLE_EVIDENCE_INCONSISTENT", f"{instrument}: unknown event "
-                                                                               f"type {kind} of {identity}")]
-            complete = state["quantity"] is not None and state["filled"] >= state["quantity"]
+                    held[scope] += _quantity(event["last_qty"]) * (1 if event["order_side"] == "BUY" else -1)
             tail = f" ({len(late)} events at or after it: {', '.join(sorted(set(late)))})" if late else ""
-            if state["pending"] or not (complete or state["ended"]):
+            if order.works or order.pending or order.status == "INITIALIZED":
                 findings.append(finding("ORDER_OPEN_AT_TERMINATION", f"{instrument} order {identity} is not "
                                                                      f"filled or ended before {when}{tail}"))
             elif late:

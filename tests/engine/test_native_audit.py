@@ -683,6 +683,7 @@ class LifecycleAuditTests(unittest.TestCase):
                 self.assertTrue(filled["passed"], filled["findings"])
                 # a request no event answers leaves the order open
                 self.assertIn("ORDER_OPEN_AT_TERMINATION", codes(self.requested(*kinds, drop=True)))
+        self.assertLessEqual({"LIFECYCLE_EVIDENCE_INCONSISTENT", "REPORT_PAYLOAD_INVALID"}, codes(self.requested("OrderUnheardOf")))
 
     def late_order(self, values, identity="late", at="2026-01-01 00:30:00+00:00"):
         """An order placed (and rejected by the closed market) after the termination."""

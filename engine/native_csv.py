@@ -90,6 +90,11 @@ class Replayed:
     def leaves(self) -> Decimal:
         return self.quantity - self.filled
 
+    @property
+    def works(self) -> bool:
+        """Submitted, not ended, and with a quantity left, a filled one raised since included; a request alone ends nothing."""
+        return self.status not in {"INITIALIZED", *ENDING_EVENTS.values()} and self.leaves > 0
+
     def apply(self, event: dict) -> None:
         kind = event["type"]
         if kind in PENDING_EVENTS:

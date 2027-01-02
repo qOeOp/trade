@@ -154,3 +154,15 @@ class ReplayedOrderTests(unittest.TestCase):
         for late_fill in ("OrderCanceled", "OrderExpired", "OrderPendingCancel"):  # the walks reach what they are for
             self.assertIn((late_fill, "OrderFilled"), reached)
         self.assertLessEqual({("OrderPendingCancel", "OrderPendingCancel"), ("OrderPendingUpdate", "OrderSubmitted")}, reached)
+
+    def test_an_order_works_while_it_is_not_ended_and_has_a_quantity_left(self):
+        for kinds, works in ((), False), (("OrderSubmitted",), True), (("OrderSubmitted", "OrderPendingCancel"), True), \
+                (("OrderSubmitted", "OrderCanceled"), False), (("OrderSubmitted", "OrderFilled 1"), True), \
+                (("OrderSubmitted", "OrderFilled 2"), False), (("OrderSubmitted", "OrderFilled 2", "OrderUpdated 3"), True), \
+                (("OrderSubmitted", "OrderFilled 1", "OrderUpdated 1"), False):
+            with self.subTest(kinds=kinds):
+                replayed = Replayed({"type": "OrderInitialized", "client_order_id": "O", "strategy_id": "S", "instrument_id": "I",
+                                     "order_side": "BUY", "order_type": "LIMIT", "quantity": "2", "reduce_only": False})
+                for kind, _, size in (kind.partition(" ") for kind in kinds):
+                    replayed.apply({"type": kind, "order_side": "BUY", "last_qty": size, "quantity": size or None})
+                self.assertEqual(replayed.works, works)
