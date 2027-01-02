@@ -13,7 +13,7 @@ import { select, useSelection } from "../../state/selection";
 import { walk } from "./walk";
 import { ancestors, compactLineage, lineageTree } from "../../model/lineageTree";
 import { useResolvedTheme } from "../../state/theme";
-import { AxisDriver } from "./AxisDriver";
+import { AxisDriver, type Handled } from "./AxisDriver";
 import { Backdrop } from "./Backdrop";
 import { Crosshair } from "./Crosshair";
 import { Elbow } from "./Elbow";
@@ -47,6 +47,7 @@ export function Lineage({ widget }: { widget: LineageWidget }) {
   // a row kept free above row 0 keeps it off that row.
   const summary = counts.all > counts.core || retired.length > 0;
   const frame = useMemo<Frame>(() => ({ unit, inset: gutter + unit / 2, head: summary ? ROW : 0 }), [unit, gutter, summary]);
+  const handled = useRef<Handled>({ done: null, asked: null });
   const sizes = useRef(new Map<string, { width: number; height: number }>());
   const onNodesChange = (changes: NodeChange<AnyLineageNode>[]) => {
     for (const c of changes) if (c.type === "dimensions" && c.dimensions) sizes.current.set(c.id, c.dimensions);
@@ -110,7 +111,7 @@ export function Lineage({ widget }: { widget: LineageWidget }) {
                      onNodeClick={(_, node) => { if (node.type === "version") select(node.id); }}
                      onNodeDoubleClick={(_, node) => { if (node.type === "version") openSource(node.id); }}>
             <Backdrop widget={shown} folds={foldBars} frame={frame} />
-            <AxisDriver widget={shown} folds={foldBars} positions={positions} frame={frame} />
+            <AxisDriver widget={shown} folds={foldBars} positions={positions} frame={frame} handled={handled.current} />
             {at != null && <Crosshair x={x0 + at * unit} y={pointer?.y ?? null} width={size.width} height={size.height} reticle={!pointer?.onVersion} />}
           </ReactFlow>
           {summary && (
