@@ -101,7 +101,7 @@ class StopLateFillTests(StopCase):
 
     def test_control_a_refused_entry_leaves_a_settled_stop(self):
         with three() as run:
-            self.enter(run, OTHER, lambda venue: venue.fail(*ORDER, 400, {"code": -4024, "msg": "PERCENT_PRICE"}))
+            self.enter(run, OTHER, lambda venue: venue.fail(*ORDER, 400, {"code": -4061, "msg": "refused"}))
             self.assertEqual(run.wait_exit(timeout=2 * live_session.STOP_GRACE_SECONDS), 1)  # its rejection stops the run
             self.assertEqual(self.sells(run), SOLD)
             self.assertTrue(self.flat(run))

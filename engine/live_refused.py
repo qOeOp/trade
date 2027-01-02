@@ -25,11 +25,11 @@ REDUCE_ONLY_REFUSED = "Binance error -2022 "  # "ReduceOnly Order is rejected.";
 REDUCE_ONLY_DENIED = "REDUCE_ONLY_WOULD_INCREASE_POSITION"  # Nautilus's reason for a close of a position it holds closed
 # Binance's codes for an entry refused alone (lost_alone), from its list of error codes and the loopback venue only: "Margin is
 # insufficient.", "Order would immediately trigger." and its conditional orders' own, and a post-only order that would trade; then
-# (the owner, 2027-01-02; #6933) a limit price above the contract's band, the best opposite price outside it, more than the
+# (the owner, 2027-01-02; #6933) a limit price above the contract's band or below it, the best opposite price outside it, more than the
 # leverage allows on the contract, and less than its minimum notional. A code of the key, the account or its modes is none of these.
 LOST_ALONE = {-2019: "entry_margin_insufficient", -2021: "entry_trigger_passed", -4142: "entry_trigger_passed", -5022: "entry_would_trade",
-              -4016: "entry_price_outside_band", -4131: "entry_counterparty_outside_band", -2027: "entry_over_position_limit",
-              -4164: "entry_under_minimum"}
+              -4016: "entry_price_outside_band", -4024: "entry_price_outside_band", -4131: "entry_counterparty_outside_band",
+              -2027: "entry_over_position_limit", -4164: "entry_under_minimum"}
 MARGIN_DENIED = "INITIAL_MARGIN_EXCEEDS_FREE_BALANCE"  # Nautilus's reason for one order (no order list reaches it)
 # A close of the source's refused for having nothing to close is judged within this long, a comparison under way and its own
 # included, once the native cache answers (Session.persistence_late); then it fails the run (settle_refused).

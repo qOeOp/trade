@@ -1019,10 +1019,10 @@ class NativeEntryTests(unittest.TestCase):
         entry, stop = self.engine.cache.order(self.owned_position().opening_order_id), self.stop()
         said = live_source_runtime.NOT_TAKEN + "Binance error {} (HTTP 400): x"
         alone = {said.format(code): detail for code, detail in (
-            (-2019, "entry_margin_insufficient"), (-2021, "entry_trigger_passed"), (-4142, "entry_trigger_passed"), (-5022, "entry_would_trade"), (-4016, "entry_price_outside_band"),
+            (-2019, "entry_margin_insufficient"), (-2021, "entry_trigger_passed"), (-4142, "entry_trigger_passed"), (-5022, "entry_would_trade"), (-4016, "entry_price_outside_band"), (-4024, "entry_price_outside_band"),
             (-4131, "entry_counterparty_outside_band"), (-2027, "entry_over_position_limit"), (-4164, "entry_under_minimum"))}
         for order, reason, ends in (*((entry, reason, False) for reason in alone), *((stop, reason, True) for reason in alone),
-                                    *((entry, said.format(code), True) for code in (-4024, -2014, -2015, -1022, -4061, -2023, -20211, -41640)),
+                                    *((entry, said.format(code), True) for code in (-2014, -2015, -1022, -4061, -2023, -20211, -41640)),
                                     (entry, "Order would immediately trigger.", True),  # not known to be Binance's answer to the submit
                                     (entry, "REJECTED", True),  # a conditional entry's end once triggered: no cause to tell
                                     (entry, "INFLIGHT_TIMEOUT", True)):  # Binance may hold it

@@ -147,7 +147,7 @@ short may be uneven for a time.
   such a post-only entry until its price is met. `live compare` names the difference `entry_gate`. If the replay's never fills,
   the two agree on that entry, and a trade the source then makes in one of them alone stays `unexplained`. A post-only entry that
   would trade as it is submitted is rejected in a replay too, and fails it.
-- `entry_price_outside_band` (`-4016`), `entry_counterparty_outside_band` (`-4131`), `entry_over_position_limit` (`-2027`),
+- `entry_price_outside_band` (`-4016`, `-4024`), `entry_counterparty_outside_band` (`-4131`), `entry_over_position_limit` (`-2027`),
   `entry_under_minimum` (`-4164`): Binance refused the entry for one of these reasons (the table below). The source gets `OrderRejected`. A
   stop or a close refused so still ends the run, as does any other code: one about the key, the account or its modes, and an unknown one.
 - `entry_wallet_low`, `entry_minimum_too_large`: the account is too small for the entry. The USDT wallet is under 85% of what the run
@@ -225,7 +225,7 @@ Each is denied natively and never sent, but for one Binance refuses (those with 
 | `entry_would_trade` | Binance refused a post-only entry, since it would have traded at once (`-5022`; `OrderRejected`) |
 | `entry_never_arrived` | it was sent, and Binance holds no such order: proven twice, a minute apart (`engine/live_absent.py`) |
 | `entry_over_with_lost` | it passes 3 times equity only because an entry of its contract that never arrived (`entry_never_arrived`) still counts |
-| `entry_price_outside_band` | Binance refused it: its limit price is above the contract's band (`-4016`; `OrderRejected`) |
+| `entry_price_outside_band` | Binance refused it: its limit price is above the contract's band (`-4016`) or below it (`-4024`; `OrderRejected`) |
 | `entry_counterparty_outside_band` | Binance refused it: the best opposite price is outside the contract's band (`-4131`; `OrderRejected`) |
 | `entry_over_position_limit` | Binance refused it: more than the account's leverage allows on the contract (`-2027`; `OrderRejected`) |
 | `entry_under_minimum` | Binance refused it: less than the contract's minimum notional (`-4164`; `OrderRejected`) |
