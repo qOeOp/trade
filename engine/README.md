@@ -169,7 +169,8 @@ Paper and Live also check the contract's terms against the market's (`engine.con
 step size, minimum notional): Paper against the terms `paper start` wrote from the run's market day, at start (the
 loaded instrument) and for each entry; Live at its first start against the terms `prepare` read from the
 market's latest day, and at each entry's admission against those Nautilus loaded at this start. For an entry both read Binance's `fapi/v1/exchangeInfo` then (`engine.contract_terms.venue_terms`), as
-rc7 does not reload a loaded instrument mid-run, off the node's thread: the entry waits unsent while bars, timers and
+Live has rc7 never reload a loaded instrument (`engine.live_node`; rc7's default is each hour, which Paper keeps),
+off the node's thread: the entry waits unsent while bars, timers and
 reduce-only orders go on (`engine.paper_terms`), and a Paper checkpoint is not cut while one waits. An entry
 its source cancels while it waits (a market exit cancels it too) is never sent and ends `CANCELED` natively
 (`engine.unsent`): in Paper once its read is done, in Live on the Observer's next tick. One a source submits
