@@ -480,8 +480,8 @@ class Release:
             return False
         active = self.host.disk_route()
         self.host.checked(active)
-        self.live.restore(active)
         self.unpause()
+        self.live.restore(active)
         self.generation().finish(revision(active))
         target = self.github.choose(revision(active), self.failed)
         if target:
