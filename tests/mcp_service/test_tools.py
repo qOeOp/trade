@@ -64,6 +64,9 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(sorted(tool.schema["required"]),
                          sorted(action.dest for action in tool.actions if action.required))
 
+    def test_judgment_add_names_its_subjects_as_the_skill_does(self) -> None:  # research-round: options are arguments (#7063)
+        self.assertIn("subject", tools.registry(COMMANDS, build_parser())["judgment_add"].schema["properties"])
+
     def test_an_option_description_reads_as_help_prints_it(self) -> None:
         tools_ = registry()
         for tool in tools_.values():

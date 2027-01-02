@@ -277,6 +277,22 @@ class Attribution(unittest.TestCase):
                 self.assertEqual(group["cause"], cause)
                 self.assertEqual(group["evidence"]["differing_metrics"], 1)
 
+    def test_a_fast_host_clock_makes_no_metrics_row_late(self):
+        """#7056: with the clock ahead every row that came on time read as late, and that hid a look-ahead suspect."""
+        second, at = 10**9, START + MINUTE
+        stored = {"metrics": fed.Archived(10 * MINUTE, {"BTCUSDT": stored_metrics(at)}.get)}
+        for lead, delay, late in ((5, 0, 0), (0, 5, 1), (5, 5, 1)):
+            with self.subTest(lead=lead, delay=delay):
+                rows = [{"kind": "bar", **bar(i), "ts_init": close_of(i) + lead * second} for i in range(40)]
+                rows += [{"kind": "kline_events", "wall_ns": close_of(i) + (lead + 1) * second,
+                          **kline_events.lines([(BTC, close_of(i), sent(i, 0)["event_ns"])])[0]} for i in range(40)]
+                run = comparison.run_record([*rows, metered(at, wall_ns=at + (lead + delay) * second)], events=[])
+                found = comparison.compare(run, bracket("r", close_of(5), close_of(5), "R"), {"BTCUSDT": archived(40)}, None, START,
+                                           START + 40 * MINUTE, archived_rows=stored)
+                self.assertEqual(found["summary"]["late_metrics"], late)
+                group = found["groups"][0]
+                self.assertEqual((group["cause"], group["look_ahead_suspect"]), ("metrics", False) if late else ("unexplained", True))
+
     def test_a_concurrent_position_that_agreed_after_a_missing_bar_does_not_hide_it(self):
         """Found on a real replay: a position opened earlier and closed (agreeing) after the bar the run missed; the
         inputs since that position closed hold no missing bar, those since it was decided do."""
@@ -534,7 +550,7 @@ class Attribution(unittest.TestCase):
                 group = compared(run, replay)["groups"][0]
                 self.assertEqual((group["cause"], group["look_ahead_suspect"]), judged)
 
-    def test_live_entry_gate_explains_a_held_or_withdrawn_fill_and_a_refused_held_decision(self):
+    def test_live_entry_gate_explains_a_held_or_withdrawn_fill(self):
         # Sent after a hold: decided on time, filled later than the replay's.
         late = bracket("p", close_of(1), close_of(3), "P")
         replay = bracket("r", close_of(1), close_of(1), "R")
@@ -568,10 +584,6 @@ class Attribution(unittest.TestCase):
         # The decision itself differs: the gate does not explain it.
         early = bracket("p", close_of(1) - 2 * MINUTE, close_of(1) - 2 * MINUTE, "P")
         self.assertNotEqual(compared(early, replay, gate={"released": ["p-E"]})["groups"][0]["cause"], "entry_gate")
-        # Refused after a hold: Live made no order; the replay's decision is not a look-ahead suspect.
-        group = self.replay_only(gate={"refused": [close_of(5) + 2 * 10**9]})
-        self.assertEqual((group["cause"], group["look_ahead_suspect"]), ("entry_gate", False))
-        self.assertEqual(self.replay_only(gate={"refused": [close_of(9)]})["cause"], "unexplained")
         # Paper names the contract: another's entry it did not send at that moment explains nothing here.
         for contract, cause in ((BTC, "entry_gate"), ("ETHUSDT-PERP.BINANCE", "unexplained")):
             self.assertEqual(self.replay_only(gate={"unsent": [(contract, close_of(5))]})["cause"], cause)
@@ -599,6 +611,16 @@ class Attribution(unittest.TestCase):
         for gate, refused in (*(({kind: ["p-E"]}, False) for kind in ("denied", "withdrawn", "withheld")), ({"missing": ["p-E"], "klines": []}, False), ({}, True)):
             found = compared(denied, [{**entry[0], "client_order_id": "r-E"}], gate=gate)
             self.assertEqual(rerun.divergence(found) is not None, refused)
+
+    def test_an_entry_withdrawn_after_it_was_sent_hides_no_refusal_of_the_replays(self):
+        """#7055: Binance had taken the entry the gate then withdrew, and the replay's was refused."""
+        entry = bracket("p", close_of(1), close_of(1), "P")[:1]
+        run = [*entry, {"type": "OrderCanceled", "client_order_id": "p-E", "instrument_id": BTC, "ts_event": close_of(2)}]
+        replay = [{**entry[0], "client_order_id": "r-E"}, {"type": "OrderRejected", "client_order_id": "r-E", "instrument_id": BTC, "ts_event": close_of(1)}]
+        # Ended unsent, held or given up, no venue was asked: the replay's refusal says nothing about the run.
+        for gate, refused in (({"withdrawn": ["p-E"], "sent": ["p-E"]}, True), ({"withdrawn": ["p-E"]}, False), ({"withheld": ["p-E"]}, False), ({}, True)):
+            with self.subTest(gate=gate):
+                self.assertEqual(rerun.divergence(compared(run, replay, gate=gate)) is not None, refused)
 
     def test_a_live_stop_exchanged_while_its_entry_fills_in_parts_is_the_replays_one_stop(self):
         t, ms = close_of(1), 10**6

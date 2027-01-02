@@ -35,6 +35,7 @@ class StageCommandTests(unittest.TestCase):
         for name in ("reports", "audit", "a,type=volume"):
             (self.root / name).mkdir()
         (self.root / "linked").symlink_to(self.root / "a,type=volume")  # its --mount source would carry the comma
+        (self.root / "a,type=volume" / "below").mkdir()
         self.layout = LAYOUT
 
     def command(self, mounts, module=None, argv=("--run", "/native/reports")):
@@ -57,6 +58,7 @@ class StageCommandTests(unittest.TestCase):
                  ({}, [(self.root / "reports", "/reports", True), reports], "mount target"),
                  ({}, [(self.root / "reports", "inputs", True), reports], "mount target"),
                  ({}, [(self.root / "linked", "/inputs", True), reports], "mount target"),
+                 ({}, [(self.root / "linked" / "below", "/inputs", True), reports], "mount target"),  # #7064
                  ({}, [(self.root / "reports", "/inputs\n", True), reports], "mount target"),
                  ({}, [(self.root / "reports", '/in"puts', True), reports], "mount target"),
                  ({}, [(self.root / "reports", "/native/reports", False), reports], "writable mounts"),

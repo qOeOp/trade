@@ -135,6 +135,12 @@ class StrategyLoaderTests(unittest.TestCase):
             ("import nautilus_trader.model\nc = nautilus_trader.persistence\n",
              "attribute nautilus_trader.persistence (module nautilus_trader.persistence)"),
             ("from decimal import getcontext\n", "from decimal import getcontext"),
+            # It runs the text of annotations: get_annotations(x, eval_str=True), customdataclass.
+            ("from nautilus_trader.model.custom import customdataclass\n", "from nautilus_trader.model.custom import"),
+            ("import nautilus_trader.model.custom as custom\n", "import nautilus_trader.model.custom"),
+            ("from nautilus_trader.model import custom\n", "(module nautilus_trader.model.custom)"),
+            ("import nautilus_trader.model as model\nfound = model.custom.get_annotations\n",
+             "attribute model.custom (module nautilus_trader.model.custom)"),
             ("match x:\n    case object(__globals__=g): pass\n", "attribute __globals__"),
             ("from nautilus_trader.trading import Strategy\nfor Strategy.a in []: pass\n",
              "assignment to Strategy.a"),
@@ -371,6 +377,7 @@ class StrategyLoaderTests(unittest.TestCase):
                             "                sent(order)\n", "ORDER_RULE"),
                            ("        native = Strategy\n        native.submit_order(self, order)\n", "ORDER_RULE"),
                            ("        found = super\n        found().submit_order(order)\n", "ORDER_RULE"),
+                           ("        (native := Strategy).submit_order(self, order)\n", "ORDER_RULE"),
                            ("        held = (Strategy,)\n        held[0].submit_order(self, order)\n", "ORDER_RULE"),
                            ("        self.held = Strategy\n", "ORDER_RULE"),
                            ("        return isinstance(self, Strategy | int) and f'{ProbeStrategy}' != str(Strategy)\n",
@@ -407,6 +414,23 @@ class StrategyLoaderTests(unittest.TestCase):
             changed = (SOURCE.replace("from nautilus_trader.trading import Strategy\n",
                                       "import nautilus_trader.trading as trading\nfrom nautilus_trader.trading import Strategy\n")
                        + f"\n    request_window = 5\n\n    def send(self, order):\n{body}\n")
+            with self.subTest(body=body):
+                self.source.write_text(changed)
+                digest = hashlib.sha256(changed.encode()).hexdigest()
+                if code is None:
+                    self.load(digest=digest)
+                    continue
+                self.assertEqual(refused(self.load, digest=digest, error=Refusal).code, code)
+
+    def test_super_or_a_strategy_class_reaching_what_the_runner_wraps_is_refused(self):
+        """The native cache can be written and the native clock has no guard (#7043)."""
+        for body, code in (("        self.cache.reset()\n        return self.clock, self.order_factory\n", None),  # refused when it runs
+                           ("        return ProbeStrategy.cached\n", None),
+                           ("        super().cache.reset()\n", "SOURCE_REACH"),
+                           ("        return super().clock\n", "SOURCE_REACH"),
+                           ("        return super(ProbeStrategy, self).order_factory\n", "SOURCE_REACH"),
+                           ("        Strategy.shutdown_system(self)\n", "SOURCE_REACH")):
+            changed = SOURCE + f"\n    cached = 5\n\n    def send(self, order):\n{body}\n"
             with self.subTest(body=body):
                 self.source.write_text(changed)
                 digest = hashlib.sha256(changed.encode()).hexdigest()

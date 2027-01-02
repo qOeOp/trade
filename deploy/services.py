@@ -314,7 +314,7 @@ class Follow:
             return False
         paper = self.release.paper().host
         controller = paper.disk_route()
-        paper.switch(controller, "all")  # new Paper writes wait; normalize below, or recover() after a crash
+        paper.switch(controller, "all")  # new Paper writes wait; normalize below, or a later tick after a crash
         try:
             quiet = True
             if not skipped:

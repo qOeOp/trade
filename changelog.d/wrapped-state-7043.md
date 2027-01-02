@@ -1,0 +1,1 @@
+- Fixed — A source that reaches the cache, clock, order factory or shutdown through `super()` or a strategy class is refused (`SOURCE_REACH`): that passed the runner's own, so it could write the native cache (#7043).

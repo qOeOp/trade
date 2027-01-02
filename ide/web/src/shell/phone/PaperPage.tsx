@@ -92,7 +92,7 @@ export function PaperPage({ id }: { id: string }) {
         </div>
         {money.points.length > 1 && <div className="px-3 pt-3"><EquityLine points={money.points} levels={levels} places={0} /></div>}
         <div className="px-3 pt-3 text-dense">
-          <Board f={facts(run, s, now)} />
+          <Board phone f={facts(run, s, now)} />
         </div>
         <PhoneHeading title={held.length === 1 ? "Position" : "Positions"} aside={heldAside(held, false, paperUnknown(run) && <Unknown />, places(held[0]?.symbol ?? ""))} />
         {held.length > 0 && <PhoneTable head={["Contract", "Side", "Qty", held.length > 1 ? "Entry / Mark" : "Entry", "P&L"]} rows={held.map((p) => [

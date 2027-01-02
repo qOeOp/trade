@@ -64,7 +64,7 @@ type ContractBars = { archive: number; live: number; missing_bars: number; late_
 /** A contract's metrics, or closes of an index, in a Paper or Live comparison: complete counts, and the first of each kind listed. */
 type ContractFed<K extends Fed> = { archive: number; live: number; missing: string[]; late: string[]; live_only: string[];
   differing: { at: string; fields: Record<string, [string | null, string | null]> }[] } & FedCounts<K> & Record<`live_only_${K}`, number>;
-/** comparison.json (run-comparison@2026-12-25.2); `groups` is null when the replay wrote no order events. */
+/** comparison.json (crosscheck.comparison.FORMAT); `groups` is null when the replay wrote no order events. */
 type Result = {
   kind: "paper" | "live"; paper_id?: number; window: { start: string; end: string }; market_day: string; image_ref: string;
   /** "rest": a preliminary comparison, the minutes after `preliminary.market_day` read from Binance's public REST. */

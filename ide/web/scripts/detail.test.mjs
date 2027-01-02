@@ -186,7 +186,7 @@ const testing = { useGates: () => (trials) => { const t = [...trials].reverse().
       "ui/Eased": { Eased: pass },
       "ui/Missing": { Skeleton: empty },
       "ui/Section": { CardGroup: pass, Section: pass },
-      "widgets/analytics/Calendar": { Calendar: empty },
+      "widgets/analytics/Calendar": { Calendar: empty, WEEK: [] },
       "widgets/analytics/Bridge": { PnlBridge: ({ b }) => { drawn = b; return null; } },
       "widgets/analytics/MarketExposure": { MarketExposure: empty, PeriodsAndRegimes: empty },
       "widgets/analytics/Reliability": { CostsAndCapacity: empty, Reliability: empty },
@@ -280,5 +280,40 @@ const testing = { useGates: () => (trials) => { const t = [...trials].reverse().
     await settle();
     assert.deepEqual([reopened.useComparison(version), reopened.asked, reopened.kept], [{ kind: "ready", body: { comparison: { p: 0.1 } } }, [], []], "read from the browser");
     assert.deepEqual(reopened.useComparison({ ...version, trials: [] }), none, "a version with no passed run has nothing to ask for");
+  });
+}
+
+{
+  const { Board } = await loader({ stubs: {
+    "ui/Tip": { Tip: ({ content, children }) => createElement(Fragment, null, children, createElement("output", null, content)) },
+  } }).namespace("widgets/detail/ReadingsBoard.tsx");
+  const board = (over = {}, stats = {}, phone = false) => renderToStaticMarkup(createElement(Board, { phone, f: { basis: "b", mdd: 0.03, annual: null, sharpe: 1, winRate: 1, ...over,
+    stats: { pf: 1, avgWin: 12.4, avgLoss: -8.21, perTrade: 1, hold: 6e4, inMarket: 1, streak: 1, stale: false, ...stats } } }));
+
+  test("a reading too long for its line shows a short form in both forms of the card, whole in the tooltip and to a screen reader", () => {
+    const days = board({ short: 5.4 }), whole = "Annual return is shown from 30 days; this run has 5";
+    assert.equal(days.match(/>5 \/ 30</g).length, 2, "the number alone, so the ledger's column ends on it");
+    for (const where of [`<span class="sr-only">${whole}</span>`, `<output>${whole}</output>`]) assert.equal(days.split(where).length, 3, where);
+    assert.doesNotMatch(days, /Too short/);
+    assert.equal(board({ short: 5.4 }, {}, true).match(/>Too short</g).length, 2, "a phone opens no tooltip: the reason itself");
+    const large = board({ annual: 12345.6789 }, { avgWin: 1234567.89, avgLoss: -12345.67 });
+    assert.equal(large.split("+1.23M</span>").length, 3, "the amount, in both");
+    assert.equal(large.split("+1.23M%</span>").length, 2, "the annual return, where it has half the card");
+    assert.equal(large.split("<output>+1,234,567.89</output>").length, 3);
+    assert.equal(large.split("−12,345.67<").length, 3, "one that fits stays whole");
+  });
+}
+{
+  const { ReplayTable } = await loader({ stubs: {
+    "ui/Tip": { Tip: ({ content, children }) => createElement(Fragment, null, children, createElement("output", null, content)), InsideFocusable: { Provider: ({ children }) => children } },
+    "state/shell": { useOnRunsPage: () => false }, "state/shown": { useShown: () => ({ stage: "backtest", trial: null }) }, "state/navigate": { showTrial: () => {} },
+    "state/linking": { hoverProps: () => ({}) }, "icons/Icon": { Icon: () => null },
+  } }).namespace("widgets/detail/ReplayTable.tsx");
+
+  test("a header is cut at its column's edge, and the replays' short one keeps its full name for a screen reader and in the tooltip", () => {
+    const html = renderToStaticMarkup(createElement(ReplayTable, { trials: [{ trial_id: 1, purpose: "research", annual_return: 0.1, max_drawdown: 0.1, sharpe: 1, eligible: true }] }));
+    assert.match(html, /Annual<span class="sr-only"> return<\/span><\/span><output>Annual return<\/output>/);
+    const cells = html.match(/<th[ >][\s\S]*?<\/th>/g);
+    assert.deepEqual(cells.filter((c) => !c.includes('<span class="truncate">')).length, 1, "the short one, an element, is not clipped");
   });
 }

@@ -492,14 +492,16 @@ def rule_four(paths: Iterable[Path]) -> list[str]:
 # Rule 5
 
 def product_code(path: str) -> bool:
-    return not path.startswith((".agents/", ".github/", "docs/", "tests/", "changelog.d/")) and not path.endswith((".md", "ruff.toml"))
+    """A file of a product package; a file at the root configures the checkout."""
+    return "/" in path and not path.startswith((".agents/", ".github/", "docs/", "tests/", "changelog.d/")) and not path.endswith(".md")
 
 
 def rule_five(base: str) -> tuple[list[str], bool]:
     """The existing graders a skill-text change since `base` edits or removes, and whether it changes skill text."""
     rows = git("diff", "--name-status", "-M", git("merge-base", base, "HEAD").strip(), "HEAD").splitlines()
     changes = {row.split("\t")[1]: row.split("\t")[0] for row in rows}  # a renamed file under its earlier path
-    skill_text = any(path.startswith(SKILLS) and path.endswith(".md") for path in changes)
+    skill_text = any(path.startswith(SKILLS) and path.endswith(".md") or path.startswith("deploy/atelier/") and path.endswith("/SKILL.md")
+                     for path in changes)
     if not skill_text or any(product_code(path) for path in changes):
         return [], skill_text
     return [f"{path}: a grader changes in its own PR, not with skill text" for path, status in sorted(changes.items())

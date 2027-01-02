@@ -41,6 +41,7 @@ from runtime.identity import LAYOUT
 from shared import paths
 from shared.clock import utc_ns
 from shared.errors import Refusal
+from shared.files import atomic_write
 from shared.refusals import refuse
 
 STATE = "held.json"
@@ -64,9 +65,7 @@ def read_state(directory: Path) -> dict:
 
 
 def _write_state(directory: Path, value: dict) -> None:
-    temporary = directory / (STATE + ".tmp")
-    temporary.write_text(json.dumps(value, sort_keys=True), encoding="utf-8")
-    temporary.replace(directory / STATE)
+    atomic_write(directory / STATE, json.dumps(value, sort_keys=True).encode())
 
 
 def stop(directory: Path) -> None:
@@ -217,9 +216,7 @@ def _instruct(directory: Path, cut: int, exported: Mapping, end: str) -> None:
     at = f"{INPUTS_MOUNT}/cut-{cut}"
     instruction = {"market_root": f"{at}/market", "market_day": exported["identity"]["market_day"], "end": end,
                    "universe": f"{at}/membership.json"}
-    temporary = directory / INSTRUCTIONS / f".next-{cut}.json"
-    temporary.write_text(json.dumps(instruction), encoding="utf-8")
-    temporary.replace(directory / INSTRUCTIONS / f"next-{cut}.json")
+    atomic_write(directory / INSTRUCTIONS / f"next-{cut}.json", json.dumps(instruction).encode())
 
 
 def _export_of(directory: Path, cut: int) -> Path:

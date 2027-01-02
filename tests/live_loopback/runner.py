@@ -4,7 +4,8 @@ venue.
 `python -m tests.live_loopback.runner --http ORIGIN --ws ORIGIN --environment ENV [--memory-cache] [--spend PATH] [--clock CLOCK]
 [--fail METHOD PATH] -- <engine.live arguments>`
 
-Only destinations change, and only ENV's: Nautilus's Binance data and execution clients built for ENV's native
+A client that leaves rc7's reload of the contracts' terms at its default, an hour, gets one each 5 seconds. Otherwise only
+destinations change, and only ENV's: Nautilus's Binance data and execution clients built for ENV's native
 environment get the fake's `base_url_http` and `base_url_ws`, and ENV's hosts in engine.live_venue.VENUES (the account
 reader, the klines and funding reads, the kline side connection) the fake's origin, without TLS. The other
 environment's hosts all point at a closed port, so a run that reached for them could not work. The metrics reads
@@ -85,6 +86,8 @@ def patches(http: str, ws: str, environment: str, memory_cache: bool) -> list:
     def with_origins(build):
         def built(*args, **kwargs):
             ours = kwargs.get("environment") == native
+            if kwargs.get("instrument_refresh_interval_secs") is None:
+                kwargs["instrument_refresh_interval_secs"] = 5  # rc7's default is an hour, which no scene lasts (#6931)
             return build(*args, **{**kwargs, "base_url_http": http if ours else CLOSED_HTTP,
                                    "base_url_ws": ws if ours else CLOSED_WS})
         return built
@@ -104,7 +107,7 @@ def patches(http: str, ws: str, environment: str, memory_cache: bool) -> list:
     if memory_cache:
         node_base = live_node.node_base
         found += [mock.patch.object(live, "LiveCache", MemoryCache),
-                  mock.patch.object(live_node, "node_base", lambda *args: _MemoryBuilder(node_base(*args)))]
+                  mock.patch.object(live_node, "node_base", lambda *args, **given: _MemoryBuilder(node_base(*args, **given)))]
     return found
 
 
@@ -158,6 +161,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--spend", type=Path)
     parser.add_argument("--clock", default="")
     parser.add_argument("--compare-seconds", type=int, help="between the periodic account comparisons; the product's if left out")
+    parser.add_argument("--renew-after", type=int, help="seconds after which a connection is renewed, in any minute of the hour")
     parser.add_argument("--fail", nargs=2)
     parser.add_argument("rest", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
@@ -169,6 +173,9 @@ def main(argv: list[str]) -> int:
         threading.Thread(target=spend_when, args=(args.spend, args.http), name="loopback-spend", daemon=True).start()
     if args.compare_seconds is not None:
         applied.append(mock.patch("engine.live_connection.PERIODIC_SECONDS", args.compare_seconds))
+    if args.renew_after is not None:
+        applied += [mock.patch("engine.live_connection.RENEW_AFTER_SECONDS", args.renew_after),
+                    mock.patch("engine.live_connection.RENEW_HOLDING_MINUTES", range(60))]
     if args.fail:
         applied.append(failing(*args.fail))
     for patch in applied:

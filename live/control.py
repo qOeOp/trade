@@ -27,7 +27,10 @@ LAUNCHES = {"preflight": "preflight", "start": "run", "reconcile": "reconcile"} 
 
 
 def code_of(exc: Exception) -> str:
-    """The code an answer gives for `exc`: a refusal's own, else that the record cannot be read."""
+    """The code an answer gives for `exc`: a refusal's own, Docker's for an image Docker could not read or describe
+    (runtime.image; not origin's history, which git reads), else that the record cannot be read."""
+    if isinstance(exc, Refusal) and exc.code == "RUNTIME_UNAVAILABLE" and "origin/main" not in exc.missing:
+        return "LIVE_DOCKER_UNAVAILABLE"
     return exc.code if isinstance(exc, LiveRefusal) else "LIVE_RECORD_UNAVAILABLE"
 
 

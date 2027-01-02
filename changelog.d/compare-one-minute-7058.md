@@ -1,0 +1,1 @@
+- Fixed — Live comparison: a trading start that received exactly one whole minute is compared; it was passed over as empty, with the orders of that minute (#7058).

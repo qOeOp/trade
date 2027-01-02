@@ -30,7 +30,8 @@ jobs:
         id: paths
         with:
           # No test reads these two trees but the one the skill-names job runs on every event. A change anywhere
-          # else, a new directory included, runs the tests, and every commit on main does.
+          # else, a new directory included, runs the tests. A commit on main inside them builds no product image, so
+          # release-ready never admits it.
           paths: |
             **
             !docs/**
@@ -40,14 +41,14 @@ jobs:
     needs: changes
     if: needs.changes.outputs.changed == 'true'
     # Two disjoint parts of the modules run as parallel jobs, most of each the Live loopback tests' waiting, for which
-    # run-tests.py runs many at once (#6574). The gate below needs both, so the quality check still covers every module.
+    # run-tests.py runs many at once (#6574). The gate below needs both, so the quality check still covers every test.
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2]
     name: tests (${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
-    timeout-minutes: 35 # each part takes 20 to 25 minutes, its slowest module alone 21 (2026-12-31)
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -57,9 +58,19 @@ jobs:
       - run: uv python install 3.14
       - run: uv sync --frozen
       - name: Lint with ruff (ruff.toml)
+        if: matrix.shard == 1
         run: uv run --frozen ruff check .
       - name: Type-check the product packages with mypy (mypy.ini)
+        if: matrix.shard == 1
         run: uv run --frozen mypy
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        if: matrix.shard == 2
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Test the release scripts (release-ready.cjs, release.cjs)
+        if: matrix.shard == 2
+        run: node --test .github/scripts/*.test.cjs
       # The pinned tool archives below are kept in the Actions cache, keyed by their checksums, so a run downloads
       # them only when a pin changes: GitHub's release downloads answered 504 for minutes at a time (2026-11-08).
       # Every run still checks each archive against its pinned checksum, cached or not.
@@ -112,7 +123,7 @@ jobs:
           # A -W option turns off unittest's own "default" filter, so restore it to keep DeprecationWarning visible.
           PYTHONWARNINGS: default,always::ResourceWarning
           SHARD: ${{ matrix.shard }}
-        # Each module runs in its own process, several at once: run serially the step took 13-15 minutes. A skipped
+        # Each module and each Live loopback test runs in its own process, several at once. A skipped
         # test fails its module unless another workflow runs it (run-tests.py SKIPPED_ELSEWHERE).
         run: |
           set -o pipefail

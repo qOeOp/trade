@@ -1,0 +1,1 @@
+- Changed — Web: a version's source opens whole instead of as its change from its parent, and "Compare with parent", once on, stays on across versions until it is turned off or the source view is left; Pin is gone, so the source view always shows the selected version, and opening another version's source selects it.

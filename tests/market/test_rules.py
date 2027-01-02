@@ -164,7 +164,7 @@ class SourceTests(ExchangeCase):
         before = len(self.exchange.requests)
         funding = sources.rest_funding("BTCUSDT", T0, T0 + 1200 * 8 * 3_600_000)
         self.assertEqual((len(funding), funding[0]), (1200, (T0 + 3, "0.0001")))
-        self.assertEqual(len(self.exchange.requests) - before, 2)  # 1000 + 200: stops on the short page, no empty 3rd
+        self.assertEqual(len(self.exchange.requests) - before, 7)  # six full pages of 200 and the empty end (#7029)
         before = len(self.exchange.requests)
         short = sources.rest_funding("BTCUSDT", T0, T0 + 3 * 8 * 3_600_000)
         self.assertEqual((len(short), len(self.exchange.requests) - before), (3, 1))

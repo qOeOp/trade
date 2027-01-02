@@ -19,7 +19,7 @@ with `docker run` or `python -m engine.run` directly.
 | `tracks.py` | The kinds of signal data a replay streams, a row each ([Signal data](#signal-data)) |
 | `strategy.py` | Shared native allocation, callback/cache/clock evidence boundaries, subscription declarations and the process-local failure/source registry |
 | `fill.py` | What a minute offers a limit in Replay's bars execution, and the native fill model of Paper and quote execution |
-| `native_csv.py` | The CSV parsing contract for native reports inside the image and on the host, and the display line of their refusal reasons |
+| `native_csv.py` | The CSV parsing contract for native reports inside the image and on the host, an order's native state rebuilt from its events (`Replayed`), and the display line of their refusal reasons |
 | `report.py` | Native reports, `order_events.jsonl.gz`, `fill_volumes.csv`, the `exposures.csv.gz` writer and `summary.json` with its statistics |
 | `audit.py` | Independent audit of every run's native reports, submission timing, entry membership, stop protection and lifecycle terminations; its finding codes |
 | `audit_prices.py` | The audit's price checks: commissions at the receipt rate, fills within their market, stops within the account, open positions' final equity |
@@ -179,8 +179,8 @@ stops it.
 Paper and Live also check the contract's terms against the market's (`engine.contract_terms.TERMS_COMPARED`: tick size,
 step size, minimum notional): Paper against the terms `paper start` wrote from the run's market day, at start (the
 loaded instrument) and for each entry; Live at its first start against the terms `prepare` read from the
-market's latest day, and at each entry's admission against those Nautilus loaded at this start. For an entry both read Binance's `fapi/v1/exchangeInfo` then (`engine.contract_terms.venue_terms`), as
-rc7 does not reload a loaded instrument mid-run, off the node's thread: the entry waits unsent while bars, timers and
+market's latest day, and at each entry's admission against those Nautilus loaded at this start. For an entry both read Binance's `fapi/v1/exchangeInfo` then (`engine.contract_terms.venue_terms`), off the node's thread. rc7 itself reloads a loaded
+instrument each hour, in Paper only: Live switches that off (`engine.live_node`), as it compares with what it loaded. The entry waits unsent while bars, timers and
 reduce-only orders go on (`engine.paper_terms`), and a Paper checkpoint is not cut while one waits. An entry
 its source cancels while it waits (a market exit cancels it too) is never sent and ends `CANCELED` natively
 (`engine.unsent`): in Paper once its read is done, in Live on the Observer's next tick. One a source submits
@@ -347,8 +347,9 @@ the breach's code; Live refuses at once and takes the STOP path.
   the source, so an order command (`submit_order`, `modify_order(s)`, `cancel_order(s)`, `cancel_all_orders`,
   `close_position`, `market_exit`) reached through `super()` or a strategy class would reach the venue past them.
   The same holds for a data command (`subscribe_*`, `unsubscribe_*`, `request_*`), which `Subscriptions`, the
-  warm-up and Paper refuse or record before the source. So a source is refused at load (`ORDER_RULE` for an order
-  command, `SUBSCRIPTION_OUTSIDE_CONTRACT` for a data command; `engine.source_check.bypass_findings`) when it uses a strategy class
+  warm-up and Paper refuse or record before the source, and for the runner's own `cache`, `clock`, `order_factory` and
+  `shutdown_system`, whose names are therefore not free for a source's class attributes. So a source is refused at load (`ORDER_RULE` for an order
+  command, `SUBSCRIPTION_OUTSIDE_CONTRACT` for a data command, `SOURCE_REACH` for the last four; `engine.source_check.bypass_findings`) when it uses a strategy class
   (native `Strategy`, a source class extending it, an alias of one, a classmethod's `cls`) other than as a base,
   class check, `super()` argument, class pattern, `is` operand, annotation, text or reader of another attribute;
   uses `super()` in a strategy class or a class it extends other than to read another attribute at once; defines

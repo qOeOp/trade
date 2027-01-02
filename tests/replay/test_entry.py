@@ -610,9 +610,12 @@ class ExploreAndPrecheckTests(unittest.TestCase):
                             self.assertEqual(caught.code, "RUNTIME_NOT_CI_BUILT")
                             self.assertEqual((self.count("trial"), len(self.world.commands)),
                                              (trials_before, commands), "a refused image writes no trial")
-                    with self.subTest(purpose=purpose, case="branch-build"):
+                    with self.subTest(purpose=purpose, case="branch-build"), patch.object(
+                            registration_inputs, "cleanup", wraps=registration_inputs.cleanup) as cleanup:
                         found = call(f"ci-{purpose}-branch")
                         self.assertEqual(found["status"], "passed", "a CI build of a branch commit is accepted")
+                        self.assertEqual(cleanup.call_args.args[0]["fresh"], purpose == "precheck",
+                                         "an exploration reads the shared export, a precheck one of its own")
                     with self.subTest(purpose=purpose, case="changed-code"), \
                             patch.dict(files, {"uv.lock": lock(pin="1.1")}):
                         # ceremony audit A1: the registry is the trust, the image's code is not hashed
@@ -1136,6 +1139,11 @@ class SealedReplayTests(unittest.TestCase):
         (trial_id,), = self.rows("SELECT MAX(trial_id) FROM trial")
         workdir = self.workdir(trial_id)
         (workdir / "native.stderr.txt").write_bytes(b"logged before the kill\n" * 8)
+        with patch.object(execution, "seal_capture", side_effect=refuse("EXECUTION_IDENTITY", "another refusal")), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertFalse(watchdog.watch(self.world.profile, trial_id, workdir, [], False, io.BytesIO(b"")))
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM run WHERE trial_id = %s", (trial_id,)), [(0,)],
+                         "only a capture over its limit spends the trial")
         with patch.object(execution, "CAPTURE_LIMIT", 64), contextlib.redirect_stderr(io.StringIO()) as said:
             self.assertFalse(watchdog.watch(self.world.profile, trial_id, workdir, [], False, io.BytesIO(b"")))
         self.assertIn("EXECUTION_CAPTURE_LIMIT", said.getvalue())

@@ -3,7 +3,7 @@
 # Dolt service of the research ledger (`ledger service run`) and the paper daemon, which reaches Docker only
 # through the project's restricted API proxy (docs/plans/paper-compose-deployment.zh.md,
 # docs/plans/ledger-compose-service.zh.md). The `docker-api` target is that proxy, on its own.
-# CI builds all three (.github/workflows/ide-image.yml); the context is the repository root with
+# CI builds every target (.github/workflows/ide-image.yml); the context is the repository root with
 # its shallow .git, since the product reads its own revision with `git rev-parse HEAD`.
 ARG TARGETARCH
 

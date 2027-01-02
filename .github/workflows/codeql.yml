@@ -5,10 +5,13 @@ name: CodeQL
 # release-ready, which admits a main commit only when every check of it passed, could never admit that commit.
 
 on:
+  # CodeQL reads no Markdown, and a commit of these files alone builds no image, so release-ready never admits it.
   pull_request:
     branches: [main, 'release/0.*']
+    paths-ignore: ['docs/**/*.md', 'docs/**/*.mdx', '.agents/evals/**/*.md']
   push:
     branches: [main, 'release/0.*']
+    paths-ignore: ['docs/**/*.md', 'docs/**/*.mdx', '.agents/evals/**/*.md']
   schedule:
     - cron: '41 3 * * 2'
 

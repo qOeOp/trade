@@ -1,0 +1,2 @@
+- Fixed — Web: every reading in a run's card stays on one line. A run too short for an annual return shows its days, `5 / 30 d`, and a very large amount a short form such as `+1.23M`; the tooltip has the whole.
+- Fixed — Web: a table header no longer runs over the next one. The replays of a version say `Annual` (the tooltip has "Annual return"), and a header wider than its column is cut.

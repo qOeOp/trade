@@ -1,0 +1,1 @@
+- Fixed — Live comparison: an entry refused as a run ended no longer explains what only the replay decided on another contract within a minute, which hid an unexplained decision and a look-ahead suspect (#7057).

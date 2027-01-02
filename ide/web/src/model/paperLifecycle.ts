@@ -9,17 +9,18 @@ export type InFlight = { starts: ReadonlyMap<string, number>; stops: ReadonlySet
 /** Whether `run` is being stopped: a stop in `asked`, not yet answered, or one the listing shows. */
 export const isStopping = (run: PaperRun, asked: ReadonlySet<string>) => asked.has(runKey(run)) || run.state === "stopping";
 
-/** Which other Paper lifecycle operation holds the one lock every start, stop, resume and delete takes on the computer
- *  `place` (paper/recovery.py), as its listing last said and this page's starts, stops and resumes in flight, and when
- *  `action` (Start, Resume or Delete) opens again; or null. An operation meanwhile waits and is refused
- *  PAPER_LIFECYCLE_BUSY. `own` is what the action is for and its own button already shows: a version's start, or a
- *  run (runKey). A run ended and not yet sealed or resumed by the daemon counts (paper/serve.py tick), unless its recovery
- *  was refused: that is retried only briefly each tick and waits on the user. */
+/** Which other Paper operation holds the lock `action` (Start, Resume or Delete) needs on the computer `place`, as its
+ *  listing last said and this page's starts, stops and resumes in flight, and when `action` opens again; or null. There are
+ *  two (paper/recovery.py): one every stop, resume, delete and seal takes, and a start as it is admitted; another a start
+ *  alone holds from its preparation on, which takes minutes, so another version's start holds up only a start. An operation
+ *  meanwhile waits and is refused PAPER_LIFECYCLE_BUSY. `own` is what the action is for and its own button already shows: a
+ *  version's start, or a run (runKey). A run ended and not yet sealed or resumed by the daemon counts (paper/serve.py tick),
+ *  unless its recovery was refused: that is retried only briefly each tick and waits on the user. */
 export function lifecycleBusy(listing: Listing | null, action: string, own: { candidate?: string; run?: string },
                               { starts, stops, resumes }: InFlight, place: Place): string | null {
   const mine = [...starts.keys()].map(placeOf).filter((s) => s.machine === place).map((s) => s.id);
   const other = [...listing?.starting ?? [], ...mine].find((c) => c !== own.candidate);
-  if (other) return `${other} is being started; ${action} opens once it runs`;
+  if (other && action === "Start") return `${other} is being started; ${action} opens once it runs`;
   const run = listing?.runs.find((r) => runKey(r) !== own.run && (isStopping(r, stops) || resumes.has(runKey(r)) || (r.state === "ended" && !r.recovery)));
   if (!run) return null;
   const name = `Paper ${runName(run)} · ${run.candidate ?? "no candidate"}`;
