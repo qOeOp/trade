@@ -298,10 +298,12 @@ class Release:
             report_failure("primary", error)
             waits = isinstance(error, (HostCondition, LiveBusy))  # Live became busy, or its lock wait expired
             self.recover(failed=not waits)
-            if not waits:
-                raise
-            self.wait(sha, error)
-            return
+            # A Docker command that failed after the commit, and that the recovery made good, is no failed release.
+            if not isinstance(error, DockerFailure) or self.host.disk_route() != candidate:
+                if not waits:
+                    raise
+                self.wait(sha, error)
+                return
         try:
             # The candidate's warm-up could not read Paper through it while Paper N-1 served: read the committed
             # release once now as the trade-exec account does. Nothing rolls back after the commit, so a failure is

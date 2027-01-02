@@ -324,7 +324,7 @@ async def _newest(entry: Entry, version: str | None, again: str = "call `status`
     except Withdrawn as error:
         return None, None, refusal("RELEASE_WITHDRAWN", f"{error}: research does not run on it",
                                    "The services move to a newer release of their line by themselves when one is "
-                                   "listed; otherwise tell the user.")
+                                   "listed; otherwise tell the user, with what `status` says of a later line.")
     except Exception as error:  # noqa: BLE001 - any failure to read the list refuses, as a missing fetch did
         return None, None, _list_refusal(error, again)
 
@@ -374,6 +374,10 @@ async def _status(entry: Entry) -> dict:
     if found["release_refusal"] is None:  # by the version the services gave in this very call (#6017)
         in_line, any_line, found["release_refusal"] = await _newest(
             entry, None if unknown else found["services"] or last)
+        if in_line is None and found["services"] and unknown is None and entry._release:
+            # Their own line names nothing to run (withdrawn): a later one is the way on, once the user confirms it.
+            any_line = next((release for release in later(entry._release[1], found["services"])
+                             if line(release.version) != line(parse(found["services"]))), None)
     answer: dict[str, Any] = {"version": entry.version, "services": found["services"],
                               "newest_in_line": in_line.text if in_line else None,
                               "newest_release": any_line.text if any_line else None}
@@ -400,14 +404,14 @@ async def _status(entry: Entry) -> dict:
             parse(answer["newest_in_line"]) > parse(answer["services"]):
         refused = _behind(found["outcomes"], answer["newest_in_line"], answer["services"])
     confirm, tried = None, ""  # `tried`: how the move to a later line that the user confirmed ended
+    ready = answer["research"] == "ready"
     if found["release_refusal"]:
         answer["research"], answer["release_refusal"] = "waiting", found["release_refusal"]  # as _release_refusal
-    elif answer["newest_release"] and answer["newest_in_line"] and \
-            line(parse(answer["newest_release"])) != line(parse(answer["newest_in_line"])):
+    if any_line and (in_line is None or line(any_line.version) != line(in_line.version)):
         if unmoved := _unmoved(found["outcomes"], answer["newest_release"]):
             tried = (f"; the user confirmed release {answer['newest_release']}, and {unmoved}. While the confirmation "
                      "stands and the services answer, it is tried again at a `status` ten minutes or more later")
-        given = any_line and answer["research"] == "ready" and _agreed(found["agreed"], any_line, answer["services"])
+        given = ready and _agreed(found["agreed"], any_line, answer["services"])
         confirm = refusal(
             "UPGRADE_REFUSED" if tried else "UPGRADE_REQUIRED",
             tried.removeprefix("; ") or f"the user confirmed release {answer['newest_release']}, of a later line",
@@ -699,11 +703,13 @@ async def _prepare(entry: Entry, arguments: dict, action: str) -> tuple[dict, bo
             services = next((release.text for release in listed if release.release["line"] == entry._line[1]), None)
             if services is None:
                 raise Unlisted(f"the release list names no release of line {entry._line[1]}, which is installed")
-        release, _ = newest(listed, services)
         # Once the services run their line's newest, a later line's newest: when the user confirmed it in the IDE.
-        move = next(iter(later(listed, services)), release) if services else release
-        if services and move != release and _agreed(await run(entry.confirmed), move, services):
+        move = next(iter(later(listed, services)), None) if services else None
+        if services and move and line(move.version) != line(parse(services)) and \
+                _agreed(await run(entry.confirmed), move, services):
             release = move
+        else:
+            release, _ = newest(listed, services)
     except Exception as error:  # noqa: BLE001 - a list that cannot be read or names nothing to install
         return _list_refusal(error, "call it again"), True
     task = f"{action}-{release.text}-{int(time.time())}"

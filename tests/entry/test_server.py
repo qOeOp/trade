@@ -493,6 +493,35 @@ class EntryTests(unittest.TestCase):
         self.assertEqual((given["research"], given["upgrade_refusal"]["code"]), ("ready", "UPGRADE_REQUIRED"))
         self.assertNotIn("confirm=cutover", json.dumps(given["upgrade_refusal"]), "the user is not asked again")
 
+    def test_a_line_whose_releases_are_all_withdrawn_still_leads_to_the_later_one(self):
+        """#7065: `status` links the page, and the confirmed move starts by itself and by `prepare`."""
+        confirmed: list = [None]
+        started: list = []
+        for name, own in (("withdrawn", [R("0.9.1", withdrawn=True)]), ("gone from the list", [])):
+            with self.subTest(name):
+                confirmed[0] = None
+                started.clear()
+                built = entry.Entry("0.9.1", service=lambda: services("0.9.1", []), join=lambda: None,
+                                    listed=lambda own=own: [*own, R("0.10.0")], setup=lambda: None,
+                                    start=lambda release, *args: started.append(release.text),
+                                    confirmed=lambda: confirmed[0], port=lambda: "8800")
+                status = self.call(built, "status")[1]
+                self.assertEqual((status["research"], status["newest_in_line"], status["newest_release"],
+                                  status["release_refusal"]["code"], status["upgrade_refusal"]["code"]),
+                                 ("waiting", None, "0.10.0", "RELEASE_WITHDRAWN" if own else "RELEASE_NOT_LISTED",
+                                  "CONFIRM_IN_IDE"))
+                self.assertIn("?confirm=cutover&version=0.10.0", status["upgrade_refusal"]["next_actions"][0])
+                self.assertEqual(self.call(built, "prepare")[1]["code"], "RELEASE_NOT_LISTED", "not confirmed")
+                anyio.run(entry.watch_once, built)
+                self.assertEqual(started, [])
+                confirmed[0] = {"version": "0.10.0", "line": "v0.10", "from_line": "v0.9"}
+                self.assertEqual(self.call(built, "status")[1]["upgrade_refusal"]["code"], "UPGRADE_REQUIRED")
+                built._asked = None
+                anyio.run(entry.watch_once, built)
+                self.assertEqual(started, ["0.10.0"])
+                self.assertEqual(self.call(built, "prepare")[1]["version"], "0.10.0")
+                built._starting[0].join(5)
+
     def test_a_hung_ide_port_read_delays_no_status_answer(self):
         built = entry.Entry("0.9.1", service=lambda: services("0.9.1", []), join=lambda: None,
                             listed=lambda: [R("0.9.1"), R("0.10.0")], setup=lambda: None,

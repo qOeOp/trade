@@ -181,6 +181,29 @@ class JointReleaseTests(unittest.TestCase):
         self.settled(B)
         self.assertIn("Committed release unhealthy", errors.getvalue())
 
+    def test_a_docker_failure_after_the_commit_that_recovery_made_good_is_no_failed_release(self):
+        """#7069. A refusal the release names still fails the tick, whatever the recovery did."""
+        for error, raised in ((DockerFailure("exec", 1, "reload"), False),
+                              (ReleaseRefusal("the lock changed", "lock changed"), True)):
+            with self.subTest(error=type(error).__name__):
+                self.setUp()
+                left, switch = [error], self.controller.switch
+
+                def once(*args, left=left, switch=switch):
+                    if left:
+                        raise left.pop()
+                    switch(*args)
+
+                with patch.object(self.controller, "switch", once), redirect_stderr(io.StringIO()):
+                    if raised:
+                        with self.assertRaises(ReleaseRefusal):
+                            self.release.apply(TARGET)
+                    else:
+                        self.release.apply(TARGET)
+                        self.assertEqual(self.host.readings[-1], ("exec", WEB + B, True), "it goes on as after a commit")
+                self.settled(B)
+                self.assertEqual((self.release.failed.exists(), self.release.waits), (False, {}))
+
     def test_a_paper_failure_rolls_the_web_back_and_marks_the_version_failed(self):
         self.controller.failure = "warm"
         with self.assertRaisesRegex(RuntimeError, "never became ready"):
@@ -1237,6 +1260,14 @@ class FollowTests(unittest.TestCase):
         self.host.recreated.clear()
         self.release.follow(WEB + A)
         self.assertEqual(self.host.recreated, [], "nothing moves twice")
+
+    def test_a_pause_of_paper_that_a_killed_move_left_ends_on_the_next_tick(self):
+        """#7068: every service had moved, so nothing would hold, and then release, Paper's writes again."""
+        self.host.services = {release_host.PAPER_ROUTER: running("caddy", BEFORE, "paper-router")}
+        self.controller.switch(PAPER + A, "all")
+        self.release.follow(WEB + A)
+        self.assertEqual(self.host.recreated, [])
+        self.unfrozen()
 
     def test_without_the_execution_interface_nothing_moves_and_paper_is_never_paused(self):
         """E1: Paper's listing is read through the compose service exec; until the owner starts it the services wait,

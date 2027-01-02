@@ -284,6 +284,8 @@ class Follow:
                 continue
             moving.append((name, container, healthy, found["image"]))
         if not moving:
+            if "paper-router" in present:  # a tick killed after its last move left Paper's writes paused
+                self.release.paper().host.normalize()
             return
         if not self.paper_quiet():
             print("The compose services wait until no Paper operation is in progress", flush=True)
@@ -314,7 +316,7 @@ class Follow:
             return False
         paper = self.release.paper().host
         controller = paper.disk_route()
-        paper.switch(controller, "all")  # new Paper writes wait; normalize below, or recover() after a crash
+        paper.switch(controller, "all")  # new Paper writes wait; normalize below, or a later tick after a crash
         try:
             quiet = True
             if not skipped:
