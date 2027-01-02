@@ -3,10 +3,10 @@ Live 运行清单).
 
 A run starts only near a replay of its source on its own contracts (engine.live_venue.require_evidence: within 10% of the
 USDT wallet), and a sealed run starts at the research balance, a pool's on contracts some of which Binance has since
-delisted. So the serving control replays one itself when the page asks: the newest passed sealed run of the source, in the
-bars environment, at Live's leverage (`base`), over its own window with its own warm-up and tracks
-(replay.reproduce.stored_runner_argv), on Live's contracts at the market's latest day, whose terms Live trades on, from
-the wallet an account check read, on Live's execution image. A contract that only listed after the window has
+delisted. So the serving control replays one itself when the page asks: the newest passed sealed run of the source, in
+either execution environment, at Live's leverage (`base`), over its own window with its own warm-up and tracks
+(replay.reproduce.stored_runner_argv) but always in the bars environment (#7050), on Live's contracts at the market's
+latest day, whose terms Live trades on, from the wallet an account check read, on Live's execution image. A contract that only listed after the window has
 no bar there and takes no part (market.listed_later). Only a candidate its line's closing test judged passing
 is replayed, so the window is one its own research or closing test ran, and no other (owner, 2026-12-27, #6508); a closed
 line stays closed and its trial counts as they were, since no trial is written. The replay says that this image trades
@@ -58,24 +58,28 @@ def balance(text: str) -> str:
 
 def base(reader: db.ReadConnection, source_sha256: str, leverage: str) -> int | None:
     """The trial a replay at the wallet re-scales: the newest (by its window's end) passed sealed run of this source,
-    research or closing test, in the bars environment, whose effective configuration's leverage is `leverage`; None
-    without one."""
+    research or closing test, in either execution environment (owner, 2027-01-02, #7050), whose effective
+    configuration's leverage is `leverage`; None without one."""
     from ledger import execution
     runs = [trial_id for (trial_id,) in reader.rows(
         "SELECT t.trial_id FROM trial t JOIN run r ON r.trial_id = t.trial_id WHERE t.source_sha256 = %s "
-        "AND t.execution = 'bars' AND r.status = 'passed' ORDER BY t.trade_end DESC, t.trial_id DESC", (source_sha256,))]
+        "AND r.status = 'passed' ORDER BY t.trade_end DESC, t.trial_id DESC", (source_sha256,))]
     captures = execution.read_captures(reader, runs, listing=True)
     return next((trial_id for trial_id in runs if admission.leverage(captures.get(trial_id)) == leverage), None)
 
 
 def runner_argv(stored: dict, symbols: list[str], starting_balance: str) -> list[str]:
     """The runner argv of a sealed run (`stored`: sealed_runs.load_run) replayed over its own window, on `symbols` and from
-    `starting_balance` instead of its own."""
+    `starting_balance` instead of its own, in the bars environment: a quote run's source that needs single trades fails
+    there (TRADES_NOT_SERVED), as it would in Live (#7050)."""
     from replay import reproduce
     trial = stored["trial"]
     _, argv, _ = reproduce.stored_runner_argv(stored, trial["input_start"], trial["trade_start"],
                                               trial["trade_end"], symbols)
     argv[argv.index("--starting-balance") + 1] = starting_balance
+    for name in ("--execution", "--initial-margin", "--maintenance-margin"):  # the quote environment's own
+        if name in argv:
+            del argv[argv.index(name):argv.index(name) + 2]
     return argv
 
 

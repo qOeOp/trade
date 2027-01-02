@@ -4,6 +4,7 @@ replay code of the execution image, and a run that records none is refused at it
 started near the USDT wallet. A run without one may still check the account, so the wallet a replay must start near is
 read first (G-69, 2026-11-21). Throwaway Dolt only."""
 
+from datetime import UTC, datetime
 from decimal import Decimal
 import hashlib
 from pathlib import Path
@@ -27,6 +28,10 @@ from tests.helpers import refused
 UNFALSIFIED = runs.admission.unfalsified  # LiveFixture stands it in; the history test below reads the ledger
 CODE = {"source_files_sha256": {"engine/run.py": "1" * 64}, "audit_source_sha256": "2" * 64,
         "dependency_lock_sha256": "3" * 64}
+
+
+def moment(day: str) -> datetime:
+    return datetime.fromisoformat(day).replace(tzinfo=UTC)
 
 
 def wallet(balance: str) -> dict:
@@ -152,8 +157,8 @@ class ReplayEvidenceTests(LiveFixture):
 
 @unittest.skipUnless(BINARY, SKIP)
 class QuoteResearchEvidenceTests(unittest.TestCase):
-    """A source researched with quotes (#3492): its research trial gives the windows it saw, and only bars replays
-    inside one back a run."""
+    """A source researched with quotes (#3492, #7050): its research trial gives the windows it saw, and only bars replays
+    back a run: one inside such a window, or the control's at the wallet of its passed sealed run."""
 
     def setUp(self):
         self.world = World("live-evidence-quotes")
@@ -166,12 +171,14 @@ class QuoteResearchEvidenceTests(unittest.TestCase):
                                                           "--maintenance-margin", "0.05"])
             self.research = self.world.research_trial(registered["registration_id"], self.source)  # January 2026
 
-    def found(self, symbols=("AAAUSDT",)) -> list[int]:
+    def evidence(self, symbols=("AAAUSDT",), rescaled=()) -> list[dict]:
         with patch.object(runs.admission, "replay_code", return_value=CODE):
-            rows = dossier.evidence(self.world.profile, db.head_commit(self.world.conn),
+            return dossier.evidence(self.world.profile, db.head_commit(self.world.conn),
                                     hashlib.sha256(self.source).hexdigest(), list(symbols),
-                                    admission.Probe(IDENTITY, CODE, []), "3")
-        return [row["trial_id"] for row in rows]
+                                    admission.Probe(IDENTITY, CODE, []), "3", rescaled)
+
+    def found(self, symbols=("AAAUSDT",)) -> list[int]:
+        return [row["trial_id"] for row in self.evidence(symbols)]
 
     def explore(self, execution: str, days: int = 2) -> int:
         with patch.dict(ACCOUNT, execution=execution):
@@ -196,6 +203,36 @@ class QuoteResearchEvidenceTests(unittest.TestCase):
         capture(self.world.conn, self.research, self.source, purpose="research")
         self.world.seal_run(self.research)
         self.assertEqual(self.found(("AAAUSDT", "BBBUSDT")), [], "a passed sealed run in quotes")
+
+    def test_the_controls_bars_replay_of_a_passed_quote_run_backs_a_run_and_the_quote_run_itself_does_not(self):
+        """#7050 (owner, 2027-01-02): the environment research chose decides nothing; the replay at the wallet does."""
+        from live import wallet_replay
+        replayed = [{"trial_id": self.research, "starting_balance_usdt": "250"}]
+        self.assertEqual(self.evidence(rescaled=replayed), [], "its quote run is not sealed yet")
+        capture(self.world.conn, self.research, self.source, purpose="research")
+        self.world.seal_run(self.research)
+        with db.read_as_of(self.world.profile, db.head_commit(self.world.conn)) as reader:
+            self.assertEqual(wallet_replay.base(reader, hashlib.sha256(self.source).hexdigest(), "3"), self.research)
+        backed = [{"trial_id": self.research, "starting_balance_usdt": "250", "image_ref": IDENTITY["image_ref"]}]
+        for symbols in (("AAAUSDT", "BBBUSDT"), ("AAAUSDT",)):  # the quote run's own contracts, and others
+            self.assertEqual(self.evidence(symbols, replayed), backed, "the quote run's own balance is not among them")
+
+    def test_the_replay_at_the_wallet_of_a_quote_run_streams_neither_quotes_nor_single_trades(self):
+        """A source that subscribes to single trades is then refused (TRADES_NOT_SERVED), as in Live."""
+        from live import wallet_replay
+        from registration.runner import runner_inputs
+        from replay import reproduce
+        account = {**ACCOUNT, "execution": "quotes", "initial_margin_rate": "0.1", "maintenance_margin_rate": "0.05"}
+        stored = {"trial": {"input_start": moment("2025-12-31"), "trade_start": moment("2026-01-01"),
+                            "trade_end": moment("2026-02-01")},
+                  "capture": {"start": {}, "input_coverage": {
+                      "input_identity": {"selection": {"universe": True}}, "effective_config": config(account=account),
+                      "export_receipts": {"AAAUSDT": {"pieces": [{"counts": {"bar": 1, "quote": 1, "trade": 1, "metrics": 1}}]}}}}}
+        trial = stored["trial"]
+        _, own, tracks = reproduce.stored_runner_argv(stored, trial["input_start"], trial["trade_start"], trial["trade_end"])
+        self.assertEqual((runner_inputs(own)["tracks"], tracks), (("quote", "metrics"), ("quote", "trade", "metrics")))
+        given = runner_inputs(wallet_replay.runner_argv(stored, ["CCCUSDT"], "250"))
+        self.assertEqual((given["tracks"], given["selection"]), (("metrics",), {"symbols": ["CCCUSDT"]}))
 
 
 @unittest.skipUnless(BINARY, SKIP)

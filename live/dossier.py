@@ -59,7 +59,7 @@ def evidence(research: db.LedgerProfile, research_at: str, source_sha256: str, s
     (admission.REPLAY_CODE) equals this execution image's (`probe`). A sealed run on other replay code still counts through an
     explore that reproduces it on matching code. Only replays at `leverage` (their effective configuration's) back a run at it (re-judge C-083).
     `rescaled`: the control's passed replays at a wallet on this execution image, on Live's instruments (live.wallet_replay),
-    of a passed sealed run on any instruments."""
+    in bars, of a passed sealed run on any instruments and in either environment (#7050)."""
     from ledger import execution
     from registration import reproduction
     with db.read_as_of(research, research_at) as reader:
@@ -70,12 +70,10 @@ def evidence(research: db.LedgerProfile, research_at: str, source_sha256: str, s
         seen = [(row["trade_start"], row["trade_end"]) for row in rows if row["purpose"] == "research"]
         backing = []
         for row in rows:
-            if row["execution"] != "bars":
-                continue
-            if instruments.get(row["trial_id"]) != set(symbols):
+            if row["execution"] != "bars" or instruments.get(row["trial_id"]) != set(symbols):
                 if row["status"] != "passed" or all(item["trial_id"] != row["trial_id"] for item in rescaled):
                     continue
-                images = []  # no image of its own backs these instruments, only its replay on them
+                images = []  # its own replay backs nothing here, only the control's on these instruments in bars
             elif row["status"] == "passed":
                 images = [row["image_ref"], *(item["image_ref"]
                                               for item in reproduction.reproductions(reader, row["trial_id"]))]
