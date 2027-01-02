@@ -1139,6 +1139,11 @@ class SealedReplayTests(unittest.TestCase):
         (trial_id,), = self.rows("SELECT MAX(trial_id) FROM trial")
         workdir = self.workdir(trial_id)
         (workdir / "native.stderr.txt").write_bytes(b"logged before the kill\n" * 8)
+        with patch.object(execution, "seal_capture", side_effect=refuse("EXECUTION_IDENTITY", "another refusal")), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertFalse(watchdog.watch(self.world.profile, trial_id, workdir, [], False, io.BytesIO(b"")))
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM run WHERE trial_id = %s", (trial_id,)), [(0,)],
+                         "only a capture over its limit spends the trial")
         with patch.object(execution, "CAPTURE_LIMIT", 64), contextlib.redirect_stderr(io.StringIO()) as said:
             self.assertFalse(watchdog.watch(self.world.profile, trial_id, workdir, [], False, io.BytesIO(b"")))
         self.assertIn("EXECUTION_CAPTURE_LIMIT", said.getvalue())
