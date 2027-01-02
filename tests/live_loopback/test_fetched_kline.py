@@ -43,7 +43,7 @@ class FetchedKlineTests(unittest.TestCase):
         """#6704: the market stream says nothing around a three-minute close, as while it reconnects."""
         run = self.enterContext(Loopback(wallet="1000", source=SOURCE, symbols=(SYMBOL, OTHER)))
         run.start()
-        run.ready()
+        run.opens()
         close = (int(time.time() + 5) // STEP + 1) * STEP
         run.wait(lambda: time.time() > close - 50, STEP + 10, "the last minute before the close")
         for symbol in (SYMBOL, OTHER):

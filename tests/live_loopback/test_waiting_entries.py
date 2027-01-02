@@ -36,7 +36,7 @@ class WaitingEntryTests(unittest.TestCase):
         with Loopback(wallet="1000", symbols=SYMBOLS, source=source) as run:
             entering = slow(run, 5)  # 25 of the 30 seconds a read may take: the third entry waits past the next bar
             run.start()
-            run.ready()
+            run.opens()
             entering.append(True)
             for symbol in SYMBOLS:
                 run.venue.bar(symbol, TERMS["price"], volume=2)

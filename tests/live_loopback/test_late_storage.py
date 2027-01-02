@@ -32,7 +32,7 @@ class LateStorageTests(unittest.TestCase):
         with Loopback(wallet="1000", symbols=SYMBOLS) as run:
             entering = slow(run, 4)  # 20 seconds for each entry's account read: the others wait past the next bar
             run.start()
-            run.ready()
+            run.opens()
             entering.append(True)
             child, answer, paused = redis(run), run.venue.answer, []
 

@@ -56,10 +56,13 @@ class FirstDataTests(unittest.TestCase):
     def test_one_lost_push_of_the_first_minute_is_read_and_the_run_goes_on(self):
         run = self.begin("_kline")
         run.wait(lambda: run.named("klines_fetched"), 90, "the first minute read from REST")
-        self.lost = None  # its stream is there: the next minute comes
+        self.assertEqual(run.venue.requested("POST", "/fapi/v1/order"), 0)
+        self.lost = None  # its stream is there: the next minute comes, and the entry that waited for it goes out
+        run.wait(lambda: run.venue.position(SYMBOL, "LONG"), 90, "the entry that waited")
+        run.venue.bar(OTHER, TERMS["price"], volume=2)  # the kline read from REST asked for no entry
         run.wait(lambda: len(run.venue.open_algos()) == 2, 90, "both entries' stops")
         self.assertEqual(run.named("klines_fetched")[0]["bar_types"], [f"{OTHER}-PERP.BINANCE-1-MINUTE-LAST-EXTERNAL"])
-        self.assertEqual(run.named("entries_closed"), [])
+        self.assertEqual((run.named("entries_closed"), run.named("entry_denied")), ([], []))
         ends_clean(self, run)
 
 
