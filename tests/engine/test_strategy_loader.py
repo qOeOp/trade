@@ -371,6 +371,7 @@ class StrategyLoaderTests(unittest.TestCase):
                             "                sent(order)\n", "ORDER_RULE"),
                            ("        native = Strategy\n        native.submit_order(self, order)\n", "ORDER_RULE"),
                            ("        found = super\n        found().submit_order(order)\n", "ORDER_RULE"),
+                           ("        (native := Strategy).submit_order(self, order)\n", "ORDER_RULE"),
                            ("        held = (Strategy,)\n        held[0].submit_order(self, order)\n", "ORDER_RULE"),
                            ("        self.held = Strategy\n", "ORDER_RULE"),
                            ("        return isinstance(self, Strategy | int) and f'{ProbeStrategy}' != str(Strategy)\n",

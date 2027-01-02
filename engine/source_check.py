@@ -274,7 +274,7 @@ def bypass_findings(source: bytes, guarded: Callable[[str], bool]) -> list[str]:
                 or isinstance(parent, ast.Compare) and all(isinstance(op, (ast.Is, ast.IsNot)) for op in parent.ops)
                 or isinstance(parent, ast.FormattedValue)):
             return True
-        if isinstance(parent, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and parent.value is node:
+        if isinstance(parent, (ast.Assign, ast.AnnAssign)) and parent.value is node:
             targets = parent.targets if isinstance(parent, ast.Assign) else [parent.target]
             # each name is then a strategy class; in a class body it would be another object's attribute
             return (all(isinstance(target, ast.Name) for target in targets)
