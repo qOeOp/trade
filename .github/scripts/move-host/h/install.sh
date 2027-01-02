@@ -1,6 +1,7 @@
 set -eux
 . /host/lib.sh
 SVC=$(of $FIRST service)
+[ $MODE != new ] || docker pull $SVC  # this checkout's image, which this engine alone holds
 for k in IDE:image SERVICE:service RUNTIME:runtime; do sed -i "s#^TRADE_${k%:*}_IMAGE=.*#TRADE_${k%:*}_IMAGE=$(of $FIRST ${k#*:})#" /host/remote.env; done
 [ $MODE != new ] || sed -i '/^TRADE_DOMAIN/d;/^TRADE_GITHUB/d;/^TRADE_OAUTH/d' /host/remote.env
 mkdir -p /tls /etc/trade /srv/trade-private /tg; cp /host/remote.env /etc/trade/remote.env; cd /tls
