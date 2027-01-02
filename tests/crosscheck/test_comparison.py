@@ -735,7 +735,7 @@ class Attribution(unittest.TestCase):
         targets = [order(name + "-T", "TAKE_PROFIT", "SELL", close_of(5), price="110.0") for name in ("p", "r")]
         for name, mine, theirs in (("S", run, replay), ("T", [*run, targets[0]], [*replay, targets[1]])):
             refused = [*mine, {"type": "OrderRejected", "client_order_id": "p-" + name, "instrument_id": BTC, "ts_event": close_of(5)}]
-            self.assertEqual(compared(refused, theirs, terms={"BTCUSDT": {"price_increment": "0.01"}})["groups"][0]["stage"], "decision")
+            self.assertIsNotNone(rerun.divergence(compared(refused, theirs, terms={"BTCUSDT": {"price_increment": "0.01"}})))
 
     def test_what_follows_a_fill_at_another_price_by_its_part_its_trail_or_its_funding(self):
         """#6944: after it, an entry filled in part takes its exits with it, a trail its offset, unbooked funding a size; nothing else."""

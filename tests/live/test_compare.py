@@ -297,13 +297,13 @@ class Compare(unittest.TestCase):
         mine, more = trade("L", "P-1", "0.00004"), trade("M", "P-2", "0.00004", at=20)
         same = trade("S", "R-2", "0.00004", at=20)
         priced = changed(trade("R", "R-1", "0.00004"), "OrderFilled", "-E", last_px="99.9")
-        refused = [{"event": "entry_refused", "client_order_id": "Z", "held_ns": 5, "ts_init": close_of(20), "observed_ns": close_of(20) + 9}]
+        cancelled = [{"event": "entry_cancel_requested", "client_order_id": "M-E", "reason": "disconnected", "observed_ns": close_of(20) + 9}]
         late = changed(mine, "OrderFilled", "-T", ts_event=close_of(18))
         for name, run, replay, journal, told in (
                 ("the fill alone", mine, priced, [], 0),
                 ("a later fill at another price too", [*mine, *more], [*priced, *changed(same, "OrderFilled", "-E", last_px="99.9")], [], 0),
                 ("a trade the run alone made", [*mine, *more], priced, [], 1),
-                ("the same, its entry refused by the gate", mine, [*priced, *same], refused, 0),
+                ("a trade its gate withdrew", [*mine, more[0]], [*priced, *same], cancelled, 0),
                 ("another size by a step, as the other equity gives", [*mine, *sized(more, "0.003")], [*priced, *same], [], 0),
                 ("ten times the size", [*mine, *sized(more, "0.02")], [*priced, *same], [], 1),
                 ("another size and another stop", [*mine, *changed(sized(more, "0.003"), "OrderInitialized", "-S", trigger_price="90.0")], [*priced, *same], [], 1),

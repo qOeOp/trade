@@ -76,7 +76,7 @@ from crosscheck.equity import (LISTED, Ranges, MILLISECOND_NS, MINUTE_NS, amount
                            replay_equity, replay_funding, run_funding, text)
 
 
-FORMAT = "run-comparison@2027-01-02.2"
+FORMAT = "run-comparison@2027-01-02.3"
 PAIR_NS = 10 * MINUTE_NS  # an uncalibrated example value: entries further apart are different trades
 ROLES = {"ENTRY": "entry", "STOP_LOSS": "stop", "TAKE_PROFIT": "target"}
 BAR_FIELDS = ("open", "high", "low", "close", "volume")

@@ -267,7 +267,7 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
         money += _money(group)
         if came and len(rest) < len(group["orders"]):
             came = "apart"
-        if came and group["stage"] == "decision" and not any(row.get("refused_alone") for row in group["orders"]) and (
+        if came and group["stage"] == "decision" and (
                 (row := group["orders"][group["first"]])["class"] == "price" or row not in rest and arose(group) < end - MINUTE_NS):
             group |= {"stage": "fill", "first": 0}
         if came in ("unclear", "apart"):

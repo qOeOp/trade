@@ -456,9 +456,8 @@ def measures(compared: Mapping, events: list[dict], since: int | None = None, un
     ended = [row["held_ns"] for row in events if row.get("event") in ("entry_released", "entry_refused", "entry_denied")
              and isinstance(row.get("held_ns"), int) and inside(row.get("ts_init"))]
     return {"groups": sum(inside(group["at_ns"]) for group in compared["groups"] or []),
-            # Listed for reading by hand (crosscheck.causes.attribute), but for those told as unexplained.
-            "unclear": sum(bool(group.get("by_hand")) and inside(group["at_ns"]) and (group.get("cause"), group["stage"]) != ("unexplained", "decision")
-                           for group in compared["groups"] or []),
+            # Listed for reading by hand (crosscheck.causes.attribute), but for those `told`.
+            "unclear": sum(bool(group.get("by_hand")) and inside(group["at_ns"]) and not told(group) for group in compared["groups"] or []),
             "entries_unfilled": sum(row["role"] == "entry" and bool(row["run"]) and not row["run"]["fill"]
                                     and bool(row["replay"]) and bool(row["replay"]["fill"]) for row in rows),
             "partial_fills": sum(bool(row["run"] and row["run"]["fill"] and row["run"]["qty"] is not None
