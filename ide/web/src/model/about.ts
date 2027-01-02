@@ -6,6 +6,8 @@ export type About = {
   build: string;
   /** The product's newest released version, or null while it is unknown. */
   released: string | null;
+  /** This version was withdrawn and its line has no newer one: its services start no research. */
+  withdrawn: boolean;
   ledger: {
     running: boolean; remote: string | null; unpublished: boolean; commit: string | null;
     behind_seconds: number | null; diverged: boolean;

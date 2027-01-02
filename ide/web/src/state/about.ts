@@ -18,6 +18,8 @@ const POLL_MS = 60_000;
 export const copyFault = (reading: About): ReturnType<typeof publicCopyFault> => executionPlane() ? null : publicCopyFault(reading);
 const polledAbout = atom<About | null>(null);
 export const usePublicCopy = () => { const last = useAtom(polledAbout); return last && copyFault(last); };
+/** The version this deployment runs when it was withdrawn with no newer one of its line; else null. */
+export const useWithdrawn = () => { const last = useAtom(polledAbout); return last?.withdrawn ? last.version : null; };
 export const useReleaseBehind = () => { const last = useAtom(polledAbout); return last && releaseBehind(last); };
 
 /** Follows the public copy and the released version for the status bar; a failed read leaves the last answer (the page's
