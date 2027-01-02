@@ -7,9 +7,9 @@ that release's entry of the release list as a file (RELEASE: the images by diges
 line). So this code and its compose.yaml are the release's own and an update reads nothing from GitHub, and
 `deploy.update` holds its rules:
 
-- One definition owns the deployment: `$TRADE_DATA/deploy/<revision>/compose.yaml` with `images.env` and RELEASE beside
-  it, and `current` naming the last one installed; every compose call names it, the env file `$TRADE_DATA/deploy/.env`
-  and the project `atelier` (names.py; a 0.9 deployment's, `trade-ide`, until its cutover).
+- One definition owns the deployment: `$TRADE_DATA/deploy/<revision>/compose.yaml` with RELEASE beside it, and `current`
+  naming the last one installed; every compose call names it, the env file `$TRADE_DATA/deploy/.env` and the project
+  `atelier` (names.py; a 0.9 deployment's, `trade-ide`, until its cutover).
 - One manager: a project whose containers were made from another env file, or data without a release this code
   installed, is refused, never taken over.
 - A move starts from the release things stand on (`standing`): the one the env file names, `current`'s unless a move
@@ -265,15 +265,12 @@ def ready(docker: Docker, running: dict[str, dict], project: str) -> bool:
             and ledger_health(docker, False, container(LEDGER_SERVICE, project)) in ("", "healthy"))
 
 
-def standing(data: Path, env: Path, cutover: dict | None) -> dict | None:
+def standing(data: Path, env: Path) -> dict | None:
     """The release things stand on, None when no session wrote one under deploy/ (a damaged release directory is not
     one): what runs, or starts next, is on its definition, and the ledger is of its line. It is the one whose images
-    the env file names, which a move writes before it starts anything. A cutover writes them while the ledger is still
-    the earlier line's, so while its journal (`cutover`) is left, no release of its line is it. Where the env file
-    names none of them, it is the newest."""
-    return max((found for found in written(data)
-                if cutover is None or generation.order(found["line"]) < generation.order(cutover["line"])),
-               key=lambda found: (names(env, found), generation.parse(found["version"])), default=None)
+    the env file names, which a move writes before it starts anything and a cutover only once the old ledger is
+    archived. Where the env file names none of them, it is the newest."""
+    return max(written(data), key=lambda found: (names(env, found), generation.parse(found["version"])), default=None)
 
 
 def written(data: Path) -> list[dict]:
@@ -364,7 +361,17 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
         raise Refused("LEDGER_UNCHECKED", str(refused)) from refused
     there = running or pointer.exists() or (data / "dolt" / "service.json").exists()
     # A `current` that names no release is not this code's to go on from, whatever else is written.
-    stands = standing(data, env, journal) if there and (finished or not pointer.exists()) else None
+    stands = standing(data, env) if there and (finished or not pointer.exists()) else None
+    unarchived = journal is not None and not (data / generation.ARCHIVE / journal["archive"]).exists()
+    # Up to 0.10.0 a cutover named its images before its archive: the newest release before it is put back. It goes with
+    # the move from EARLIER (names.py), the last one such a version made.
+    early = unarchived and stands is not None and stands["line"] == journal["line"]
+    if early:
+        stands = max((found for found in written(data)
+                      if generation.order(found["line"]) < generation.order(journal["line"])),
+                     key=lambda found: generation.parse(found["version"]), default=None)
+        if stands and not check:
+            write_env(env, {key: stands[key] for key in IMAGES})
     if there and stands is None:
         raise Refused("NOT_MANAGED_HERE", f"{data} holds {project} containers, a definition or a ledger, but {pointer} "
                                           "names no release the setup container installed" +
@@ -374,16 +381,10 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
         return confirmed(data, release, stands)
     cutover = Cutover(docker, env, data, release["revision"], release["TRADE_SERVICE_IMAGE"], agreed=agreed, project=project,
                       note=lambda text: progress.step("looks", note=text))  # its other lines stay in the container's log
-    begun = journal
-    if (journal is not None and not (data / generation.ARCHIVE / journal["archive"]).exists()
-            and (journal["line"] != release["line"] or not confirmed(data, release, stands, version=False))):
-        # Nothing is archived yet: a release of another line moves as if that cutover had not begun, and so does any
-        # once the user took the confirmation back.
+    if unarchived and (journal["line"] != release["line"] or not confirmed(data, release, stands, version=False)):
+        # Nothing is archived yet, so the earlier line goes on as it stood: a release of another line moves as if that
+        # cutover had not begun, and so does any once the user took the confirmation back.
         journal = None
-    # The cutover that is dropped wrote its images in the env file and started nothing: they go back to the installed's,
-    # which a move from it that was refused may already have written.
-    undone = journal is None and begun is not None and any(
-        (found["line"] == begun["line"] or found == stands) and names(env, found) for found in written(data))
     # The line whose releases go on here: all that names it to the entry while the services are down.
     progress.state["line"] = stands and (journal or (release if agreed() else stands))["line"]
     try:
@@ -398,7 +399,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     except RuntimeError as refused:
         raise Refused("LEDGER_UNCHECKED", str(refused)) from refused
     values = {key: release[key] for key in IMAGES}
-    if how == "same" and not undone:
+    if how == "same" and not (early and check):  # a check put nothing back
         # Only what stopped starts again: images in the env file that no release here has, or a service on another
         # definition, were not moved by this code or not to their end, and moving them back is refused as above.
         named = read_env(env) if env.exists() else {}
@@ -430,7 +431,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     # An update of this very release that did not finish goes on from there: it starts nothing first, and checks the
     # ledger only if it runs healthy.
     resumed = how == "update" and stands == release
-    moving = undone or how == "update" or (how == "first" and bool(running))  # resumed, it may meet moved services
+    moving = how == "update" or (how == "first" and bool(running))  # resumed, it may meet moved services
     # Only a move within the ledger's line keeps Paper's runs; a cutover ends them while the confirmation stands.
     within = stands is not None and stands["line"] == release["line"]
     if moving:
@@ -450,8 +451,6 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
                                               "ledger starts")
         if held and not resumed and not check and not ready(docker, running, project):
             progress.step("start", services=[LEDGER_SERVICE], definition=stands["version"])
-            if undone:
-                write_env(env, {key: stands[key] for key in IMAGES})
             with suppress(RuntimeError):  # `ready` says how it ended
                 start_ledger(docker, compose(env, data / "deploy" / stands["revision"] / "compose.yaml", project),
                              ledger=container(LEDGER_SERVICE, project))
@@ -507,23 +506,28 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     owned = volumes(docker, project) if moving else set()
     if how == "first":
         first_env(env, data, machine["desktop"])
-    for name in DIRECTORIES:  # as the data directory's owner, the user this container runs as
-        (data / name).mkdir(mode=0o700, parents=True, exist_ok=True)
-    target.mkdir(parents=True, exist_ok=True)
-    write_file(target / "compose.yaml", definition)
-    write_file(target / "images.env", "".join(f"{key}={value}\n" for key, value in values.items()))
-    write_file(target / RELEASE, json.dumps(release) + "\n")
-    # The caps are sized at an install and an update alone: on the version in use they would recreate the ledger and mcp
-    # unasked, their replays running.
-    write_env(env, {**values, **(machine["limits"] if moving or how == "first" else {})})
-    if journal is None and begun is not None:  # dropped above, once the env file names no image of it
-        (data / "deploy" / generation.JOURNAL).unlink()
+
+    def stand() -> None:
+        """From here on things stand on this release (standing)."""
+        for name in DIRECTORIES:  # as the data directory's owner, the user this container runs as
+            (data / name).mkdir(mode=0o700, parents=True, exist_ok=True)
+        target.mkdir(parents=True, exist_ok=True)
+        write_file(target / "compose.yaml", definition)
+        write_file(target / RELEASE, json.dumps(release) + "\n")
+        # The caps are sized at an install and an update alone: on the version in use they would recreate the ledger and
+        # mcp unasked, their replays running.
+        write_env(env, {**values, **(machine["limits"] if moving or how == "first" else {})})
     base = compose(env, target / "compose.yaml")  # mcp serves the entry container's research tools
-    if journal is not None:  # a new data generation (deploy.update Cutover): the old ledger archived, the new started
+    if journal is None:
+        stand()
+        (data / "deploy" / generation.JOURNAL).unlink(missing_ok=True)  # a dropped one's, once nothing refused this move
+    else:  # a new data generation (deploy.update Cutover): the old ledger archived, the new started
+        assert stands is not None
         progress.step("cutover", line=journal["line"], archive=journal["archive"])
         try:
             with redirect_stdout(sys.stderr):
-                cutover.run(journal, base, compose(env, target / "compose.yaml", project))
+                cutover.run(journal, base, compose(env, data / "deploy" / stands["revision"] / "compose.yaml", project),
+                            stand)
         except Refused:  # Paper's runs, before anything stopped, or the new ledger's first start: it says which
             raise
         except RuntimeError as refused:  # the next session resumes it from its journal

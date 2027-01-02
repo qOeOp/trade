@@ -339,7 +339,8 @@ def left(data: Path) -> dict | None:
         return None
     value = json.loads(journal.read_text())
     keys = {"revision", "line", "archive", "phase", "market"}
-    if (not isinstance(value, dict) or set(value) not in (keys, keys | {"origin"})
+    if (not isinstance(value, dict)
+            or not keys <= set(value) <= keys | {"origin", "looks"}  # looks: a later line's (#7090)
             or value["phase"] not in generation.PHASES[:2] or not generation.ARCHIVE_NAME.fullmatch(value["archive"])
             or not isinstance(value["line"], str) or not generation.LINE.fullmatch(value["line"])
             or not isinstance(value["market"], (str, type(None))) or not isinstance(value.get("origin", ""), str)):  # market.json's text, put back as it was
@@ -724,10 +725,10 @@ class Cutover:
         if used := [*volumes(), *networks()]:
             print(f"Still used by another container, so not removed: {', '.join(used)}", flush=True)
 
-    def run(self, journal: dict, base: list[str], before: list[str] | None = None) -> None:
+    def run(self, journal: dict, base: list[str], before: list[str], stand: Callable[[], None]) -> None:
         """The cutover from the journal's step; every step can run again after an interruption. `base` is the version's
-        compose command, `before` the same on the old ledger's project where that is another (names.EARLIER)."""
-        before = before or base
+        compose command, `before` the earlier line's own. Until the archive is made nothing names the version: the
+        earlier line goes on as it stood if the cutover is dropped; then `stand` names it."""
         archive = self.data / generation.ARCHIVE / journal["archive"]
         # A ledger kept here publishes nothing, and its archives are the only copy of its earlier lines. The journal
         # names its origin (pending() refused an env file that changed since); an older journal's is the env file's.
@@ -741,7 +742,8 @@ class Cutover:
             # Nothing else writes the ledger once the other services stop: publish what it holds then, since its new
             # line's first start replaces main with the new ledger. A ledger container that is gone was removed here
             # after that; one that stopped (here, or since an interruption) started again above.
-            self.docker(*before, "stop", *(service for service in (*FIRST, MARKET_IMPORT) if service != "ledger"))
+            if others := sorted(services(self.docker, self.project).keys() & hashes(self.docker, before).keys() - {"ledger"}):
+                self.docker(*before, "stop", *others)
             if state is not None and not local and self.publish() is None:
                 raise RuntimeError("the old ledger's publish after the other services stopped failed, so main may lack "
                                    "what it holds; fix the publish and prepare again (the cutover resumes here)")
@@ -758,6 +760,7 @@ class Cutover:
             write_file(self.journal, json.dumps(journal) + "\n")
             print(f"Archived the ledger's data in {archive}", flush=True)
         looks = self.counted(journal)
+        stand()
         # After the archive, which takes what the directory holds.
         write_file(self.data / "dolt-backups" / generation.EARLIER_LOOKS, json.dumps(
             {"line": journal["line"], "looks": looks}) + "\n")
