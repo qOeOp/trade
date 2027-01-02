@@ -330,7 +330,8 @@ deployment's cap without evaluating its load.
 5. Wait until `deploy-ready` admits a version: its newest record has a non-null image and names
    that tag's commit (`git log -p origin/deploy-ready -- release.json`, `git tag --points-at <revision>`). If step 2
    named images before the version was admitted, run its `deploy.images` again. Then run `sh deploy/remote/install-exec.sh`
-   ([Execution over SSH](#execution-over-ssh), step 1) and `sh deploy/remote/install-release.sh`, as root from
+   ([Execution over SSH](#execution-over-ssh), step 1), set the start passphrase if this host is to trade Live
+   ([Live that only executes](#live-that-only-executes), step 2), and run `sh deploy/remote/install-release.sh`, as root from
    `/opt/trade-app`. The second hands control to the admitted version, starts the execution interface and the Paper router,
    waits until the first release answers through them, and enables `trade-release.timer`. It stops at the first failure;
    remove the `trade-release-*` containers and the `router` and `paper-router` directories under `/var/lib/trade-release` it
@@ -354,15 +355,19 @@ interface is a trusted operator.
 ### A host that had a Web
 
 Up to 0.10 the host served the IDE itself, behind OAuth2 Proxy and Caddy on ports 80 and 443. A release neither starts nor
-stops, nor removes, what an earlier version left of that: the old Web answers until you remove it. Its pages may already fail,
-since it is of the earlier version. To upgrade such a host:
+stops, nor removes, what an earlier version left of that: the old Web answers until you remove it, unless a release broken off
+halfway had stopped it. Its pages may already fail, since it is of the earlier version. To upgrade such a host:
 
 1. Before the release, as root from `/opt/trade-app` on the new version's tag: `sh deploy/remote/install-exec.sh`. It installs
    [`live-stop`](#stopping-a-live-run-on-the-host), so a stop on the host works before, during and after the release. Check that the
    workstation lists this host's Live and Paper runs over SSH.
-2. Let the release run. It waits until Live is idle, as always. Then reinstall the launcher and units
+2. Still before the release, if this host trades Live: `TRADE_LIVE_EXECUTION_ONLY=1` must be in `/etc/trade/remote.env` and the
+   start passphrase set ([Live that only executes](#live-that-only-executes)). The old Web was the only other place to prepare or
+   start a run. Without the variable the new version's Live control refuses both, and a control's mode changes only with the next
+   version.
+3. Let the release run. It waits until Live is idle, as always. Then reinstall the launcher and units
    ([Release control code](#release-control-code)).
-3. Once `journalctl -u trade-release.service` shows the version committed and the workstation reads Live and Paper, remove what
+4. Once `journalctl -u trade-release.service` shows the version committed and the workstation reads Live and Paper, remove what
    is left, by name:
 
    ```sh
@@ -548,7 +553,8 @@ all fail to give a shell, a forward or a file; `echo x | ssh ...` answers 400; a
 
 A host whose Live is run from the workstation keeps no research ledger or market directory for it: the workstation reads each
 run's research checks (its source, closing history test, replay evidence and market terms) and Paper reconciliation, and sends
-them with the request; this host checks the account (key permissions, funds, one run at a time). Its API keys and the start
+them with the request; this host checks the account (key permissions, funds, one run at a time). No other mode can start a run:
+this host serves no page. Its API keys and the start
 passphrase are typed here, never on the workstation (the owner, 2026-12-20: 「在远程主机上输入」). In that order, as root:
 
 1. `sh deploy/remote/install-exec.sh` again: it adds `/var/lib/trade-exec/passphrase` (root's alone) and the commands
@@ -559,7 +565,7 @@ passphrase are typed here, never on the workstation (the owner, 2026-12-20: 「�
 3. `/opt/trade-exec/live-key save --environment live`: type the Binance API key and secret. They go only to the running
    Live control's own command on `docker exec`'s stdin; `live-key remove --environment live --ref <ref>` removes one.
    This control refuses key changes sent over SSH (`LIVE_KEY_ON_HOST`).
-4. Set `TRADE_LIVE_EXECUTION_ONLY=1` in `/etc/trade/remote.env`. The next release pairs a new Live control in this mode once
+4. Set `TRADE_LIVE_EXECUTION_ONLY=1` in `/etc/trade/remote.env` (`env.example` has it). The next release pairs a new Live control in this mode once
    Live is idle, and only then do Live actions over SSH stop answering `EXEC_LIVE_READ_ONLY`; a running run keeps its control
    until then.
 

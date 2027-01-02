@@ -1,5 +1,5 @@
 [Unit]
-Description=Publish checked Web and Paper control builds without restarting strategies
+Description=Publish checked Paper and Live control builds without restarting strategies
 After=docker.service network-online.target
 # Wanted, not required: a Docker that does not start fails the tick, which notices it; a required one would leave this
 # unit inactive, which no OnFailure= sees.
