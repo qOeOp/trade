@@ -1,0 +1,1 @@
+- Changed — Live: the reasons a run stops, closes its entries or loses one entry stand in one table, `engine/faults.py`, which the runner, the page and the notices read. Nothing a run does changes (#6935).

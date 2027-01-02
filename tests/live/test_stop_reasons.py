@@ -1,15 +1,15 @@
-"""If this fails, live/README.md's lists of why a run stops and which entries are denied alone drifted from the engine."""
+"""If this fails, live/README.md's lists of why a run stops and which entries are denied alone, or engine/faults.py's,
+drifted from the engine."""
 
 import ast
 import re
 import unittest
 from pathlib import Path
 
+from engine.faults import LIVE_LOST, LIVE_STOPS, gates
 from engine.live_commands import PAST_LIMIT
-from engine.live_connection import DENIABLE
 from engine.live_records import NEVER_ARRIVED
 from engine.live_refused import LOST_ALONE
-from engine.live_stop import UNFAILED
 
 ROOT = Path(__file__).resolve().parents[2]
 STOPS, DENIALS = {"begin_stop": 0, "lose_connection": 0}, {"deny": 2, "deny_staged": 1, "deny_first": 1, "deny_taken": 1, "record_denial": 2, "EntryRefusal": 1}  # and where the reason stands
@@ -39,13 +39,15 @@ class StopReasonTests(unittest.TestCase):
         named, other = literals(STOPS)
         self.assertLessEqual(other, PASSED_ON)
         self.assertEqual({row[0].strip("`"): row[1] for row in rows("Why a run stops")},
-                         {reason: "no" if reason in UNFAILED else "yes" for reason in named})
-        self.assertLessEqual(UNFAILED, named)
+                         {reason: "yes" if fails else "no" for reason, fails in LIVE_STOPS.items()})
+        self.assertEqual(set(LIVE_STOPS), named)
 
     def test_the_readme_lists_every_entry_denied_alone(self):
         named, other = literals(DENIALS)
         self.assertLessEqual(other, PASSED_ON)
-        self.assertEqual({row[0].strip("`") for row in rows("Entries denied alone")}, named | DENIABLE | {*LOST_ALONE.values(), *PAST_LIMIT, NEVER_ARRIVED})
+        named |= gates("denied") | {*LOST_ALONE.values(), *PAST_LIMIT, NEVER_ARRIVED}
+        self.assertEqual({row[0].strip("`") for row in rows("Entries denied alone")}, named)
+        self.assertEqual(set(LIVE_LOST), named)
 
 
 if __name__ == "__main__":

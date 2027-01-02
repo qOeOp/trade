@@ -3,6 +3,7 @@ import json
 import os
 from unittest.mock import patch
 
+from engine.faults import LIVE_LOST
 from live import host as host_runtime
 from live import daily, runs, state, views
 from tests.live.test_runs import LiveFixture
@@ -306,18 +307,18 @@ class LiveViewTests(LiveViewFixture):
     def test_an_entry_denied_alone_is_told_for_each_cause_once_a_minute_each(self):
         """#6816; the owner, 2026-12-31: with a notice."""
         from live import notify_gate
-        self.assertEqual(set(notify_gate.DENIED), views.TOLD_DENIALS)
+        told = {detail: text for detail, text in LIVE_LOST.items() if text}
         self.native("entry_denied", detail="entry_hold_expired")
-        for detail in (*sorted(notify_gate.DENIED), *sorted(notify_gate.DENIED)):
+        for detail in (*sorted(told), *sorted(told)):
             self.native("entry_denied", detail=detail)
         texts = [text for _, text in notify_gate.gate_messages(views.run_view(self.root, self.run_id), "run")]
-        self.assertEqual(len(texts), len(notify_gate.DENIED))
-        for detail in notify_gate.DENIED:
-            self.assertEqual(sum(notify_gate.DENIED[detail] in text for text in texts), 1)
+        self.assertEqual(len(texts), len(told))
+        for detail in told:
+            self.assertEqual(sum(told[detail] in text for text in texts), 1)
         self.native("entries_opened", reasons=["unverified"])  # what a smaller position closed
         self.assertIn("entries are open", notify_gate.gate_messages(views.run_view(self.root, self.run_id), "run")[-1][1])
         self.native("entry_denied", detail="entry_position_smaller")  # again within the minute
-        self.assertEqual(len(notify_gate.gate_messages(views.run_view(self.root, self.run_id), "run")), len(notify_gate.DENIED) + 1)
+        self.assertEqual(len(notify_gate.gate_messages(views.run_view(self.root, self.run_id), "run")), len(told) + 1)
         self.native("entries_opened", reasons=["unverified"])
         self.assertIn("entries are open", notify_gate.gate_messages(views.run_view(self.root, self.run_id), "run")[-1][1])
 

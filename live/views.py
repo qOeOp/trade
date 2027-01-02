@@ -17,6 +17,7 @@ import stat
 import threading
 import time
 
+from engine.faults import LIVE_LOST
 from engine.live_errors import REFUSALS, LiveRefusal
 from engine.live_stop import ENDED_EVENTS, MODES, begun_stop, first_stop
 from ledger import db, native_reports
@@ -447,11 +448,7 @@ def _minute_results(rows):
 
 
 # What the page and the notices read of the gate: when entries closed, why, and when they reopened. What it did to each
-# entry (entry_held and the like) is live.compare's, but for an entry denied alone for one of these: the user is told (#6816, #6845, #6873, #6933).
-TOLD_DENIALS = frozenset({"entry_account_incomplete", "entry_position_smaller", "entry_equity_fell",
-                          "entry_margin_insufficient", "entry_trigger_passed", "entry_would_trade", "entry_price_outside_band",
-                          "entry_counterparty_outside_band", "entry_over_position_limit", "entry_under_minimum", "entry_wallet_low",
-                          "entry_minimum_too_large", "entry_never_arrived", "entry_over_with_lost"})
+# entry (entry_held and the like) is live.compare's, but for an entry denied alone for a reason the user is told of (engine.faults.LIVE_LOST; #6816, #6845, #6873, #6933).
 GATE_EVENTS = CLOSINGS | {"entries_opened", "account_unread", "account_read", "orphan_orders", "stops_exceed_position", "contract_settled",
                            "stop_denied"}
 # Every reason a gate event names: the withdrawing ones, and a contract not TRADING (its staged entries are denied,
@@ -468,7 +465,7 @@ def _gate(rows, sample: _Sample):
     for index, (line, row) in enumerate(zip(sample.lines, rows, strict=True)):
         if row.get("event") == "resuming":
             held = row.get("held") is True if begun_stop(rows[:index]) is None else None
-        told = row.get("event") == "entry_denied" and row.get("detail") in TOLD_DENIALS
+        told = row.get("event") == "entry_denied" and LIVE_LOST.get(row.get("detail")) is not None
         if row.get("event") not in GATE_EVENTS and not told or type(row.get("observed_ns")) is not int \
                 or row["event"] == "entries_checking" and not row.get("symbol"):
             continue

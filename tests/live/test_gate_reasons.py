@@ -7,6 +7,8 @@ import re
 import unittest
 from pathlib import Path
 
+from engine.faults import LIVE_GATES
+from engine.live_connection import AWAITED, LATE
 from live.compare import WITHDRAWING_REASONS
 from live.views import GATE_REASONS
 
@@ -75,6 +77,7 @@ class GateReasonTests(unittest.TestCase):
         self.assertEqual(unresolved, [], "gate reasons this test cannot read")
         self.assertEqual(sorted(WITHDRAWING_REASONS), sorted(closing))
         self.assertEqual(sorted(GATE_REASONS), sorted(closing | named))
+        self.assertEqual(sorted(LIVE_GATES), sorted(closing | named | {LATE, AWAITED}))  # two no gate event names
 
     def test_the_page_words_every_reason_a_gate_event_names(self):
         block = re.search(r"const GATE_TEXT: Record<string, string> = \{(.*?)\};",

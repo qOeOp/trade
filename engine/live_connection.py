@@ -47,6 +47,7 @@ from nautilus_trader.common import SocketState
 from nautilus_trader.trading import Strategy
 
 from engine import boundary, delisting, live_observation, live_refused, live_settlement, protection
+from engine.faults import gates
 from engine.live_comparison import compare, disputed, settle_stale
 from engine.live_errors import LiveRefusal as Refusal
 from engine.config import symbol_of
@@ -66,10 +67,8 @@ HELD_SECONDS = 600  # entries held closed this long by a failing check is a noti
 # Reasons a check can clear; any other reason holds entries closed until the run ends.
 LATE = "persistence_late"  # the native cache has not confirmed a write in time (Session.persistence_late)
 AWAITED = "first_data"  # a contract that trades has not delivered its first data since the start (live_bars.first_data)
-RECOVERABLE = frozenset({"disconnected", "unverified", LATE, AWAITED})
-# Reasons a check cannot clear for which an entry is denied natively and the run goes on (the user, 2026-11-13): a
-# missing bar, and the contract not TRADING at Binance, which reopens once it trades again and a check passes.
-DENIABLE = frozenset({"bars_missing", "contract_status"})
+RECOVERABLE = gates("waits")
+DENIABLE = gates("denied")
 # When a held run renews: entries stay closed for about 40 s after it, and a slow reconnect has until the minute's close.
 RENEW_HOLDING_MINUTES, RENEW_HOLDING_SECONDS = range(10, 50), range(20, 26)
 MARKET_ENDPOINT = "binance-futures-market-streams"  # Nautilus's name of the klines' and marks' connections, "-1" and on after the first
