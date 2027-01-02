@@ -1,9 +1,16 @@
-"""Native consumers accept complete long position cells in fresh runtime processes."""
+"""Native consumers accept complete long position cells in fresh runtime processes, and an order's state rebuilt from its
+events is the native order's."""
 
+import random
 import subprocess
 import sys
 import unittest
 from pathlib import Path
+
+from nautilus_trader import model
+from nautilus_trader.core import UUID4
+
+from engine.native_csv import Replayed
 
 
 # These consumers normally run in different containers. In-process tests can hide a default
@@ -95,3 +102,54 @@ class NativeCsvTests(unittest.TestCase):
                 found = subprocess.run([sys.executable, "-c", PROBE, mode], capture_output=True, text=True,
                                        cwd=Path(__file__).resolve().parents[2], timeout=30)
                 self.assertEqual(found.returncode, 0, found.stdout + found.stderr)
+
+
+class ReplayedOrderTests(unittest.TestCase):
+    """engine.native_csv.Replayed against the native order itself, both given the same events."""
+
+    def test_every_state_is_the_native_orders(self):
+        trader, strategy, contract, identity, venue, account = (
+            model.TraderId("T-1"), model.StrategyId("S-1"), model.InstrumentId.from_str("BTCUSDT-PERP.BINANCE"),
+            model.ClientOrderId("O-1"), model.VenueOrderId("1"), model.AccountId("BINANCE-1"))
+        named, late = (trader, strategy, contract, identity), (False, venue, account)
+        quantity, price, usdt = model.Quantity.from_str, model.Price.from_str, model.Currency.from_str("USDT")
+        make = {
+            "OrderAccepted": lambda at, _: model.OrderAccepted(*named, venue, account, UUID4(), at, at, False),
+            "OrderTriggered": lambda at, _: model.OrderTriggered(*named, UUID4(), at, at, *late),
+            "OrderPendingUpdate": lambda at, _: model.OrderPendingUpdate(*named, account, UUID4(), at, at, False, venue),
+            "OrderPendingCancel": lambda at, _: model.OrderPendingCancel(*named, account, UUID4(), at, at, False, venue),
+            "OrderModifyRejected": lambda at, _: model.OrderModifyRejected(*named, "r", UUID4(), at, at, *late),
+            "OrderCancelRejected": lambda at, _: model.OrderCancelRejected(*named, "r", UUID4(), at, at, *late),
+            "OrderUpdated": lambda at, size: model.OrderUpdated(*named, quantity(size), UUID4(), at, at, *late),
+            "OrderFilled": lambda at, size: model.OrderFilled(
+                *named, venue, account, model.TradeId(str(at)), model.OrderSide.SELL, model.OrderType.STOP_MARKET, quantity(size),
+                price("90"), usdt, model.LiquiditySide.TAKER, UUID4(), at, at, False, model.PositionId("P")),
+            "OrderCanceled": lambda at, _: model.OrderCanceled(*named, UUID4(), at, at, *late),
+            "OrderExpired": lambda at, _: model.OrderExpired(*named, UUID4(), at, at, *late),
+            "OrderRejected": lambda at, _: model.OrderRejected(*named, account, "r", UUID4(), at, at, False)}
+        reached = set()
+        for seed in range(400):
+            chosen = random.Random(seed)
+            native = model.StopMarketOrder(
+                trader_id=trader, strategy_id=strategy, instrument_id=contract, client_order_id=identity, order_side=model.OrderSide.SELL,
+                quantity=quantity("3"), time_in_force=model.TimeInForce.GTC, reduce_only=True, quote_quantity=False, init_id=UUID4(),
+                ts_init=0, trigger_price=price("90"), trigger_type=model.TriggerType.LAST_PRICE)
+            native.apply(model.OrderSubmitted(*named, account, UUID4(), 1, 1))
+            replayed, path = Replayed({"type": "OrderInitialized", "client_order_id": "O-1", "strategy_id": "S-1", "instrument_id": "I", "order_side": "SELL",
+                                 "order_type": "STOP_MARKET", "quantity": "3", "reduce_only": True}), ["OrderSubmitted"]
+            replayed.apply({"type": "OrderSubmitted"})
+            for at in range(2, 16):
+                kind, size = chosen.choice(list(make)), chosen.choice("123")
+                try:
+                    native.apply(make[kind](at, size))
+                except (ValueError, RuntimeError):
+                    continue  # no native history holds it
+                path.append(f"{kind} {size}")
+                replayed.apply({"type": kind, "order_side": "SELL", "last_qty": size, "quantity": size if kind == "OrderUpdated" else None})
+                status = {"OrderPendingUpdate": "PENDING_UPDATE", "OrderPendingCancel": "PENDING_CANCEL", None: replayed.status}[replayed.pending]
+                self.assertEqual((status, replayed.quantity, replayed.filled),
+                                 (native.status.name, native.quantity.as_decimal(), native.filled_qty.as_decimal()), path)
+                reached.add((path[-2].split()[0], kind))
+        for late_fill in ("OrderCanceled", "OrderExpired", "OrderPendingCancel"):  # the walks reach what they are for
+            self.assertIn((late_fill, "OrderFilled"), reached)
+        self.assertIn(("OrderPendingCancel", "OrderPendingCancel"), reached)

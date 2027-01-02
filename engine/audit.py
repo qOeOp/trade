@@ -29,21 +29,15 @@ import pandas as pd
 from engine import audit_prices, protection as stop_coverage
 from engine.config import MARK_CARRY_MAX_MINUTES, MINUTE_NS, Refusal, parse_window
 from engine.load import LIFECYCLE_COUNTS, entry_windows, lifecycle_events, run_end, strategy_id, trading_end
-from engine.native_csv import dict_reader, refusal_reasons
+from engine.native_csv import (ENDING_EVENTS, PENDING_EVENTS, TERMINAL, EventPayloadInvalid, Replayed, decimal as _decimal, dict_reader,
+                               quantity as _quantity, refusal_reasons)
 
 
 ORDER_EVENTS = "order_events.jsonl.gz"
 REPORTS = ("summary.json", "orders.csv", "fills.csv", "positions.csv", "account.csv", "returns_series.csv",
            ORDER_EVENTS)
 COVERAGE = "input-coverage.json"  # the coverage receipt, in the report directory's parent
-TERMINAL = {"FILLED", "CANCELED", "EXPIRED", "DENIED", "REJECTED"}
 OPEN = {"ACCEPTED", "PARTIALLY_FILLED", "SUBMITTED", "PENDING_UPDATE"}
-ENDING_EVENTS = {"OrderCanceled": "CANCELED", "OrderExpired": "EXPIRED",
-                 "OrderDenied": "DENIED", "OrderRejected": "REJECTED"}
-# Native status after an order event (engine.uncovered_intervals); a pending request remembers the status it returns to.
-STATUS_EVENTS = {"OrderSubmitted": "SUBMITTED", "OrderAccepted": "ACCEPTED", "OrderTriggered": "TRIGGERED",
-                 "OrderEmulated": "EMULATED", "OrderReleased": "RELEASED"}
-PENDING_EVENTS = {"OrderPendingUpdate": "PENDING_UPDATE", "OrderPendingCancel": "PENDING_CANCEL"}
 PASSIVE_EVENTS = {"OrderSubmitted", "OrderEmulated", "OrderReleased", "OrderTriggered", "OrderPendingUpdate",
                   "OrderPendingCancel", "OrderModifyRejected", "OrderCancelRejected"}
 
@@ -123,10 +117,6 @@ def _sha(path: Path) -> str:
         return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
-def _decimal(value) -> Decimal:
-    return Decimal(str(value))
-
-
 def _rows(run: Path, name: str) -> list[dict]:
     with (run / f"{name}.csv").open(newline="") as stream:
         return list(dict_reader(stream))
@@ -146,13 +136,6 @@ def _money(value: str) -> Decimal:
     result = _decimal(amount)
     if not result.is_finite():
         raise ValueError("native report money is not finite")
-    return result
-
-
-def _quantity(value: str) -> Decimal:
-    result = _decimal(value)
-    if not result.is_finite() or result < 0:
-        raise ValueError("native report quantity is negative or not finite")
     return result
 
 
@@ -341,21 +324,6 @@ def event_report_findings(events: list[dict], orders: list[dict], fills: list[di
     return findings
 
 
-class EventPayloadInvalid(ValueError):
-    """EVENT_PAYLOAD_INVALID: the order event history cannot be replayed (an unknown event type, a non-positive quantity,
-    an invalid side or an order without its initialization); engine.protection records it as REPORT_PAYLOAD_INVALID."""
-
-    def __init__(self, detail: str):
-        super().__init__(f"EVENT_PAYLOAD_INVALID: {detail}")
-
-
-def _positive(value: str, what: str) -> Decimal:
-    quantity = _quantity(value)
-    if quantity <= 0:
-        raise EventPayloadInvalid(f"{what} {value} is not positive")
-    return quantity
-
-
 def uncovered_intervals(events: list[dict], end_ns: int, bar_delay_ns: int = 0, delisted: dict | None = None) -> list[dict]:
     """engine.uncovered_intervals: intervals longer than one bar (and `bar_delay_ns` while a stop closes the side, as Gaps)
     in which a strategy's positions on one side of a contract exceed the working reduce-only stops that close that side.
@@ -377,7 +345,8 @@ def uncovered_intervals(events: list[dict], end_ns: int, bar_delay_ns: int = 0, 
     resting: defaultdict[tuple[str, str], dict[str, int]] = defaultdict(dict)  # contract -> its stops that may yet fill
     previous_stops: defaultdict[Side, set[str]] = defaultdict(set)
     uncovered: dict[Side, dict] = {}
-    orders: dict[str, dict] = {}
+    orders: dict[str, Replayed] = {}
+    numbers: dict[str, int] = {}  # order -> its place among the orders
     intervals: list[dict] = []
 
     def close(scope, end, open_at_end=False):
@@ -394,50 +363,23 @@ def uncovered_intervals(events: list[dict], end_ns: int, bar_delay_ns: int = 0, 
         moves: defaultdict[str, list] = defaultdict(list)  # position ID -> its fills now: (scope, bought, order)
         for event in timeline[timestamp]:
             kind, identity = event["type"], event["client_order_id"]
-            if kind == "OrderInitialized":
-                if event["order_side"] not in ("BUY", "SELL"):
-                    raise EventPayloadInvalid(f"{identity} has side {event['order_side']!r}")
-                orders[identity] = {"scope": (event["strategy_id"], event["instrument_id"]),
-                                    "side": event["order_side"], "type": event["order_type"],
-                                    "reduce_only": event["reduce_only"] is True,
-                                    "quantity": _positive(event["quantity"], f"{identity} quantity"),
-                                    "filled": Decimal(0), "status": "INITIALIZED", "previous": None,
-                                    "number": orders[identity]["number"] if identity in orders else len(orders)}
-            if identity not in orders:
-                raise EventPayloadInvalid(f"{identity} has a {kind} before its initialization")
+            if kind == "OrderInitialized" or identity not in orders:
+                orders[identity], numbers[identity] = Replayed(event), numbers.get(identity, len(numbers))
+            else:
+                orders[identity].apply(event)
             order = orders[identity]
-            touched.update((*order["scope"], side) for side in ("LONG", "SHORT"))
-            if kind in STATUS_EVENTS:
-                order["status"] = STATUS_EVENTS[kind]
-            elif kind in PENDING_EVENTS:
-                order["previous"], order["status"] = order["status"], PENDING_EVENTS[kind]
-            elif kind in ("OrderModifyRejected", "OrderCancelRejected") and order["previous"] is not None:
-                order["status"], order["previous"] = order["previous"], None
-            elif kind == "OrderUpdated":
-                if event.get("quantity") is not None:
-                    order["quantity"] = _positive(event["quantity"], f"{identity} quantity")
-                if order["status"] == "PENDING_UPDATE" and order["previous"] is not None:
-                    order["status"], order["previous"] = order["previous"], None
-            elif kind == "OrderFilled":
-                if event["order_side"] not in ("BUY", "SELL"):
-                    raise EventPayloadInvalid(f"a fill of {identity} has side {event['order_side']!r}")
+            touched.update((*order.scope, side) for side in ("LONG", "SHORT"))
+            stop = order.reduce_only and order.type in stop_coverage.STOP_TYPES
+            if kind == "OrderFilled":
                 position_id = event.get("position_id")
                 if not position_id:
                     raise EventPayloadInvalid(f"a fill of {identity} names no position")
-                quantity = _positive(event["last_qty"], f"a fill of {identity}")
-                order["filled"] += quantity
-                if order["reduce_only"] and order["type"] in stop_coverage.STOP_TYPES:
+                if stop:
                     stopped.append([position_id])
-                order["status"] = "FILLED" if order["filled"] >= order["quantity"] else "PARTIALLY_FILLED"
-                moves[position_id].append((order["scope"], quantity if event["order_side"] == "BUY" else -quantity, identity))
-            elif kind in ENDING_EVENTS:
-                order["status"] = ENDING_EVENTS[kind]
-            elif kind not in PASSIVE_EVENTS | {"OrderInitialized"}:
-                raise EventPayloadInvalid(f"unknown native order event type {kind}")
-            resting[order["scope"]].pop(identity, None)
-            if (order["reduce_only"] and order["type"] in stop_coverage.STOP_TYPES
-                    and order["status"] in ("ACCEPTED", *stop_coverage.TRIGGERED) and order["quantity"] - order["filled"] > 0):
-                resting[order["scope"]][identity] = order["number"]
+                moves[position_id].append((order.scope, _quantity(event["last_qty"]) * (1 if event["order_side"] == "BUY" else -1), identity))
+            resting[order.scope].pop(identity, None)
+            if stop and not order.pending and order.status in ("ACCEPTED", *stop_coverage.TRIGGERED) and order.leaves > 0:
+                resting[order.scope][identity] = numbers[identity]
         for position_id, fills in sorted(moves.items()):
             bought = sum((fill[1] for fill in fills), Decimal(0))
             if held_by[position_id] == 0:  # flat before this nanosecond: its net fill gives its side
@@ -451,8 +393,7 @@ def uncovered_intervals(events: list[dict], end_ns: int, bar_delay_ns: int = 0, 
         for scope in sorted(touched):
             open_ids = sorted(open_on[scope])
             held = sum((held_by[found] for found in open_ids), Decimal(0)) * (1 if scope[2] == "LONG" else -1)
-            closing = {identity: stop_coverage.Order(order["side"], order["type"], order["reduce_only"], order["status"],
-                                                     order["quantity"] - order["filled"])
+            closing = {identity: stop_coverage.Order(order.side, order.type, order.reduce_only, order.status, order.leaves)
                        for identity in sorted(resting[scope[:2]], key=resting[scope[:2]].__getitem__) if (order := orders[identity])}
             stops = {found: covering for found, stop in closing.items() if (covering := stop_coverage.stop_quantity(held, [stop]))}
             covered = sum(stops.values(), Decimal(0))

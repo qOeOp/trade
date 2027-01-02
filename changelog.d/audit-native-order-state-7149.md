@@ -1,0 +1,1 @@
+- Fixed — The audit of a replay or a Paper run reads each order's state from its events as Nautilus does: a stop whose cancel was refused protects again also when the request came before its acceptance or twice, or was answered by an update (a false `UNPROTECTED_POSITION`), and a fill after a stop ended or was asked to go no longer hides the time without one (#7149).
