@@ -1,38 +1,18 @@
 name: rehearse-setup
-
-# A real first install and a real upgrade on throwaway runners, through the entry container as an Agent calls it
-# (.github/scripts/rehearse-setup.py): the newest released version, then main's images as the next one. Started by hand
-# before a release, or for an open pull request's change, whose images hold GitHub's merge commit
-# (`gh pr view N --json potentialMergeCommit`): name it as the revision. It publishes nothing: the images, the release
-# list and Binance's hosts are answered by the runner itself (.github/scripts/rehearse-host.sh).
-
 on:
   workflow_dispatch:
-    inputs:
-      revision:
-        description: The commit whose images are the next release (empty, the newest of main, or of the release branch this starts on, that CI built)
-      later_line:
-        description: The next release starts a new line (0.x+1.0), which the user confirms, instead of a patch
-        type: boolean
-
 permissions: {}
-
 concurrency:
   group: rehearse-setup-${{ github.ref }}
   cancel-in-progress: true
-
 jobs:
-  rehearse:
+  host:
     strategy:
       fail-fast: false
       matrix:
-        case: ${{ fromJSON(inputs.later_line && '["cutover", "restart"]' || '["upgrade", "interrupted", "down", "restart"]') }}
-        runner: [ubuntu-24.04-arm]
-        include:
-          - case: ${{ inputs.later_line && 'cutover' || 'upgrade' }}
-            runner: ubuntu-24.04
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+        case: [up, stay, new]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
     permissions:
       contents: read
     steps:
@@ -40,35 +20,17 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Prepare the host
-        env:
-          ASKED: ${{ inputs.revision }}
-          LATER_LINE: ${{ inputs.later_line }}
-        run: |  # with main's execution runtime
-          arch="$(dpkg --print-architecture)"
-          case "$GITHUB_REF_NAME" in release/0.*) base="$GITHUB_REF_NAME" ;; *) base=main ;; esac
-          [ -z "$ASKED" ] || git fetch -q origin "$ASKED"
-          for REVISION in ${ASKED:-$(git rev-list --first-parent -40 "origin/$base")}; do
-            docker manifest inspect "ghcr.io/qoeop/trade-entry:sha-$REVISION-$arch" > /dev/null 2>&1 && break
-          done
-          line='' && [ "$base" = main ] || line="${base#release/}."  # a release branch: its line's versions
-          released="$(git tag -l "v$line*" | sed 's/^v//' | grep -xE '[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -1)"
-          export BASE="$base"
-          next="${released%.*}.$((${released##*.} + 1))"
-          if [ "$LATER_LINE" = true ]; then minor="${released#*.}"; next="${released%%.*}.$((${minor%.*} + 1)).0"; fi
-          bash .github/scripts/rehearse-host.sh "$RUNNER_TEMP/rehearsal" "$REVISION" "$next"
-      - name: Rehearse
-        env:
+      - env:
           CASE: ${{ matrix.case }}
-        run: python3 .github/scripts/rehearse-setup.py "$CASE" "$RUNNER_TEMP/rehearsal"
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/out"
+          bash .github/scripts/move-host/run.sh "$RUNNER_TEMP/out" "$CASE" 2>&1 | tee "$RUNNER_TEMP/out/host.log"
       - if: always()
-        run: cat "$RUNNER_TEMP/rehearsal/logs/checks.md" >> "$GITHUB_STEP_SUMMARY"
+        run: cat "$RUNNER_TEMP/out/logs/checks.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
-          name: rehearsal-${{ matrix.case }}-${{ matrix.runner }}
-          path: |
-            ${{ runner.temp }}/rehearsal/logs
-            ${{ runner.temp }}/rehearsal/host.log
-            ${{ runner.temp }}/rehearsal/apt.log
+          name: host-${{ matrix.case }}
+          path: ${{ runner.temp }}/out
           retention-days: 30

@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /usr/bin/git -c url.file:///channel.git.insteadOf=https://github.com/qOeOp/trade.git -c protocol.file.allow=always -c safe.directory=\* "$@"

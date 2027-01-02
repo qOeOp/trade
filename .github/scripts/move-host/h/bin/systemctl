@@ -1,0 +1,2 @@
+#!/bin/sh
+echo "systemctl $*" >> /tmp/systemctl.log; exit 0

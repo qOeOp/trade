@@ -1,0 +1,11 @@
+#!/usr/bin/python3
+# admit VERSION [withdrawn]: append a record to the channel, as release-ready does
+import json, subprocess, sys
+v = sys.argv[1]; r = json.load(open("/host/versions.json"))[v]
+rec = {"revision": r["revision"], **{k: None if len(sys.argv) > 2 else r[k] for k in ("image", "service", "runtime")}}
+g = ["/usr/bin/git", "-c", "safe.directory=*", "-c", "user.name=t", "-c", "user.email=t@t", "--git-dir", "/channel.git"]
+run = lambda *a, i=None: subprocess.run([*g, *a], input=i, text=True, capture_output=True, check=True).stdout.strip()
+t = run("mktree", i=f"100644 blob {run('hash-object', '-w', '--stdin', i=json.dumps(rec))}\trelease.json\n")
+p = subprocess.run([*g, "rev-parse", "-q", "--verify", "deploy-ready"], text=True, capture_output=True).stdout.split()
+run("update-ref", "refs/heads/deploy-ready", run("commit-tree", t, "-m", v, *(["-p", *p] if p else [])))
+print("admitted" if len(sys.argv) < 3 else "withdrawn", v, r["revision"][:12])
