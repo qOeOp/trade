@@ -78,13 +78,13 @@ function Register({ onDone, onBack, close }: { onDone: () => void; onBack: (() =
   if (!proposed) return (
     <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); void run(async () => { setProposed(await proposeMachine({ name: name.trim(), host: host.trim(), port: Number(port) })); }); }}>
       <TextField label="Name" hint="Yours to choose: lower-case letters, digits and hyphens. Runs and requests name the machine by it." value={name} onValue={setName} placeholder="tokyo" maxLength={32} spellCheck={false} autoCapitalize="none" autoFocus />
-      <div className="grid grid-cols-[1fr_80px] gap-3">
+      <div className="grid grid-cols-[minmax(0,1fr)_80px] gap-3">
         <TextField label="Address" value={host} onValue={setHost} placeholder="203.0.113.7" spellCheck={false} autoCapitalize="none" />
         <TextField label="SSH port" value={port} onValue={setPort} inputMode="numeric" />
       </div>
       <p className="text-small text-fg-faint">The host needs its execution service installed first (deploy/remote/README.md).</p>
       {refused && <Refusal refused={refused} />}
-      <Actions close={close} before={onBack && <FormButton disabled={busy} onClick={onBack}>Back</FormButton>}><FormButton primary type="submit" disabled={busy || !name.trim() || !host.trim() || !/^\d{1,5}$/.test(port)}>{busy ? "Reading its key…" : "Next"}</FormButton></Actions>
+      <Actions close={close} before={onBack && <FormButton disabled={busy} onClick={onBack}>Back</FormButton>}><FormButton primary type="submit" disabled={busy || !name.trim() || !host.trim() || !/^\d{1,5}$/.test(port)}>{busy ? "Reading…" : "Next"}</FormButton></Actions>
     </form>
   );
   return (
