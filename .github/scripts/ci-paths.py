@@ -2,11 +2,12 @@
 
 The patterns are the calling workflow's own `on.push.paths` (CI_WORKFLOW, `github.workflow_ref`), so a component
 runs on a pull request whenever its push run on main would: release-ready.cjs reads "no push run" as "nothing to
-release". A workflow whose push is not filtered names its patterns instead (CI_PATHS).
+release". A workflow whose push is not filtered names its patterns instead (CI_PATHS), and they select
+on a push too, from the commit the branch was at before it; a push without one its commit descends from runs everything.
 
 A pull request also selects the workflow when it changes a repository module that a test module imports (directly or
-through other repository modules) which quality skips because this workflow runs it (run-tests.py SKIPPED_ELSEWHERE):
-those imports are host code the test reads, not image inputs, so the push paths leave them out (#5296).
+through other repository modules) which quality skips because this workflow runs it (run-tests.py SKIPPED_ELSEWHERE,
+and for runtime-image the Live loopback modules that use tests.live_loopback.harness.needs_redis): those imports are host code the test reads, not image inputs, so the push paths leave them out (#5296).
 """
 
 import ast
@@ -95,22 +96,34 @@ def imported_files(root: Path, module: str) -> set[str]:
     return {file.relative_to(root).as_posix() for file in found}
 
 
+def needs_redis(source: str) -> bool:
+    """Whether a Live loopback module marks a test that runtime-image runs (tests/live_loopback/harness.py)."""
+    return any(isinstance(node, ast.alias) and node.name == "needs_redis" for node in ast.walk(ast.parse(source)))
+
+
 def test_imports(root: Path, workflow_path: str) -> list[str]:
     """The files that the test modules quality leaves to `workflow_path` import, as literal pathspecs."""
     named = Path(workflow_path).name
     skipped = skipped_elsewhere((root / ".github/scripts/run-tests.py").read_text(encoding="utf-8"))
+    modules = [module for module, where in skipped.items() if where.split()[0] == named]
+    if named == "runtime-image.yml":
+        modules += [f"tests.live_loopback.{file.stem}" for file in (root / "tests/live_loopback").glob("test*.py")
+                    if needs_redis(file.read_text(encoding="utf-8"))]
     files = set()
-    for module, where in skipped.items():
-        if where.split()[0] == named:
-            files |= imported_files(root, module)
+    for module in modules:
+        files |= imported_files(root, module)
     return sorted(files)
+
+
+def descends(base: str) -> bool:
+    """Whether HEAD descends from `base`; no for a new branch's all-zero base."""
+    return subprocess.run(["git", "merge-base", "--is-ancestor", base, "HEAD"], check=False, capture_output=True).returncode == 0
 
 
 def main() -> None:
     changed = True
-    if os.environ["CI_EVENT_NAME"] == "pull_request":
-        base = os.environ["CI_BASE_SHA"]
-        named = os.environ.get("CI_PATHS", "")
+    event, base, named = os.environ["CI_EVENT_NAME"], os.environ["CI_BASE_SHA"], os.environ.get("CI_PATHS", "")
+    if event == "pull_request" or event == "push" and named and descends(base):
         if named:
             paths = named.splitlines()
         else:

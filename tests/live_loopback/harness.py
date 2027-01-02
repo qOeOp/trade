@@ -47,10 +47,29 @@ MEMORY_CACHE = not Path("/opt/trade/redis/redis-server").exists()
 
 def needs_redis(test):
     """Marks a test, or a class of tests, whose later start reloads the native cache, or that needs it in Redis. The runtime image's check
-    (.github/scripts/check-native-runtime.py) runs the discovered ones (`test*.py`), selected by this mark; the opt-in
-    compositions.py carries it too but is run only by hand."""
+    (.github/scripts/check-native-runtime.py) runs the discovered ones (`test_ids`), and the quality check's run-tests.py
+    the others; the opt-in compositions.py carries it too but is run only by hand."""
     test.needs_redis = True
     return unittest.skipIf(MEMORY_CACHE, "a start again needs the runtime image's Redis")(test)
+
+
+def test_ids(*, redis: bool) -> list[str]:
+    """The tests of this package's `test*.py` that need Redis (`needs_redis`), or those that do not."""
+    found = []
+
+    def read(suite: unittest.TestSuite) -> None:
+        for test in suite:
+            if isinstance(test, unittest.TestSuite):
+                read(test)
+                continue
+            method = getattr(type(test), test._testMethodName, None)
+            if method is None:  # a module that does not import
+                test.debug()
+            if (getattr(test, "needs_redis", False) or getattr(method, "needs_redis", False)) == redis:
+                found.append(test.id())
+
+    read(unittest.defaultTestLoader.discover(str(Path(__file__).parent), top_level_dir=str(ROOT)))
+    return found
 
 
 class Loopback:

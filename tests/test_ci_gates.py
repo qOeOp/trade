@@ -18,6 +18,7 @@ import unittest
 import unittest.mock
 
 from tests.helpers import RepositoryCase, load_script, tempdir
+from tests.live_loopback.harness import test_ids
 
 ROOT = Path(__file__).resolve().parents[1]
 SELECTOR = ROOT / ".github/scripts/ci-paths.py"
@@ -154,6 +155,16 @@ class CiPathsTests(RepositoryCase):
         for event in ("push", "workflow_dispatch"):
             self.assertEqual(self.select("", base="", event=event), (0, "changed=true\n"))
 
+    def test_a_push_inside_the_left_out_trees_alone_skips_the_tests(self):
+        self.commit_files("docs/plans/note.md")
+        self.assertEqual(self.select(TESTED, event="push"), (0, "changed=false\n"))
+        unrelated = self.git("commit-tree", "HEAD^{tree}", "-m", "no ancestor")
+        for base in ("", "0" * 40, unrelated):
+            with self.subTest(base=base):
+                self.assertEqual(self.select(TESTED, base=base, event="push"), (0, "changed=true\n"))
+        self.commit_files("engine/run.py", "docs/more.md")
+        self.assertEqual(self.select(TESTED, event="push"), (0, "changed=true\n"))
+
 
 class ConflictMarkerTests(RepositoryCase):
     def test_markers_are_found_and_a_lone_divider_outside_a_block_is_not(self):
@@ -257,6 +268,7 @@ class WorkflowWiringTests(unittest.TestCase):
                 self.assertIn(Path(where.split()[0]).stem, PUSH_FILTERED)
                 self.assertTrue((ROOT / ".github/workflows" / where.split()[0]).is_file())
         files = module.test_imports(ROOT, ".github/workflows/runtime-image.yml")
+        self.assertLessEqual({name.rsplit(".", 2)[0].replace(".", "/") + ".py" for name in test_ids(redis=True)}, set(files))
         self.assertTrue({"live/compare.py", "crosscheck/comparison.py", "tests/live_loopback/harness.py"} <= set(files))
 
     def test_a_push_filtered_workflow_selects_with_its_own_push_paths(self):
