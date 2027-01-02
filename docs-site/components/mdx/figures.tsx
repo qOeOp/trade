@@ -194,7 +194,7 @@ export function ServiceAccess({ children }: { children?: ReactNode }) {
         <ServiceLegend at={278} gap={[0, 46, 104, 208, 264]} y={278} />
       </Drawing>
       <Drawing w={340} h={262} label={label} on="narrow">
-        <ServiceGrid left={98} step={49} first={124} top={22} row={32} boxed={false} />
+        <ServiceGrid left={104} step={48} first={128} top={22} row={32} boxed={false} />
         <ServiceLegend at={8} gap={[0, 42, 98, 200, 254]} y={250} />
       </Drawing>
     </Figure>
@@ -204,52 +204,55 @@ export function ServiceAccess({ children }: { children?: ReactNode }) {
 /** The ledger's tables; an arrow runs from a table to the one it refers to. */
 export function LedgerTables({ children }: { children?: ReactNode }) {
   const wide = 184;
+  const drawing = (
+    <Drawing w={800} h={364} label="研究账本各表的引用：run 指向 trial，trial 指向登记的网格点，网格点指向登记、候选和源码审查，登记与判断指向研究路线">
+      <Box x={0} y={10} w={150} label="line_close" />
+      <Box x={186} y={10} w={wide} label="research_line" />
+      <Box x={430} y={10} w={150} label="judgment" />
+      <Box x={626} y={10} w={174} h={42} label="judgment_subject" sub="另指候选、试验或登记" />
+      <Box x={0} y={92} w={150} label="candidate" />
+      <Box x={186} y={92} w={wide} label="research_registration" />
+      <Box x={0} y={174} w={150} label="source_review" />
+      <Box x={186} y={174} w={wide} label="registration_grid_point" />
+      <Box x={450} y={174} w={130} label="trial" />
+      <Box x={670} y={174} w={130} label="run" />
+      <Box x={420} y={258} w={130} label="trial_instrument" />
+      <Box x={420} y={294} w={130} label="trial_capture" />
+      <Box x={420} y={330} w={130} label="evidence_bundle" />
+      <Box x={236} y={294} w={134} label="trial_file" />
+      <Box x={236} y={330} w={134} label="evidence" />
+      <Box x={36} y={330} w={150} label="evidence_content" />
+      <Box x={690} y={258} w={110} label="run_return" />
+      <Box x={690} y={294} w={110} label="run_cycle" />
+      <Edge d="M150 20" x={184} y={20} to="r" />
+      <Edge d="M186 32H168V100" x={152} y={100} to="l" />
+      <Edge d="M430 25" x={372} y={25} to="l" />
+      <Edge d="M626 25" x={582} y={25} to="l" />
+      <Edge d="M278 92" x={278} y={42} to="u" />
+      <Edge d="M278 174" x={278} y={124} to="u" />
+      <Edge d="M186 183H168V114" x={152} y={114} to="l" />
+      <Edge d="M186 196" x={152} y={196} to="l" />
+      <Edge d="M450 189" x={372} y={189} to="l" />
+      <Note x={411} y={182}>研究试验</Note>
+      <Edge d="M370 107H515" x={515} y={172} to="d" />
+      <Note x={442} y={101}>对照</Note>
+      <Edge d="M670 189" x={582} y={189} to="l" />
+      <Edge d="M75 204V230H470" x={470} y={206} to="u" />
+      <Note x={278} y={244}>审查读的是预检试验</Note>
+      <path className="edge" d="M550 273H566M550 309H566" />
+      <Edge d="M550 345H566" x={566} y={206} to="u" />
+      <path className="edge" d="M690 273H680" />
+      <Edge d="M690 309H680" x={680} y={206} to="u" />
+      <Edge d="M370 309" x={418} y={309} to="r" />
+      <Edge d="M370 345" x={418} y={345} to="r" />
+      <Edge d="M236 345" x={188} y={345} to="l" />
+    </Drawing>
+  );
   return (
     <Figure caption={children}>
-      <div className="scroll" tabIndex={0} role="group" aria-label="研究账本各表的引用，可左右滚动">
-        <Drawing w={800} h={364} label="研究账本各表的引用：run 指向 trial，trial 指向登记的网格点，网格点指向登记、候选和源码审查，登记与判断指向研究路线">
-          <Box x={0} y={10} w={150} label="line_close" />
-          <Box x={186} y={10} w={wide} label="research_line" />
-          <Box x={430} y={10} w={150} label="judgment" />
-          <Box x={626} y={10} w={174} h={42} label="judgment_subject" sub="另指候选、试验或登记" />
-          <Box x={0} y={92} w={150} label="candidate" />
-          <Box x={186} y={92} w={wide} label="research_registration" />
-          <Box x={0} y={174} w={150} label="source_review" />
-          <Box x={186} y={174} w={wide} label="registration_grid_point" />
-          <Box x={450} y={174} w={130} label="trial" />
-          <Box x={670} y={174} w={130} label="run" />
-          <Box x={420} y={258} w={130} label="trial_instrument" />
-          <Box x={420} y={294} w={130} label="trial_capture" />
-          <Box x={420} y={330} w={130} label="evidence_bundle" />
-          <Box x={236} y={294} w={134} label="trial_file" />
-          <Box x={236} y={330} w={134} label="evidence" />
-          <Box x={36} y={330} w={150} label="evidence_content" />
-          <Box x={690} y={258} w={110} label="run_return" />
-          <Box x={690} y={294} w={110} label="run_cycle" />
-          <Edge d="M150 20" x={184} y={20} to="r" />
-          <Edge d="M186 32H168V100" x={152} y={100} to="l" />
-          <Edge d="M430 25" x={372} y={25} to="l" />
-          <Edge d="M626 25" x={582} y={25} to="l" />
-          <Edge d="M278 92" x={278} y={42} to="u" />
-          <Edge d="M278 174" x={278} y={124} to="u" />
-          <Edge d="M186 183H168V114" x={152} y={114} to="l" />
-          <Edge d="M186 196" x={152} y={196} to="l" />
-          <Edge d="M450 189" x={372} y={189} to="l" />
-          <Note x={411} y={182}>研究试验</Note>
-          <Edge d="M370 107H515" x={515} y={172} to="d" />
-          <Note x={442} y={101}>对照</Note>
-          <Edge d="M670 189" x={582} y={189} to="l" />
-          <Edge d="M75 204V230H470" x={470} y={206} to="u" />
-          <Note x={278} y={244}>审查读的是预检试验</Note>
-          <path className="edge" d="M550 273H566M550 309H566" />
-          <Edge d="M550 345H566" x={566} y={206} to="u" />
-          <path className="edge" d="M690 273H680" />
-          <Edge d="M690 309H680" x={680} y={206} to="u" />
-          <Edge d="M370 309" x={418} y={309} to="r" />
-          <Edge d="M370 345" x={418} y={345} to="r" />
-          <Edge d="M236 345" x={188} y={345} to="l" />
-        </Drawing>
-      </div>
+      <div className="wide">{drawing}</div>
+      {/* only the narrow column scrolls, so only there is it a tab stop */}
+      <div className="narrow scroll" tabIndex={0} role="group" aria-label="研究账本各表的引用，可左右滚动">{drawing}</div>
     </Figure>
   );
 }
