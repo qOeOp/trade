@@ -68,9 +68,8 @@ def _within(closes: Sequence[int], since: int, until: int) -> Sequence[int]:
 
 def _gated(group: Mapping, gate: Mapping) -> bool:
     """An entry gate, Live's (engine.live_connection) or Paper's (engine.paper_terms), changed this group: its run entry was sent after a hold, withdrawn
-    or denied at a closed gate, decided as the replay's and filled otherwise, or the replay alone decided an entry Live
-    refused after holding it or Paper did not send (gate: {released, withdrawn, denied: run client order IDs; refused: the
-    decision times of those entries; unsent: (instrument ID, decision time) of Paper's; withheld: client
+    or denied at a closed gate, decided as the replay's and filled otherwise, or the replay alone decided an entry Paper
+    did not send (gate: {released, withdrawn, denied: run client order IDs; unsent: (instrument ID, decision time) of Paper's; withheld: client
     order IDs of the entries Paper ended unsent for the contract's halt, scheduled delisting or pool, which it may have
     decided alone; missing: those of the entries it ended unsent while a longer kline had not come (engine.paper_klines); klines: the stamps of all that had
     not). Of the last only what not sending it explains, or waiting for a kline first: the replay decided within a minute from
@@ -92,8 +91,8 @@ def _gated(group: Mapping, gate: Mapping) -> bool:
         return entry["stage"] == "fill" or entry["class"] == "run_only" and entry["run"]["order"] in gate.get("withheld", ())
     return group["class"] == "replay_only" and any(
         abs(decided - row["replay"]["init_ns"]) <= ON_TIME_NS
-        for row in group["orders"] if row["replay"] for decided in (
-            *gate.get("refused", ()), *(at for instrument, at in gate.get("unsent", ()) if instrument == group["instrument"])))
+        for row in group["orders"] if row["replay"]
+        for instrument, decided in gate.get("unsent", ()) if instrument == group["instrument"])
 
 
 def _settled(group: Mapping, delisted: Mapping[str, int]) -> bool:

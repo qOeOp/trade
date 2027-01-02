@@ -416,8 +416,24 @@ class Compare(unittest.TestCase):
                   {"event": "entry_denied", "client_order_id": "O-6", "reasons": ["bars_missing"]},
                   {"event": "entry_held", "client_order_id": "O-1"}, {"event": "entry_held", "client_order_id": "O-4"},
                   {"event": "entry_held", "client_order_id": "O-7"}]  # its source cancelled it while it was held
-        self.assertEqual(compare.gate(events), {"released": ["O-1"], "withdrawn": ["O-2", "O-7"], "denied": ["O-6"],
-                                                "refused": [5]})
+        self.assertEqual(compare.gate(events), {"released": ["O-1"], "withdrawn": ["O-2", "O-7"], "denied": ["O-6"]})
+
+    def test_an_entry_refused_as_the_run_ended_explains_no_other_decision_of_the_replays(self):
+        """#7057: the journal names no contract of it, so it explained what the replay alone decided on any within a minute."""
+        pack = Pack(self.root)
+        last = close_of(pack.minutes - 1)
+        with (self.root / "runs" / pack.run_id / "out" / "events.jsonl").open("r+") as stream:
+            text = stream.read().removesuffix('{"torn')
+            stream.seek(0)
+            stream.truncate()
+            stream.write(text + json.dumps({"event": "entry_refused", "client_order_id": "L2-E", "ts_init": last, "held_ns": 10**9,
+                                            "observed_ns": last + 11 * 10**8}) + "\n")
+        for at, judged in ((last, ("window_end", False)), (last - MINUTE, ("unexplained", True))):  # its own decision, and one before it
+            with self.subTest(at=at):
+                shutil.rmtree(self.root / "out", ignore_errors=True)
+                _, result = self.compared(pack, replay_events=[*trade("R", "R-1", "0.00004"), order("R2-E", "ENTRY", "BUY", at),
+                                                               fill("R2-E", at, "100.0", "BUY", "R-2", "0.00004")])
+                self.assertEqual((result["groups"][1]["cause"], result["groups"][1]["look_ahead_suspect"]), judged)
 
     def test_a_longer_kline_that_never_came_is_an_input_the_comparison_names(self):
         kind, stamp = "BTCUSDT-PERP.BINANCE-5-MINUTE-LAST-EXTERNAL", 300 * 10**9 - 10**6

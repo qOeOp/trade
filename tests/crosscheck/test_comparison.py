@@ -550,7 +550,7 @@ class Attribution(unittest.TestCase):
                 group = compared(run, replay)["groups"][0]
                 self.assertEqual((group["cause"], group["look_ahead_suspect"]), judged)
 
-    def test_live_entry_gate_explains_a_held_or_withdrawn_fill_and_a_refused_held_decision(self):
+    def test_live_entry_gate_explains_a_held_or_withdrawn_fill(self):
         # Sent after a hold: decided on time, filled later than the replay's.
         late = bracket("p", close_of(1), close_of(3), "P")
         replay = bracket("r", close_of(1), close_of(1), "R")
@@ -584,10 +584,6 @@ class Attribution(unittest.TestCase):
         # The decision itself differs: the gate does not explain it.
         early = bracket("p", close_of(1) - 2 * MINUTE, close_of(1) - 2 * MINUTE, "P")
         self.assertNotEqual(compared(early, replay, gate={"released": ["p-E"]})["groups"][0]["cause"], "entry_gate")
-        # Refused after a hold: Live made no order; the replay's decision is not a look-ahead suspect.
-        group = self.replay_only(gate={"refused": [close_of(5) + 2 * 10**9]})
-        self.assertEqual((group["cause"], group["look_ahead_suspect"]), ("entry_gate", False))
-        self.assertEqual(self.replay_only(gate={"refused": [close_of(9)]})["cause"], "unexplained")
         # Paper names the contract: another's entry it did not send at that moment explains nothing here.
         for contract, cause in ((BTC, "entry_gate"), ("ETHUSDT-PERP.BINANCE", "unexplained")):
             self.assertEqual(self.replay_only(gate={"unsent": [(contract, close_of(5))]})["cause"], cause)
