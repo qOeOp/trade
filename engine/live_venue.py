@@ -44,6 +44,9 @@ CHECKS_PER_MINUTE, UNREPORTED = 2 * 340, 610
 # then Nautilus's: 80 every OPEN_CHECK_SECONDS (engine.live_node) and up to 25. Another Live run, idle too, adds as much
 # again: from second 42 on the two send at least 320, one alone at most 265 until second 54.
 ALONE_SECOND, ALONE_WEIGHT = 42, 300
+# While a start reads the commissions its own Nautilus sends nothing yet: what is counted beside its reads is another's, 160
+# or more by second 42 from an idle run, or its own read counted on the minute's other side.
+ALONE_STARTING = 80
 ENTRY_WEIGHT = 125  # an entry's snapshot (117), clock (3) and native refresh (5)
 MANIFEST_FORMAT = "live-run-6"  # one definition: the host writes it, the runner's image refuses any other
 # Each Live environment's Binance USD-M hosts (the manifest's config.environment): REST and the public streams. "demo" is
@@ -113,6 +116,7 @@ class BinanceReadOnly:
 
     used, reported, resets = 0, 0.0, 0.0  # the weight Binance last reported, when, and that minute's end
     alone = False  # whether no other run was seen on the IP; until it is known, one may be there
+    starting = False  # the commissions are being read: this run's Nautilus is not up
     failures = 0  # attempts that failed for a passing reason; of the class, as these: live.prices' reader has its own constructor
 
     def __init__(self, credentials: Credentials, *, origin: str | None = None, proxy_url: str | None = None):
@@ -253,7 +257,7 @@ class BinanceReadOnly:
         if not 0 <= second < 60:
             return  # the minute's end is not known yet
         others = used - rest_pace.spent(self.origin, self.resets - 60)
-        if others > 80 * (second // 18 + 1) + 25:
+        if others > (ALONE_STARTING if self.starting else 80 * (second // 18 + 1) + 25):
             self.alone = False
         elif second >= ALONE_SECOND and others <= ALONE_WEIGHT:
             self.alone = True
@@ -274,9 +278,14 @@ class BinanceReadOnly:
         an entry's, a comparison's or a held start's do not need it. The account's reads wait for room for all of them first, never between."""
         unread = [symbol for symbol in symbols if symbol not in self.commission] if fees else []
         rest_pace.room(self.origin, self.weight(symbols, fees=fees))
+        self.starting = bool(unread)
         for symbol in unread:
+            if (early := self.crowded(21) - (60 - ALONE_SECOND)) > 0:  # no answer would come late enough to tell that it is alone
+                time.sleep(early)
+                self.server_time()
             time.sleep(self.crowded(21))
             self.commission[symbol] = self.get("/fapi/v1/commissionRate", symbol=symbol)
+        self.starting = False
         if unread:  # many contracts' commissions take minutes and may have left no room for the account
             rest_pace.room(self.origin, self.weight(symbols))
         snapshot = self.wallet(brake=False)

@@ -1,0 +1,1 @@
+- Fixed — Live: a start alone on its IP finds that out in its first minute and reads the commissions at its own pace: about 7 minutes for 515 contracts instead of 10. Beside another run it still leaves room, also beside an idle one, which a start late in a minute could miss (#7148).
