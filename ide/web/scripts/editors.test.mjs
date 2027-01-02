@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { loader } from "./load.mjs";
 
 // The source view's state outside React: its hooks read their atoms directly.
@@ -27,5 +29,24 @@ test("the comparison stays on from version to version until it is turned off or 
     leave();
     openSource("rsi@3");
     assert.equal(useComparing(), false);
+  }
+});
+
+test("a run of a version the drawn line does not hold opens no source: the page has none, and selecting it would lose the run", async () => {
+  const known = (id) => id === "rsi@3", item = ({ label, disabled }) => React.createElement("i", null, `${label}${disabled ? " off" : ""}`);
+  const { RunMenu } = await loader({ stubs: {
+    "state/selection": { isKnown: known }, "state/editors": { locate() {}, openSource() {} }, "state/phone": { usePhone: () => false },
+    "state/paper": { useStopping: () => false, useLifecycleBusy: () => null, stopDialog: {}, deleteDialog: {} }, "state/paperRunActions": {},
+    "state/timeZone": {}, "ui/ActionGroup": {}, "icons/Icon": { Icon: () => null },
+    "ui/ContextMenu": { Menu: ({ items }) => items, MenuItem: item, MenuSeparator: () => null },
+  } }).namespace("widgets/runs/RunTile.tsx");
+  const { Exceptions } = await loader({ stubs: {
+    react: { ...React, useState: () => [new Set([0]), () => {}] }, "state/selection": { isKnown: known }, "state/editors": { openSource() {} }, "icons/Icon": { Icon: () => null },
+  } }).namespace("widgets/paper/Exceptions.tsx");
+  const failure = { instrument_id: "", callback: "on_bar", exception: "ValueError", count: 1, message: "m", traceback: "t" };
+  for (const [candidate, offered] of [["rsi@3", true], ["other@1", false], [null, false]]) {
+    const menu = renderToStaticMarkup(React.createElement(RunMenu, { run: { candidate, state: "sealed", id: 1 } }, null));
+    assert.equal(menu.includes("<i>Open source</i>"), offered, menu);
+    assert.equal(renderToStaticMarkup(React.createElement(Exceptions, { failures: [failure], sealed: true, only: null, candidate })).includes("Open the source"), offered);
   }
 });

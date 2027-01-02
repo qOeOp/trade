@@ -12,7 +12,7 @@ export const useComparing = () => useAtom(comparing);
 export const toggleDiff = () => comparing.set(!comparing.get());
 shell.subscribe(() => { const { page, last } = shell.get(); if (page !== "research" || last.left !== "sources") comparing.set(false); });
 
-/** Selects version `id` and opens its source. */
+/** Selects version `id`, one the view holds, and opens its source. */
 export function openSource(id: string): void {
   select(id);
   showToolWindow("sources", "left");
