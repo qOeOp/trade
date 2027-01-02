@@ -189,3 +189,18 @@ import { loader, namespace } from "./load.mjs";
     assert.equal(p.timers.length, 1);
   });
 }
+
+test("a shortcut acts on what is seen: never behind a dialog but the one it closes, and in a field only when it may", async () => {
+  let press, dialog = null;
+  const window = { addEventListener: (_, on) => { press = on; }, removeEventListener() {} };
+  Object.assign(globalThis, { window, document: { querySelector: () => dialog } });
+  const { bind } = await loader().namespace("lib/keys.ts"), ran = [];
+  bind([{ keys: "b", run: () => ran.push("b") }, { keys: "k", whileTyping: true, closes: () => dialog === "palette", run: () => ran.push("k") }]);
+  const on = (open, tagName) => {
+    ran.length = 0;
+    dialog = open;
+    for (const key of ["b", "k"]) press({ key, code: key, target: { tagName, matches: (found) => found.includes(tagName.toLowerCase()) }, getModifierState: () => false, preventDefault() {} });
+    return ran.join("");
+  };
+  assert.deepEqual([on(null, "BUTTON"), on(null, "INPUT"), on("settings", "BUTTON"), on("settings", "INPUT"), on("palette", "INPUT")], ["bk", "k", "", "", "k"]);
+});
