@@ -1162,6 +1162,19 @@ class NativeEntryTests(unittest.TestCase):
                     self.source.submit_order(self.limit(price="93.00"))
                 self.assertTrue(self.session.stopping and self.session.failed)
 
+    def test_a_loss_of_what_is_not_the_runs_or_an_earlier_difference_does_not_end_the_run(self):
+        self.session.brake.budget = Decimal("50")
+        self.reader.snapshot_value.update(positions=[{"symbol": "ETHUSDT", "positionSide": "LONG", "positionAmt": "1"}])
+        for asset in self.reader.snapshot_value["account"]["assets"]:
+            asset.update(walletBalance="100", unrealizedProfit="-5")
+        self.session.connection.unequal = live_connection.UNEQUAL_READS  # settled since: the entry's own read shows them equal
+        entry = self.entry_read(self.limit(quantity="2.900"))  # 290 USDT: within 3 x 100, past 3 x 95
+        self.session.account_observation.result.result(timeout=2)
+        commands.dispatch_entry(self.session)
+        self.assertEqual([(row["client_order_id"], row["detail"]) for row in self.read_events("entry_denied")],
+                         [(str(entry.client_order_id), "foreign")])
+        self.assertFalse(self.session.stopping or self.session.failed)
+
     def test_more_than_the_runs_position_beside_what_is_not_the_runs_still_ends_the_run(self):
         self.owned_position()
         self.venue_mirrors = False

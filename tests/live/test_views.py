@@ -293,6 +293,13 @@ class LiveViewTests(LiveViewFixture):
         self.native("entries_opened", reasons=["bars_missing"])
         self.assertEqual([row["event"] for row in self.gate()["gate"]], ["entries_opened", "entries_closed", "entries_opened"])
 
+    def test_what_was_foreign_is_shown_gone_while_entries_stay_closed(self):
+        self.native("entries_closed", reason="bars_missing")
+        self.native("entries_closed", reason="foreign", symbol="ETHUSDT")
+        self.native("foreign_gone")
+        self.assertEqual([(row["event"], row["reasons"]) for row in self.gate()["gate"]],
+                         [("entries_closed", ["bars_missing"]), ("entries_closed", ["foreign"]), ("foreign_gone", [])])
+
     def test_a_check_binance_does_not_answer_is_told_and_its_end(self):
         """#6912"""
         from live import notify_gate
@@ -390,7 +397,7 @@ class LiveViewTests(LiveViewFixture):
 
     def test_the_daily_comparison_shows_its_latest_record(self):
         self.assertIsNone(views.run_view(self.root, self.run_id)["compare"])
-        daily._write(self.root, self.run_id, {"day": "2026-11-11", "state": "done", "unexplained_count": 0})
+        daily.write_record(self.root, self.run_id, {"day": "2026-11-11", "state": "done", "unexplained_count": 0})
         self.assertEqual(views.run_view(self.root, self.run_id)["compare"],
                          {"format": daily.FORMAT, "day": "2026-11-11", "state": "done", "unexplained_count": 0})
 

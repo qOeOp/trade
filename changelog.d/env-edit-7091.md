@@ -1,0 +1,1 @@
+- Fixed — Setup: after you edit a setting in `$TRADE_DATA/deploy/.env`, such as a memory limit, `prepare` of the installed version says so and gives the command that applies it. Before, it said that an update from a newer session had not finished (#7091).

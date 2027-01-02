@@ -1398,12 +1398,23 @@ class GateTests(unittest.TestCase):
             with mock.patch.object(live_connection, "compare", return_value=found | positions):
                 live_connection.judge(self.session, Cache(), dict(self.snapshot))
             self.assertIs(live_connection.deniable(self.session), deniable)
+        # An order of the run that it holds as ended is read again at once, as without what is foreign.
+        with mock.patch.object(live_connection, "compare", return_value=found | {"stale_orders": {SYMBOL: [["9"]]}}):
+            live_connection.judge(self.session, Cache(), dict(self.snapshot))
+        with mock.patch.object(live_observation, "observe_account", return_value=None) as observe:
+            state.last_compare = 20_000.0
+            live_connection.tick(self.session, observer, 20_009)
+            observe.assert_not_called()
+            live_connection.tick(self.session, observer, 20_010)
+            observe.assert_called_once()
+        # Gone while something else still differs, or its absence was not read: no more notices, and the other reasons stay.
         state.closed["bars_missing"] = 0.0
-        self.session.mode = "held"  # no start again here
-        self.agree_twice(Cache())
-        self.assertEqual(set(state.closed), {"bars_missing"})
+        for rest, left in (({"observation": ["LIVE_OBSERVATION_STALE"]}, {"bars_missing", "foreign"}),
+                           ({"native_only": {SYMBOL: ["7"]}}, {"bars_missing", "unverified"})):
+            with mock.patch.object(live_connection, "compare", return_value=rest):
+                live_connection.judge(self.session, Cache(), dict(self.snapshot))
+            self.assertEqual((set(state.closed), [row["event"] for row in self.events()].count("foreign_gone")), (left, "foreign" not in left))
         del state.closed["bars_missing"]
-        state.closed["foreign"] = 0.0
         self.agree_twice(Cache())
         self.assertEqual(state.closed, {})
 
@@ -1414,9 +1425,7 @@ class GateTests(unittest.TestCase):
         self.assertTrue(live_connection.rewarm_pending(self.session, Cache(orders=[order(2, closed=True)])))
         self.session.connection.closed["unverified"] = 0.0
         self.assertTrue(live_connection.rewarm_pending(self.session, Cache()))
-        self.session.connection.closed["foreign"] = 0.0  # no check agrees while it is there
-        self.assertTrue(live_connection.rewarm_pending(self.session, Cache()))
-        self.session.connection.closed["account_mode"] = 0.0
+        self.session.connection.closed["foreign"] = 0.0
         self.assertFalse(live_connection.rewarm_pending(self.session, Cache()))
 
     def test_a_flat_source_sees_no_bar_after_the_gap_and_one_with_a_position_does(self):

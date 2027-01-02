@@ -70,7 +70,6 @@ HELD_SECONDS = 600  # entries held closed this long by a failing check is a noti
 LATE = "persistence_late"  # the native cache has not confirmed a write in time (Session.persistence_late)
 AWAITED = "first_data"  # a contract that trades has not delivered its first data since the start (live_bars.first_data)
 RECOVERABLE = frozenset({"disconnected", "unverified", LATE, AWAITED})
-CLEARED = RECOVERABLE | {"foreign"}  # what two agreeing checks clear; an entry does not wait for the owner to remove what is foreign
 # Reasons a check cannot clear for which an entry is denied natively and the run goes on (the user, 2026-11-13): a
 # missing bar, and the contract not TRADING at Binance, which reopens once it trades again and a check passes; and what the
 # account holds that is not the run's (the owner, 2027-01-02; #6933), but for UNEQUAL_READS.
@@ -373,7 +372,7 @@ def rewarm_due(session) -> bool:
     closed, ended = session.connection.closed, session.settlement.ended
     return (session.mode == "run" and not session.stopping and not session.persistence_late and not session.pending_entries
             and set(session.connection.halted) <= ended < set(session.manifest["symbols"]) and "bars_missing" in closed
-            and set(closed) - {"bars_missing"} <= CLEARED)
+            and set(closed) - {"bars_missing"} <= RECOVERABLE)
 
 
 def rewarm_pending(session, cache) -> bool:
@@ -494,11 +493,10 @@ def tick(session, observer, now: float) -> None:
     if state.last_compare is None:
         state.last_compare = now  # the start's own account check just agreed; the periodic one follows
         return
-    checking = bool(state.closed) and set(state.closed) <= CLEARED or rewarm_pending(session, observer.cache)
-    retry = CONTRACT_SECONDS if "foreign" in state.closed else COMPARE_RETRY_SECONDS  # it may stay for hours
+    checking = bool(state.closed) and set(state.closed) <= RECOVERABLE or rewarm_pending(session, observer.cache)
     interval = live_settlement.pace(session) if session.settlement.awaited else \
-        (retry if state.agreed is None or not checking else COMPARE_SPACING_SECONDS) \
-        if checking or state.suspect else CONTRACT_SECONDS if state.halted else PERIODIC_SECONDS
+        (COMPARE_RETRY_SECONDS if state.agreed is None or not checking else COMPARE_SPACING_SECONDS) \
+        if checking or state.suspect else CONTRACT_SECONDS if state.halted or "foreign" in state.closed else PERIODIC_SECONDS
     unfed = state.reconnected is not None and now - state.reconnected < MARK_WAIT_SECONDS and not fed(session)
     if now - state.last_compare >= interval and not unfed or not all(refused.flat for refused in session.refused_closes.values()):
         state.last_compare = now
@@ -640,6 +638,10 @@ def judge(session, cache, snapshot: dict) -> None:
     live_observation.unread(session, time.monotonic() if "response" in found else None)
     if "response" not in found:
         state.unequal = state.unequal + 1 if "positions" in found else 0
+        if "foreign" in state.closed and not {"foreign", "observation"} & found.keys():  # gone: entries stay closed until two reads agree on the rest too
+            del state.closed["foreign"]
+            state.closed.setdefault("unverified", time.monotonic())
+            session.event("foreign_gone", strict=False)
         session.matching = frozenset(str(row["orderId"]) for row in snapshot["orders"] if "orderId" in row)
     settle_stale(state, found)
     missing_orders(session, cache, found)
@@ -648,7 +650,7 @@ def judge(session, cache, snapshot: dict) -> None:
     if not fed(session):
         found.setdefault("bars", []).append("no bar since the reconnect, nor a mark price of every contract")
     rewarming = rewarm_pending(session, cache)
-    checking = bool(state.closed) and set(state.closed) <= CLEARED or rewarming
+    checking = bool(state.closed) and set(state.closed) <= RECOVERABLE or rewarming
     observation = None
     if found or checking:
         # Kept when it disagrees or decides a check; a periodic agreement adds nothing to keep.
@@ -660,7 +662,6 @@ def judge(session, cache, snapshot: dict) -> None:
         state.suspect, state.phantom_ns, state.phantom_reads, state.disputes = len(state.disputes) > 1, None, 0, []
         orphans(session, cache, snapshot["monotonic_ns"])
         if not checking:
-            state.closed.pop("foreign", None)  # gone, while another reason keeps entries closed: no more notices of it
             return
         if state.reconnected is not None and snapshot["monotonic_ns"] < state.reconnected * 10**9:
             return  # begun before the connection was back: not one of the two

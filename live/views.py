@@ -259,7 +259,7 @@ def _left(entity: dict) -> Decimal | None:
 
 
 # entries_checking with a contract: it trades again, and entries on it wait for the account check that follows.
-CLOSINGS = frozenset({"entries_closed", "connection_lost", "entries_held", "entries_checking"})
+CLOSINGS = frozenset({"entries_closed", "connection_lost", "entries_held", "entries_checking", "foreign_gone"})
 
 
 def _closing(read: _Read, row: dict) -> None:

@@ -423,11 +423,11 @@ def _check_sources(conn: db.LedgerConnection, body: Mapping, given: frozenset[st
 
 
 def _stored(conn: db.LedgerConnection, rows: list[dict], plan: Mapping, points: list[dict]) -> bool:
-    """Whether one of the line's registrations `rows` is this plan: its body, retry_of, control and grid with its cited
-    reviews; registering it again replays it."""
+    """Whether one of the line's registrations `rows` is this plan: its body, retry_of, control, comparison design and grid
+    with its cited reviews; registering it again replays it."""
     grid = {(point["source_sha256"], plan["prechecks"].get(point["candidate"])) for point in points}
     return any(db.json_column(row["body"]) == plan["body"] and row["retry_of"] == plan["retry_of"]
-               and row["control_trial_id"] == plan["control_trial_id"]
+               and row["control_trial_id"] == plan["control_trial_id"] and design_of(row) == plan["comparison"]
                and set(conn.rows("SELECT source_sha256, source_review_id FROM registration_grid_point "
                                  "WHERE registration_id = %s", (row["registration_id"],))) == grid for row in rows)
 
@@ -596,14 +596,14 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
         lines.require_not_closing(conn, held["line_id"])
         points, _, grid_sources = _check_plan(conn, plan)
         entries = {ref: strategies.read_candidate(conn, ref)["entry_class"] for ref in grid_sources}
-        # Before the export and the probe too; the same body again is left to the write, which may replay it.
-        stored_rows = conn.dicts("SELECT registration_id, body, retry_of, control_trial_id FROM research_registration "
-                                 "WHERE line_id = %s", (held["line_id"],))
-        if not any(db.json_column(row["body"]) == plan["body"] for row in stored_rows):
+        # Before the export and the probe too; a stored plan is left to the write, which replays it, whatever changed since.
+        stored_plan = _stored(conn, conn.dicts(f"SELECT registration_id, body, retry_of, control_trial_id, {', '.join(DESIGN_KEYS)} "
+                                               "FROM research_registration WHERE line_id = %s", (held["line_id"],)), plan, points)
+        if not stored_plan:
             require_line_records(conn, held["line_id"], plan["retry_of"])
         identity = seams.current.resolve_runtime(runtime_ref or precheck.reviewed_image(conn, plan["prechecks"].values()))
         parsed = runner.runner_inputs(list(runner_argv))
-        if not _stored(conn, stored_rows, plan, points):  # the write replays a stored one, whatever changed since
+        if not stored_plan:
             pairing.check(identity)  # in the image a new registration pins the pair, whatever its prechecks ran on
             validate(conn, plan, {"image_ref": identity["image_ref"], "image_digest": identity["image_digest"],
                                   "input_start": trials.utc(parsed["window"]["start"]),

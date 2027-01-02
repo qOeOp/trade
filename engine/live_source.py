@@ -132,10 +132,13 @@ class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delisti
                 # natively, the run goes on and the contract only reduces (engine.membership).
                 live_connection.deny(self._live, order, "entry_outside_membership", reason="not_a_member")
                 return None
+            if denied and foreign and not halted:
+                live_connection.deny(self._live, order, "entry_while_foreign")
+                return None
             if denied:
                 # Only this entry, which passed every entry check, is denied, natively.
                 live_connection.deny(self._live, order, "entry_while_contract_not_trading" if halted
-                                     else "entry_while_foreign" if foreign else "entry_while_bars_missing")
+                                     else "entry_while_bars_missing")
                 return None
             if denied_exiting(self, order):
                 # A replay denies it too; queued, its read's timing would decide whether a real order is sent.

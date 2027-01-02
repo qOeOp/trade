@@ -322,14 +322,15 @@ def _dispatch(session: Session, shared: tuple[dict, str] | None = None) -> tuple
         if session.persistence_late or session.interrupting:
             return waits  # found by this check: the entry waits and reads the account again (engine.live_connection), or goes with the run
         past = past_limit(session, pending, equity, live_brake.wallet(snapshot))
-        if past is None and not (small and small.detail == "entry_minimum_too_large"):  # no order of that contract is within it
+        differences = {} if shared else live_connection.entry_differences(session, snapshot)
+        # What is not the run's takes its share of the equity, and the entry is denied for it below.
+        if past is None and "foreign" not in differences and not (small and small.detail == "entry_minimum_too_large"):  # no order of that contract is within it
             require_entry_size(session, pending.order, equity)
         if session.entry_gate is None:
             live_connection.require_send_time(pending)
         elif live_observation.expired(pending):
             deny_first(session, "entry_hold_expired", "entry_hold_expired")
             return waits
-        differences = {} if shared else live_connection.entry_differences(session, snapshot)
         if differences:
             # Binance's positions or orders are not the native cache's (findings 20261114-25 and -29). A fill or cancel
             # between the read and now disagrees for a moment, so this entry reads again while each read finds something
@@ -357,7 +358,7 @@ def _dispatch(session: Session, shared: tuple[dict, str] | None = None) -> tuple
                                      reason="Binance holds less of a position than the run")
                 return waits
             if set(differences) == {"foreign"}:
-                session.account_observation = None
+                session.account_observation, session.connection.unequal = None, 0  # the positions match
                 # Denies every entry waiting, this one first, or refuses them and ends the run where none can be denied.
                 live_connection.close_entries(session, "foreign", symbol=sorted(differences["foreign"])[0], foreign=differences["foreign"],
                                               observation=observation)
