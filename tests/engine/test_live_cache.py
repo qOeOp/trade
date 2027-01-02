@@ -40,6 +40,15 @@ class LiveCacheTests(unittest.TestCase):
                 with self.assertRaisesRegex(LiveRefusal, "^LIVE_CACHE_UNAVAILABLE"):
                     live_cache.LiveCache(Path(directory), resume=False)
 
+    def test_another_redis_on_the_childs_port_is_not_taken_for_it(self):
+        """#7211: the child found its port taken and ended just after another run's Redis had answered for it."""
+        for other, exits, found in ((b"8", [None, None, 1], False), (b"70", [None, 1], False), (b"7", [None], True)):
+            child = mock.Mock(pid=7)
+            child.poll.side_effect = exits
+            with self.subTest(other=other), mock.patch.object(redis_child, "command", side_effect=lambda port, *parts, other=other:
+                                                              b"PONG" if parts == ("PING",) else b"# Server\r\nprocess_id:%s\r\n" % other):
+                self.assertEqual(redis_child.ready(child, 1), found)
+
     def test_child_death_is_latched_and_cannot_be_hidden_by_later_health(self):
         cache = self.cache()
         cache.process.poll.return_value = 1
@@ -164,8 +173,8 @@ class LiveCacheTests(unittest.TestCase):
             with mock.patch.object(redis_child, "REDIS", runtime), \
                     mock.patch.object(redis_child.subprocess, "Popen") as start, \
                     mock.patch.object(redis_child, "command",
-                                      side_effect=[b"PONG", good, [b"appendfsync", b"always"], b"OK", good]):
-                start.return_value.poll.return_value = None
+                                      side_effect=[b"PONG", b"process_id:7\r\n", good, [b"appendfsync", b"always"], b"OK", good]):
+                start.return_value.poll.return_value, start.return_value.pid = None, 7
                 cache = live_cache.LiveCache(Path(directory), resume=False)
                 cache.log.close()
         argv = start.call_args.args[0]
