@@ -43,6 +43,7 @@ from pathlib import Path
 import shlex
 import shutil
 import sys
+import tempfile
 
 from . import generation, release_list
 from .durable import write_file
@@ -50,7 +51,7 @@ from .images import ARCHITECTURES, write_env
 from .names import EARLIER, PROJECT, container, in_place, volume
 from .paper_host import profiles
 from .release_host import identities, paper_runs
-from .update import (EARLIER_REMEDY, FIRST, MARKET_IMPORT, Cutover, Docker, Refused, clean, compose, containers, hashes,
+from .update import (EARLIER_REMEDY, MARKET_IMPORT, Cutover, Docker, Refused, clean, compose, containers, hashes,
                      in_progress, kept_references, kept_running, ledger_health, left, only_by_cutover, paper_busy,
                      read_env, replays, runners, services, settle, start_ledger)
 
@@ -61,11 +62,6 @@ KEYS = release_list.FIELDS[:-1]  # all but whether it was withdrawn
 IMAGES = tuple(release_list.IMAGES)  # those the env file names
 LEDGER_SERVICE = "ledger"  # its compose service
 FOLLOWS = "TRADE_ENTRY_FOLLOWS"  # an entry that finds the services under any name sets it (entry/docker_api.py)
-# README.md here; mcp's workspace, its temporary directory and the market range it writes too (compose.yaml), which
-# dockerd would otherwise make as root. Made at every move, so an update makes those a later version mounts.
-DIRECTORIES = ("dolt/paper", "ledgers", "dolt-backups", "dolthub", "market", "paper-tmp", "workspace", "remote",
-               "market-scope", "mcp-tmp", "notice-requests",
-               "notices", "live-admission")
 WAIT_SECONDS = 1800
 # The ledger's second backup location (compose.yaml TRADE_BACKUP_MEDIA, the IDE's "Add a backup location"): where a
 # Mac mounts its disks, which Docker Desktop shares by default. This container cannot see the host's system: Docker
@@ -332,18 +328,29 @@ def media(named: dict, data: Path, desktop: bool) -> dict:
     return {"TRADE_BACKUP_MEDIA": MAC_MEDIA} if mac and "TRADE_BACKUP_MEDIA" not in named else {}
 
 
-def first_env(env: Path, data: Path, desktop: bool) -> None:
-    """The env file of a first install: the data directory, its owner as the services' user, the ledger kept here,
-    and the backup location's choices (media); a value already named is kept."""
+def first_env(env: Path, data: Path, desktop: bool) -> dict:
+    """What a first install's env file names beside the images: the data directory, its owner as the services' user, the
+    ledger kept here, and the backup location's choices (media); a value already named is kept."""
     owner = data.stat()
     named = read_env(env) if env.exists() else {}
-    env.parent.mkdir(exist_ok=True)
-    write_env(env, {"TRADE_UID": str(owner.st_uid), "TRADE_GID": str(owner.st_gid), "TRADE_DATA": str(data),
-                    **({} if named.get("TRADE_RESEARCH_ORIGIN") else {"TRADE_RESEARCH_ORIGIN": generation.LOCAL}),
-                    **media(named, data, desktop)})
+    return {"TRADE_UID": str(owner.st_uid), "TRADE_GID": str(owner.st_gid), "TRADE_DATA": str(data),
+            "TRADE_RESEARCH_ORIGIN": named.get("TRADE_RESEARCH_ORIGIN") or generation.LOCAL, **media(named, data, desktop)}
 
 
-def prepare(docker: Docker, data: Path, release: dict, definition: str, progress: Progress, check: bool) -> str:
+def defined(docker: Docker, env: Path, values: dict, definition: Path, data: Path) -> tuple[list[str], list[Path]]:
+    """The services of `definition` and the directories under `data` they mount, each after its parent, once the env file
+    names `values`: asked with a copy of it, so a definition Compose refuses stops the move before it writes anything."""
+    with tempfile.TemporaryDirectory() as scratch:
+        named = Path(scratch) / ".env"
+        named.write_text(env.read_text() if env.exists() else "")
+        write_env(named, values)
+        found = json.loads(docker(*compose(named, definition), "config", "--format", "json"))["services"]
+    sources = {Path(mount["source"].replace("$$", "$"))  # as Compose prints a `$`
+               for service in found.values() for mount in service.get("volumes", []) if mount["type"] == "bind"}
+    return sorted(found), sorted(path for path in sources if data in path.parents)
+
+
+def prepare(docker: Docker, data: Path, release: dict, definition: Path, progress: Progress, check: bool) -> str:
     """Install or update to `release`; what it did ("first", "update", "same"), or with `check` what it would do."""
     env = data / "deploy" / ".env"
     machine = engine(docker)
@@ -438,6 +445,11 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
                                        "update atelier@atelier`; in Antigravity, `git pull` in their clone of "
                                        "qOeOp/atelier, then `agy plugin install plugins/atelier` there), then restarts "
                                        "every open Agent session; the move they confirmed then goes on by itself")
+    # The caps are sized at an install and an update alone: on the version in use they would recreate the ledger and mcp
+    # unasked, their replays running.
+    writes = {**values, **(first_env(env, data, machine["desktop"]) if how == "first" else {}),
+              **(machine["limits"] if how != "same" else {})}
+    every, directories = defined(docker, env, writes, definition, data)
     if how == "update" and not check:
         # The images first, before the checks, so the move follows them closely; nothing is written yet.
         progress.step("pull", images=sorted(values.values()))
@@ -520,19 +532,15 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
         docker, project, within, data if ready(docker, services(docker, project), project) else None)
     runs = identities(docker, paper_runs(docker)) if kept else {}
     owned = volumes(docker, project) if moving else set()
-    if how == "first":
-        first_env(env, data, machine["desktop"])
 
     def stand() -> None:
         """From here on things stand on this release (standing)."""
-        for name in DIRECTORIES:  # as the data directory's owner, the user this container runs as
-            (data / name).mkdir(mode=0o700, parents=True, exist_ok=True)
+        for path in directories:  # as the data directory's owner, the user this container runs as; dockerd would as root
+            path.mkdir(mode=0o700, parents=True, exist_ok=True)
         target.mkdir(parents=True, exist_ok=True)
-        write_file(target / "compose.yaml", definition)
+        write_file(target / "compose.yaml", definition.read_text())
         write_file(target / RELEASE, json.dumps(release) + "\n")
-        # The caps are sized at an install and an update alone: on the version in use they would recreate the ledger and
-        # mcp unasked, their replays running.
-        write_env(env, {**values, **(machine["limits"] if moving or how == "first" else {})})
+        write_env(env, writes)
     base = compose(env, target / "compose.yaml")  # mcp serves the entry container's research tools
     if journal is None:
         stand()
@@ -550,14 +558,14 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
             raise Refused("CUTOVER_FAILED", str(refused)) from refused
     # market-import from the first install too: with no range it waits, healthy, for market_follow's (§4.5); its
     # health is not waited on, since a long first round, or Binance refusing this host, keeps it starting for hours.
-    every = [*FIRST, MARKET_IMPORT]
     progress.step("pull", services=every)
     docker(*base, "pull", "--quiet", *every)
     progress.step("start", services=every)
     health = start_ledger(docker, base, ("ide",))  # an update's too: it may follow a first start that was refused
     if health not in ("", "healthy"):
         raise Refused("SERVICES_FAILED", f"the ledger is {health} after the wait; its log says why")
-    docker(*base, "up", "-d", "--wait", "--wait-timeout", str(WAIT_SECONDS), *FIRST)
+    docker(*base, "up", "-d", "--wait", "--wait-timeout", str(WAIT_SECONDS),
+           *(name for name in every if name != MARKET_IMPORT))
     docker(*base, "up", "-d", "--no-deps", MARKET_IMPORT)
     # One gone is a run that ended meanwhile (its seal removes it); compose never touches a container not its own.
     now_running = identities(docker, paper_runs(docker)) if kept else {}
@@ -609,7 +617,7 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
     progress = Progress(args.task, args.action, release["version"])
     try:
         progress.write()
-        how = prepare(docker or Docker(), data, release, args.definition.read_text(), progress, args.action == "check")
+        how = prepare(docker or Docker(), data, release, args.definition, progress, args.action == "check")
     except Refused as refused:
         progress.end("refused", refused.code, str(refused))
         return 2

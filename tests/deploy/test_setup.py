@@ -28,6 +28,16 @@ from entry import docker_api
 DIGEST = "@sha256:" + "a" * 64
 REVISION, NEWER = "1" * 40, "2" * 40
 RUNNER = "trade-paper-7-runner"
+STARTED = ["docker-api", "ide", "ledger", "live", "mcp", "paper"]  # what `definition` names beside market-import
+MOUNTED = ("dolt", "dolt/paper", "market-scope", "mcp-tmp", "workspace")
+
+
+def definition(*more: str, mounts: tuple[str, ...] = MOUNTED) -> str:
+    """A compose.yaml of STARTED, market-import and `more`, whose mcp mounts `mounts`, a child before its parent."""
+    binds = [{"type": "bind", "source": source} for source in (
+        "/var/run/docker.sock", *(f"${{TRADE_DATA}}/{name}" for name in reversed(mounts)))]
+    return json.dumps({"services": {**{name: {} for name in ("market-import", *STARTED, *more)},
+                                    "mcp": {"volumes": [{"type": "volume", "source": "trade-market-import"}, *binds]}}})
 
 
 def release(version: str = "0.8.5", revision: str = REVISION, **changed) -> dict:
@@ -65,6 +75,7 @@ class Engine:
         self.lines: dict[str, str] = {}  # service image: the line its code names
         self.first: dict | None = None  # what the ledger's first start answers, None once it serves
         self.proxy = "running"  # docker-api's container
+        self.refused = ""  # why Compose takes no definition
         self.helpers: list[str] = []  # a killed move's, made and never started
 
     @contextmanager
@@ -94,7 +105,7 @@ class Engine:
 
     def known(self, args: tuple[str, ...]) -> None:
         """Only the containers of the project in place are there to be named."""
-        if self.project == EARLIER and (wrong := {container(name) for name in (*setup.FIRST, "ledger")} & {*args}):
+        if self.project == EARLIER and (wrong := {container(name) for name in STARTED} & {*args}):
             raise AssertionError(f"docker {' '.join(args)[:200]}: {wrong} of the new project, which has none yet")
 
     def __call__(self, *args: str, check: bool = True) -> str:
@@ -140,7 +151,11 @@ class Engine:
         if args[:2] == ("image", "rm"):
             self.images = [image for image in self.images if not {*args[2:]} & {*image["RepoTags"], *image["RepoDigests"]}]
         if args[0] == "compose" and "config" in args:
-            return "".join(f"{name} {self.hash}\n" for name in (*setup.FIRST, setup.MARKET_IMPORT))
+            named = read_env(Path(args[4]))
+            if self.refused or not {*setup.IMAGES, "TRADE_UID", "TRADE_GID", "TRADE_DATA"} <= named.keys():
+                raise RuntimeError(f"docker compose config failed: {self.refused or 'a required variable has no value'}")
+            text = Path(args[6]).read_text().replace("${TRADE_DATA}", named["TRADE_DATA"])
+            return text if args[-1] == "json" else "".join(f"{name} {self.hash}\n" for name in json.loads(text)["services"])
         if args[0] == "compose" and "up" in args:
             for name in (arg for arg in args[args.index("up") + 1:] if not arg.startswith("-") and arg != "1800"):
                 self.containers[name] = {"state": "running", "env": str(self.env.resolve()), "hash": self.hash,
@@ -198,10 +213,11 @@ class SetupTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def prepare(self, value: dict | None = None, check: bool = False, task: str = "t1") -> tuple[int, dict]:
+    def prepare(self, value: dict | None = None, check: bool = False, task: str = "t1",
+                text: str = definition()) -> tuple[int, dict]:
         image = self.images / task
         image.mkdir(exist_ok=True)
-        (image / "compose.yaml").write_text("services: {}\n")
+        (image / "compose.yaml").write_text(text)
         with redirect_stdout(io.StringIO()) as printed:
             code = setup.main(["check" if check else "prepare", "--data", str(self.data), "--task", task,
                                "--release", json.dumps(value or release()), "--definition", str(image / "compose.yaml")],
@@ -228,12 +244,11 @@ class SetupTests(unittest.TestCase):
                          (str(self.data.resolve()), generation.LOCAL, str(os.getuid())))
         self.assertEqual(values["TRADE_SERVICE_IMAGE"], release()["TRADE_SERVICE_IMAGE"])
         self.assertNotIn("TRADE_BACKUP_MEDIA", values, "not a Mac: the IDE says no disk directory is shared")
-        for name in setup.DIRECTORIES:
-            self.assertTrue((self.data / name).is_dir(), name)
-        self.assertLessEqual({"workspace", "market-scope", "mcp-tmp"}, set(setup.DIRECTORIES),
-                             "mcp's, which dockerd would otherwise make as root")
+        for name in MOUNTED:
+            self.assertEqual((self.data / name).stat().st_mode & 0o777, 0o700, f"{name}: dockerd would make it as root")
+        self.assertEqual({path.name for path in self.data.iterdir()}, {"deploy", "dolt", "market-scope", "mcp-tmp", "workspace"})
         up, later = self.ups(every=True)
-        self.assertEqual(up[-len(setup.FIRST):], setup.FIRST)
+        self.assertEqual([*up[-len(STARTED):]], STARTED)
         self.assertNotIn(setup.MARKET_IMPORT, up)
         self.assertEqual(later[-3:], ("-d", "--no-deps", setup.MARKET_IMPORT), "it waits for a range: no wait")
         self.assertIn("--profile", up)
@@ -304,6 +319,35 @@ class SetupTests(unittest.TestCase):
         self.assertNotIn(setup.MARKET_IMPORT, waited)
         self.assertEqual(later[-3:], ("-d", "--no-deps", setup.MARKET_IMPORT), "its health may take hours: no wait")
         self.assertEqual(os.readlink(self.data / "deploy" / "current"), "3" * 40)
+
+    def test_an_update_starts_and_mounts_what_its_own_definition_adds(self):
+        self.prepare()
+        with patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.assess.return_value = ({}, "same")
+            self.assertEqual(self.prepare(release("0.8.6", NEWER), task="t2", text=definition(
+                "added", mounts=(*MOUNTED, "added/deeper")))[1]["message"], "update")
+        self.assertIn("added", self.ups()[-1])
+        self.assertTrue((self.data / "added" / "deeper").is_dir())
+
+    def test_a_definition_compose_refuses_stops_the_move_before_anything_is_written_or_stopped(self):
+        self.docker.refused = "invalid hostPort: abc"
+        code, state = self.prepare()
+        self.assertEqual((code, state["state"]), (1, "failed"))
+        self.assertIn("invalid hostPort: abc", state["message"])
+        self.assertEqual([*self.data.iterdir()], [], "a first install")
+        self.docker.refused = ""
+        self.prepare()
+        (self.data / setup.CONFIRMED).write_text(json.dumps({"version": "0.9.0", "line": "v0.9", "from_line": "v0.8"}))
+        self.docker.containers["ledger"]["state"] = "exited"  # an update would start it first
+        self.docker.refused = "invalid hostPort: abc"
+        before = {path: path.read_text() for path in self.data.rglob("*") if path.is_file()}
+        for later in (release("0.8.6", NEWER), release("0.9.0", NEWER)):
+            with self.subTest(later["version"]), patch.object(setup, "Cutover") as cutover:
+                self.docker.calls.clear()
+                self.assertIn("invalid hostPort: abc", self.prepare(later, task=later["version"])[1]["message"])
+                self.assertFalse({"up", "stop", "start", "rm", "pull"} & {word for call in self.docker.calls for word in call})
+                cutover.return_value.begin.assert_not_called()
+                self.assertEqual({path: path.read_text() for path in self.data.rglob("*") if path.is_file()}, before)
 
     def test_a_ledger_of_an_earlier_line_than_the_release_is_the_user_s_to_confirm(self):
         self.prepare()
@@ -606,10 +650,11 @@ class SetupTests(unittest.TestCase):
                     for name in {installed or stood, stood, named}:
                         (deploy / of[name]["revision"]).mkdir(parents=True)
                         (deploy / of[name]["revision"] / setup.RELEASE).write_text(json.dumps(of[name]))
+                        (deploy / of[name]["revision"] / "compose.yaml").write_text(definition())
                     if installed:
                         (deploy / "current").symlink_to(of[installed]["revision"])
-                    write_env(self.env, {"TRADE_RESEARCH_ORIGIN": generation.LOCAL,
-                                         **{key: of[named][key] for key in setup.IMAGES}})
+                    own = setup.first_env(self.env, self.data.resolve(), False)
+                    write_env(self.env, {**own, **{key: of[named][key] for key in setup.IMAGES}})
                     journal = self.left(line, "archived" if phase == "archived" else "archiving")
                     if phase != "archiving":
                         (self.data / generation.ARCHIVE / journal["archive"]).mkdir(parents=True)
@@ -644,8 +689,7 @@ class SetupTests(unittest.TestCase):
                                      of[version]["revision"] if done else installed and of[installed]["revision"])
                     if not done:
                         kept = of[named if phase != "archiving" else stood]
-                        self.assertEqual(read_env(self.env), {"TRADE_RESEARCH_ORIGIN": generation.LOCAL,
-                                                              **{key: kept[key] for key in setup.IMAGES}})
+                        self.assertEqual(read_env(self.env), {**own, **{key: kept[key] for key in setup.IMAGES}})
 
     def test_a_confirmation_taken_back_ends_a_cutover_that_archived_nothing(self):
         """The user keeps the earlier line: no later release of the new one goes on with the cutover, and the installed
@@ -1088,7 +1132,7 @@ class SetupTests(unittest.TestCase):
         before = self.env.read_text()
         self.docker = Unpulled(self.env)
         self.docker.containers = {name: {"state": "running", "env": str(self.env.resolve()), "hash": "h1"}
-                                  for name in setup.FIRST}
+                                  for name in STARTED}
         _, state = self.prepare(release("0.8.6", NEWER), task="t2")
         self.assertEqual(state["state"], "failed")
         self.assertEqual(self.env.read_text(), before)
