@@ -136,7 +136,12 @@ import { loader, namespace } from "./load.mjs";
     for (const ask of [() => api.makeKey(), () => api.askSetup("o/r")]) assert.deepEqual({ ...await ask() }, { code: "SETUP_UNAVAILABLE", message: "TypeError: Failed to fetch" });
   });
 
-  test("a step reads as a sentence without the remote's host", async () => {
+  test("a setup request of an expired sign-in says so, not that its page is no JSON", async () => {
+  const { askSetup } = await loader({ stubs: { "lib/transport": { pageFetch: async () => new Response("<html>", { status: 401 }) } } }).namespace("lib/setupApi.ts");
+  assert.equal((await askSetup({ local: true })).code, "AUTH_REQUIRED");
+});
+
+test("a step reads as a sentence without the remote's host", async () => {
     const { stepLine } = await setupApi();
     assert.equal(stepLine("reading https://doltremoteapi.dolthub.com/o/r"), "Reading o/r…");
     assert.equal(stepLine(null), "Starting…");
