@@ -11,8 +11,8 @@ The markets are random walks written with the product's own writers (market.expo
 market data is read. The rows of a signal-data flag (the replay's own) are made up too: a kline's taker buys from where
 its minutes close in their range, the index price from the LAST close and the premium, the rest noise no case moves.
 They show that the source runs, never that its signal is any good. A calm pass runs first; each case then edits the
-calm market from a minute the calm pass gives (a position open with its stop, the first entry fill, the minute with
-most positions open) and runs again. Every replay is `engine.run` and every audit `engine.audit`, each in its own
+calm market from a minute the calm pass gives (a position open with its stop, the minute with most
+positions open) and runs again. Every replay is `engine.run` and every audit `engine.audit`, each in its own
 process under a timeout, so the fill model, order rules and audit are the replay's own. The `denied` generator edits no
 price: it has Nautilus deny a contract's stops at every other timestamp at which it sends any, the first included (DENY).
 
@@ -130,24 +130,6 @@ def gap(path, at_ms, factor):
     path["open"][i], path["close"][i] = prev, prev * factor
     path["high"][i], path["low"][i] = max(prev, prev * factor) * 1.0005, min(prev, prev * factor) * 0.9995
     path["volume"][i] *= 3
-
-
-def thin(path, at_ms, minutes, rng):
-    """`minutes` minutes from `at_ms` trade 1-5 units each; after the first (which keeps its prices) about half stay
-    flat at the previous close and the others move a little. The calm path then resumes from where they ended."""
-    i = index(path, at_ms)
-    path["volume"][i] = float(rng.integers(1, 6))
-    prev = path["close"][i]
-    for j in range(i + 1, i + minutes):
-        if rng.random() < 0.5:
-            o = h = low = c = prev
-        else:
-            c = prev * (1 + rng.normal(0, 0.0006))
-            o, h, low = prev, max(prev, c) * (1 + abs(rng.normal(0, 0.0002))), min(prev, c) * (1 - abs(rng.normal(0, 0.0002)))
-        path["open"][j], path["high"][j], path["low"][j], path["close"][j] = o, h, low, c
-        path["volume"][j] = float(rng.integers(1, 6))
-        prev = c
-    rescale(path, i + minutes, prev / path["open"][i + minutes])
 
 
 def integers(path):
@@ -338,8 +320,6 @@ def holds(found: dict, condition: str) -> bool:
         return bool(stops)
     if condition == "positions_together":
         return any(sum(1 for p in positions if p[2] <= at < (p[3] or 2**62)) >= 2 for _, _, at, _ in positions)
-    if condition == "entries":
-        return found["first_fill"] is not None
     raise ValueError(f"unknown applies_if {condition!r}")
 
 
@@ -374,11 +354,6 @@ def edits(case, found, paths, window):
     kind = case["generator"]
     if kind == "denied":
         return {}, lambda paths, rng: None
-    if kind == "thin_minutes":
-        if found["first_fill"] is None:
-            return None, "no entry filled in the calm pass"
-        at = found["first_fill"] // MIN * MIN
-        return {"at": utc(at)}, lambda paths, rng: [thin(path, at, params["minutes"], rng) for path in paths.values()]
     starts = sorted({(opened // MIN + 61) * MIN for _, _, opened, _ in found["positions"]})
     starts = [at for at in starts if window[1] < at < last]
     if kind == "gap":
@@ -420,12 +395,12 @@ def status(case, result, found=None) -> tuple[str, str | None]:
 
 
 def cases(ids=None) -> list[dict]:
-    """The cases with these ids, or every one not retired."""
+    """The cases with these ids, or every one."""
     every = [json.loads(path.read_text()) for path in sorted(CASES.glob("*.json"))]
     unknown = set(ids or ()) - {case["id"] for case in every}
     if unknown:
         raise SystemExit(f"no case has the id {', '.join(sorted(unknown))}")
-    return [case for case in every if (case["id"] in ids if ids else not case.get("retired"))]
+    return [case for case in every if not ids or case["id"] in ids]
 
 
 def counted_findings(result, counted):
@@ -490,7 +465,7 @@ def main(argv=None) -> int:
     parser.add_argument("source", type=Path)
     parser.add_argument("--class", dest="entry", required=True)
     parser.add_argument("--out", type=Path)
-    parser.add_argument("--cases", nargs="*", help="case ids (default: every case not retired)")
+    parser.add_argument("--cases", nargs="*", help="case ids (default: every case)")
     parser.add_argument("--case-dir", type=Path, help="the cases directory (default: cases/ beside this file)")
     parser.add_argument("--symbols", nargs="*", default=SYMBOLS)
     parser.add_argument("--days", type=int, default=7, help="trading days")
