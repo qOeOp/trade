@@ -54,7 +54,7 @@ class LiveReleaseMetadataTests(unittest.TestCase):
     def test_transaction_keeps_only_previous_maintenance_even_after_persist(self):
         candidate = release.Binding(self.directory, NEW)
         # As the release writes it (deploy.release.Release.journal).
-        writer = Release(SimpleNamespace(state=self.directory, checked=lambda *_: None), None, live=object())
+        writer = Release(SimpleNamespace(state=self.directory), None, live=SimpleNamespace(checked=lambda *_: None))
         writer.journal(NEW, OLD)
         for route in (OLD, NEW):
             durable_json(self.route, route_config(route))
