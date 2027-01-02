@@ -148,6 +148,9 @@ def start(send: Send, name: str, market: dict, at: str | None, candidate: str, s
         raise relayed("PAPER_RUN_ACTIVE", f"this start is under way on {name}; look it up there by its operation ID",
                       "unknown", operation)
     if (prior := known.get("run")) is not None:
+        if "scope" not in prior:  # an earlier version's answer
+            raise refuse("EXEC_MACHINE_VERSION", f"this start is run {prior.get('paper_id')} on {name}, whose version does not say what "
+                                                 "it asked: release the same version on both")
         asked = {"candidate": candidate, "leverage": leverage, "scope": preparation.scope_of(symbols, pool)}
         if {key: prior.get(key) for key in asked} != asked or symbols not in (None, prior.get("symbols")):  # as paper.runs._declared
             raise refuse("OP_ID_CONFLICT", f"this start operation already names another candidate, leverage, contracts or way of "

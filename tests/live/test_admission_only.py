@@ -112,6 +112,7 @@ class AdmissionOnlyTests(unittest.TestCase):
     def test_a_read_that_fails_without_a_refusal_says_live_cannot_read_now(self):
         for failed, code in ((RuntimeError("ledger gone"), "LIVE_RECORD_UNAVAILABLE"),
                              (Refusal("RUNTIME_UNAVAILABLE", "the docker client could not run"), "LIVE_DOCKER_UNAVAILABLE"),  # #7052
+                             (Refusal("RUNTIME_UNAVAILABLE", "git", ("origin/main",)), "LIVE_RECORD_UNAVAILABLE"),
                              (Refusal("LEDGER_UNAVAILABLE", "no answer"), "LIVE_RECORD_UNAVAILABLE")):
             with self.subTest(code=code), patch.object(control, "material", side_effect=failed):
                 status, answer = control.execute(self.config, "material", "s@2", {"symbols": ["BTCUSDT"], "leverage": "3"})

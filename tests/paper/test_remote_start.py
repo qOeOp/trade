@@ -79,6 +79,8 @@ class SendTests(unittest.TestCase):
         again = Machine(prior=prior)
         found = self.start(again, prepare=AssertionError("prepared again"))
         self.assertEqual((found["paper_id"], found["write_status"], again.posts()), (4, "replayed", []))
+        earlier = Machine(prior={key: prior[key] for key in ("paper_id", "candidate", "symbols")})
+        self.assertEqual(refused(self.start, earlier).code, "EXEC_MACHINE_VERSION")
         for changed in ({"candidate": "b@1"}, {"leverage": "5"}, {"scope": "pool"}, {"symbols": ["ETHUSDT"]}):  # as here (#7051)
             with self.subTest(changed=changed):
                 self.assertEqual(refused(self.start, Machine(prior={**prior, **changed})).code, "OP_ID_CONFLICT")
