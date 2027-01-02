@@ -18,7 +18,7 @@ from tests.market.directory import directory, forged, read, seed
 from tests.market.exchange import Exchange, day_ms, serving, zipped
 
 
-TABLE, KIND, STEP = "premium_index", "premiumIndexKlines", 300_000
+TABLE, KIND, STEP, DAY = "premium_index", "premiumIndexKlines", 300_000, 86_400_000
 JAN, FEB = date(2025, 1, 1), date(2025, 2, 1)
 HEAD = "open_time,open,high,low,close,volume,close_time,quote_volume,count,taker_buy_volume,taker_buy_quote_volume,ignore\n"
 
@@ -67,6 +67,61 @@ class SoundTests(unittest.TestCase):
         self.assertEqual(self.sound([]), ([], set(), 0))
 
 
+class RestRowsTests(unittest.TestCase):
+    """If this fails, a preliminary comparison asks Binance for index klines it does not need, or holds other rows than
+    the days' own requests gave."""
+
+    def asking(self, ends: int | None = None):
+        """A stand-in for Binance's endpoint: a kline every 5 minutes up to `ends`, none sampled in the day's first hour."""
+        self.asked = []
+
+        def rest(path, query, patient):
+            self.asked.append((query["startTime"], query["endTime"], query["limit"]))
+            last = query["endTime"] if ends is None else min(query["endTime"], ends)
+            return [[at, "0", "0", "0", f"0.{at // STEP % 9000 + 1000:08d}", "0", at + STEP - 1, "0", 0 if at % DAY < 12 * STEP else 60, "0", "0", "0"]
+                    for at in range(-(-query["startTime"] // STEP) * STEP, last + 1, STEP)][:query["limit"]]
+        return patch.object(sources, "_rest", side_effect=rest)
+
+    def by_day(self, low: int, high: int):
+        """What asking a UTC day at a time gave: each day's own request, its rows in [low, high)."""
+        found = [index_klines.sound(index_klines._rest(index_klines.SERIES[TABLE], "BTCUSDT", day, day + DAY), low, high, "BTCUSDT")[0]
+                 for day in range(low - low % DAY, high, DAY)]
+        return tuple(np.concatenate([np.empty(0, np.int64), *(part[at] for part in found)]) for at in (0, 1))
+
+    def test_rows_are_asked_from_the_last_stored_on_in_pages_and_are_the_days_own(self):
+        first = day_ms(JAN)
+        for label, low, high, requests in (
+                ("a day and ten minutes lacking", first, first + DAY + 2 * STEP, [(first, first + DAY + 2 * STEP - 1, 290)]),
+                ("23 hours from just before midnight", first + DAY - STEP, first + 2 * DAY - 13 * STEP, [(first + DAY - STEP, first + 2 * DAY - 13 * STEP - 1, 276)]),
+                ("47 hours", first, first + 47 * 12 * STEP, [(first, first + 47 * 12 * STEP - 1, 499), (first + 499 * STEP, first + 47 * 12 * STEP - 1, 65)]),
+                ("an end off the grid", first + 7 * STEP, first + 9 * STEP + 1, [(first + 7 * STEP, first + 9 * STEP, 3)]),
+                ("nothing lacking", first + STEP, first + STEP, [])):
+            with self.subTest(label), self.asking():
+                opens, closes = index_klines.rest_rows(TABLE, "BTCUSDT", low, high)
+                self.assertEqual(self.asked, requests)
+                days = range(low - low % DAY, high, DAY)
+                self.assertLessEqual(len(requests), len(days))
+                expected = self.by_day(low, high)
+                self.assertEqual((opens.tolist(), closes.tolist(), opens.dtype, closes.dtype),
+                                 (expected[0].tolist(), expected[1].tolist(), expected[0].dtype, expected[1].dtype))
+                self.assertEqual(len(opens), sum(1 for at in range(low, high, STEP) if at % DAY >= 12 * STEP))
+
+    def test_an_answer_shorter_than_asked_for_is_the_last_and_a_day_is_one_request_as_before(self):
+        first = day_ms(JAN)
+        with self.asking(ends=first + 600 * STEP):  # a contract whose klines end there
+            opens, _ = index_klines.rest_rows(TABLE, "BTCUSDT", first, first + 3 * DAY)
+            self.assertEqual(self.asked, [(first, first + 3 * DAY - 1, 499), (first + 499 * STEP, first + 3 * DAY - 1, 365)])
+            self.assertEqual(opens.tolist(), self.by_day(first, first + 3 * DAY)[0].tolist())
+        with self.asking():
+            index_klines._rest(index_klines.SERIES[TABLE], "BTCUSDT", first, first + DAY)
+            self.assertEqual(self.asked, [(first, first + DAY - 1, 288)])
+        stuck = [[first - STEP, "0", "0", "0", "1", "0", 0, "0", 60]] * 499  # a full page that ends before what was asked
+        with patch.object(sources, "_rest", return_value=stuck) as rest:
+            with self.assertRaises(Refusal) as refused:
+                index_klines.rest_rows(TABLE, "BTCUSDT", first, first + 3 * DAY)
+            self.assertEqual((refused.exception.code, rest.call_count), ("SOURCE_SHAPE", 1))
+
+
 class KeepTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -86,14 +141,14 @@ class KeepTests(unittest.TestCase):
 
     @contextmanager
     def served(self):
-        def rest(kind, parameter, symbol, interval, at, patient):
+        def rest(kind, parameter, symbol, interval, at, end, patient):
             self.assertTrue(patient)
             self.asked.append((symbol, at))
-            self.assertEqual((kind, parameter, interval), (KIND, "symbol", "5m"))
+            self.assertEqual((kind, parameter, interval, end), (KIND, "symbol", "5m", at + DAY))
             if isinstance(answer := self.rest.get((symbol, at), []), Exception):
                 raise answer
             return answer
-        with serving(self.exchange), patch.object(sources, "rest_index_day", side_effect=rest):
+        with serving(self.exchange), patch.object(sources, "rest_index_klines", side_effect=rest):
             yield
 
     def keep(self, members, today: date) -> dict:

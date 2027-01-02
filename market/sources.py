@@ -486,21 +486,30 @@ def _off_grid(ms: int, interval: str) -> bool:
     return ms % STEP_MS[interval] != 0
 
 
-def rest_index_day(kind: str, parameter: str, symbol: str, interval: str, day_ms: int,
-                   patient: bool = True) -> list[tuple[str, str, str]]:
-    """(open_time, close, count) as texts of the UTC day's klines, the open one among them, of a series market.index_klines registers, `parameter` what
-    its endpoint calls the contract; none of a contract Binance no longer knows. One request, of at most 499 rows (weight 2)."""
-    path = f"/fapi/v1/{kind}"
-    try:
-        page = _rest(path, {parameter: check_symbol(symbol), "interval": interval, "startTime": day_ms, "endTime": day_ms + DAY - 1,
-                            "limit": DAY // STEP_MS[interval]}, patient)
-    except Refusal as exc:
-        if exc.code != "SOURCE_UNKNOWN_SYMBOL":
-            raise
-        return []
-    if not isinstance(page, list) or any(not isinstance(item, list) or len(item) < 9 for item in page):
-        raise refuse("SOURCE_SHAPE", f"{path} for {symbol} did not answer klines", missing=(symbol,))
-    return [(str(item[0]), str(item[4]), str(item[8])) for item in page]
+def rest_index_klines(kind: str, parameter: str, symbol: str, interval: str, start_ms: int, end_ms: int,
+                      patient: bool = True) -> list[tuple[str, str, str]]:
+    """(open_time, close, count) as texts of the klines opening in [start_ms, end_ms), the open one among them, of a series market.index_klines registers, `parameter` what
+    its endpoint calls the contract; none of a contract Binance no longer knows. Each request asks for at most 499 rows (weight 2), a UTC day's in one; an answer shorter than asked for is the last."""
+    path, step, rows, cursor = f"/fapi/v1/{kind}", STEP_MS[interval], [], start_ms
+    while cursor < end_ms:
+        left = -(-(end_ms - cursor) // step)
+        limit = min(PAGE["/fapi/v1/klines"], left)
+        try:
+            page = _rest(path, {parameter: check_symbol(symbol), "interval": interval, "startTime": cursor, "endTime": end_ms - 1,
+                                "limit": limit}, patient)
+        except Refusal as exc:
+            if exc.code != "SOURCE_UNKNOWN_SYMBOL":
+                raise
+            return []
+        if not isinstance(page, list) or any(not isinstance(item, list) or len(item) < 9 for item in page):
+            raise refuse("SOURCE_SHAPE", f"{path} for {symbol} did not answer klines", missing=(symbol,))
+        rows += [(str(item[0]), str(item[4]), str(item[8])) for item in page]
+        if limit == left or len(page) < limit:
+            break
+        if not isinstance(page[-1][0], int) or page[-1][0] < cursor:
+            raise refuse("SOURCE_SHAPE", f"{path} for {symbol}: a page of {limit} ends at {page[-1][0]!r}", missing=(symbol,))
+        cursor = page[-1][0] + step
+    return rows
 
 
 def rest_funding(symbol: str, start_ms: int, end_ms: int, patient: bool = True) -> list[tuple[int, str]]:
