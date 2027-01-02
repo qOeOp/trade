@@ -1765,7 +1765,7 @@ class NativeEntryTests(unittest.TestCase):
         self.assertFalse(self.session.stopping or self.session.failed)
 
     def test_a_gtd_entry_that_lapses_in_the_queue_is_denied_alone_during_its_read_and_behind_another(self):
-        """#6750; never held. Without a native gate to deny it, it still ends the run."""
+        """#6750; never held."""
         expiry = -(-(self.ts + 606 * 10**9) // 10**9) * 10**9
         gtd = {"time_in_force": TimeInForce.GTD, "expire_time": expiry}
         first, observation = self.submit_pending(self.limit(price="95.00", **gtd))
@@ -2290,6 +2290,15 @@ class NativeEntryTests(unittest.TestCase):
         self.advance()
         self.assertNotEqual(self.engine.cache.order(order.client_order_id).status, OrderStatus.DENIED)
         self.assertEqual(self.read_events("entry_denied"), [])
+
+    def test_an_entry_outside_membership_whose_denial_fails_ends_the_run(self):
+        self.month_begun()
+        entry = self.limit(price="95.00")
+        with patch.object(live_connection, "deny_natively", side_effect=RuntimeError("native")):
+            with self.assertRaises(RuntimeError):
+                self.source.submit_order(entry)
+        self.assertIsNone(self.engine.cache.order(entry.client_order_id))
+        self.assertTrue(self.session.failed and self.session.stopping)
 
     def test_position_without_a_stop_is_closed_natively_after_the_allowance(self):
         position = self.owned_position()
