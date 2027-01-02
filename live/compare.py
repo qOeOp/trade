@@ -42,7 +42,7 @@ from engine.config import instrument_id, symbol_of, utc_text
 from engine.contract_terms import ended, venue_terms
 from crosscheck import run_journal
 from live import state
-from crosscheck import causes, comparison as shared, rerun
+from crosscheck import comparison as shared, rerun
 from shared.refusals import refuse
 
 
@@ -456,6 +456,9 @@ def measures(compared: Mapping, events: list[dict], since: int | None = None, un
     ended = [row["held_ns"] for row in events if row.get("event") in ("entry_released", "entry_refused", "entry_denied")
              and isinstance(row.get("held_ns"), int) and inside(row.get("ts_init"))]
     return {"groups": sum(inside(group["at_ns"]) for group in compared["groups"] or []),
+            # Listed for reading by hand (crosscheck.causes.attribute), but for those `told`, each when its latest such order was decided.
+            "unclear": sum(bool(group.get("by_hand")) and not told(group) and inside(
+                max((_sent(group, row) for row in group["orders"] if row["stage"] == "decision"), default=group["at_ns"])) for group in compared["groups"] or []),
             "entries_unfilled": sum(row["role"] == "entry" and bool(row["run"]) and not row["run"]["fill"]
                                     and bool(row["replay"]) and bool(row["replay"]["fill"]) for row in rows),
             "partial_fills": sum(bool(row["run"] and row["run"]["fill"] and row["run"]["qty"] is not None
@@ -473,6 +476,11 @@ def measures(compared: Mapping, events: list[dict], since: int | None = None, un
                                         and inside(row.get("ts_init")) for row in events)}}
 
 
+def _sent(group: Mapping, row: Mapping) -> int:
+    """When one of the group's orders was decided, on the side that did so first."""
+    return min((side["init_ns"] for side in (row["run"], row["replay"]) if side and side["init_ns"] is not None), default=group["at_ns"])
+
+
 def told(group: Mapping, refusals: Mapping[str, int] | None = None) -> list[int]:
     """When each thing `compare` lists as unexplained came about in the group, empty for a group it does not list: a decision
     with no known cause, and an order that one side alone had refused and neither filled, whatever the group's cause (as
@@ -480,17 +488,15 @@ def told(group: Mapping, refusals: Mapping[str, int] | None = None) -> list[int]
     or an exit decided otherwise, days after the entry (#7054). `refusals`: when Binance or the run refused each of its orders,
     which can be long after it was sent; a replay's refusal is dated by its order.
 
-    A group that parted in the window's last minute by what one side alone did reads `window_end`, as the other may still do
-    it. So it is dated a minute later, when the other has not: the day whose cut fell between does not tell it, the next one
-    does (#7102)."""
-    def sent(row: Mapping) -> int:
-        return min((side["init_ns"] for side in (row["run"], row["replay"]) if side and side["init_ns"] is not None), default=group["at_ns"])
-    found = {(refusals or {}).get(row["run"]["order"], sent(row)) for row in group["orders"] if row.get("refused_alone")}
+    The decision is the first that no price paid brings about (causes.attribute). What one side alone did in the window's last
+    minute the other may still do, so it reads `window_end`, or by hand. So it is dated a minute later, when the other has not:
+    the day whose cut fell between does not tell it, the next one does (#7102)."""
+    found = {(refusals or {}).get(row["run"]["order"], _sent(group, row)) for row in group["orders"] if row.get("refused_alone")}
     if group.get("cause") == "unexplained" and group.get("stage") == "decision":
-        at = [side and side["init_ns"] for side in (group["orders"][group["first"]][name] for name in ("run", "replay"))]
+        row = group["orders"][group["first"]]
+        at = [side and side["init_ns"] for side in (row["run"], row["replay"])]
         followed = None not in at and abs(at[0] - at[1]) < shared.MINUTE_NS  # not by the order's class: a later day pairs a late one
-        decided = min(sent(row) for row in group["orders"] if row["stage"] == "decision")
-        found.add(decided if followed else max(decided, causes.arose(group) + shared.MINUTE_NS))
+        found.add(_sent(group, row) + (0 if followed else shared.MINUTE_NS))
     return sorted(found)
 
 

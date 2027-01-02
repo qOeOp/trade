@@ -794,14 +794,21 @@ class Sending(Base):
                              "fees": {"difference": "0.01"}, "equity_change": {"difference": "-0.4"},
                              "holds": {"held": 2, "held_ns_median": 4 * 10**9, "held_ns_p90": 31 * 10**9}}}
         sent = [(key, text) for key, text in notify.messages(run(compare=done)) if ":compare" in key]
-        self.assertEqual([key for key, _ in sent], ["run-a:compare:2026-11-08", "run-a:compare-week:2026-11-08"])
+        self.assertEqual([key for key, _ in sent], ["run-a:compare:2026-11-08T03:00:00Z:2026-11-08T03:00:00Z:2", "run-a:compare-week:2026-11-08"])
+        # A replay that did not pass leaves the same findings fresh the next day: told once (#6908).
+        again = {**done, "day": "2026-11-09", "state": "failed", "code": "NATIVE_EXIT_NONZERO", "failures": 1}
+        self.assertEqual([key for key, _ in notify.messages(run(compare=again)) if ":compare" in key], [sent[0][0]])
+        later = {**again, "unexplained": [*again["unexplained"], {"at": "2026-11-09T05:00:00Z"}]}  # as many, another among them
+        self.assertNotIn(sent[0][0], [key for key, _ in notify.messages(run(compare=later))])
         self.assertIn("2 of its decisions differ from the replay's with no known cause, or have an order that only one side had refused (the first at "
                       "2026-11-08T03:00:00Z)", sent[0][1])
         self.assertIn("9 decisions, 3 unexplained; entries the replay filled and Live did not: 1; partial fills: 0; "
                       "mean adverse slippage: 2.2 bps over 7 fills sent alike; fees Live less replay: 0.01 USDT; equity change Live less "
                       "replay: -0.4 USDT; held entries: 2 (median 4 s, p90 31 s)", sent[1][1])
         for slippage, told in ((2.25, "2.2 bps over 7 fills sent alike"), (None, "none sent alike")):
-            apart = {**done, "measures": {**done["measures"], "fills_apart": 2, "adverse_slippage_bps": slippage}}
+            apart = {**done, "measures": {**done["measures"], "fills_apart": 2, "unclear": 3, "adverse_slippage_bps": slippage}}
+            self.assertIn("unexplained; 3 could not be told from another decision (`live compare` lists them as by_hand, to be read); entries",
+                          [text for key, text in notify.messages(run(compare=apart)) if "compare-week" in key][0])
             self.assertIn(f"mean adverse slippage: {told} (2 left out: sent at another time or as another type); fees",
                           [text for key, text in notify.messages(run(compare=apart)) if "compare-week" in key][0])
         weekday = {**done, "day": "2026-11-09", "unexplained_count": 0}
@@ -809,6 +816,9 @@ class Sending(Base):
         for failures, expected in ((1, []), (2, ["run-a:compare-failed:2026-11-09"])):
             failed = {"day": "2026-11-09", "state": "failed", "code": "LIVE_COMPARE_EMPTY", "failures": failures}
             self.assertEqual([key for key, _ in notify.messages(run(compare=failed)) if ":compare" in key], expected)
+            for day, told in ((9, ["run-a:compare-failed:2026-11-09"]), (10, expected)):  # the run's last day, or one before it (#6908)
+                ended = run(state_="clean_stopped", compare=failed, terminal={"observed_ns": str(DAY + (day - 9) * 24 * HOUR + HOUR)})
+                self.assertEqual([key for key, _ in notify.messages(ended) if ":compare" in key], told)
 
     def test_an_ended_run_stays_read_until_its_last_day_is_compared_or_three_days_pass(self):
         self.tick(DAY)

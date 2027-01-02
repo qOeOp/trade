@@ -287,6 +287,54 @@ class Compare(unittest.TestCase):
                 self.assertEqual(given["end"], START + 12 * MINUTE)
                 self.assertEqual((result["summary"]["same"], result["summary"]["differs"]), (1, 0))
 
+    def test_a_fill_at_another_price_hides_no_later_decision(self):
+        """#6908: what follows a difference is a consequence, and a Live fill is seldom at the replay's price."""
+        def changed(events, kind, suffix, **given):
+            return [{**event, **given} if event["type"] == kind and event["client_order_id"].endswith(suffix) else event for event in events]
+
+        def sized(events, qty):
+            return [{**event, **{key: qty for key in ("quantity", "last_qty") if key in event}} for event in events]
+        mine, more = trade("L", "P-1", "0.00004"), trade("M", "P-2", "0.00004", at=20)
+        same = trade("S", "R-2", "0.00004", at=20)
+        priced = changed(trade("R", "R-1", "0.00004"), "OrderFilled", "-E", last_px="99.9")
+        cancelled = [{"event": "entry_cancel_requested", "client_order_id": "M-E", "reason": "disconnected", "observed_ns": close_of(20) + 9}]
+        late = changed(mine, "OrderFilled", "-T", ts_event=close_of(18))
+        for name, run, replay, journal, told in (
+                ("the fill alone", mine, priced, [], 0),
+                ("a later fill at another price too", [*mine, *more], [*priced, *changed(same, "OrderFilled", "-E", last_px="99.9")], [], 0),
+                ("a trade the run alone made", [*mine, *more], priced, [], 1),
+                ("a trade its gate withdrew", [*mine, more[0]], [*priced, *same], cancelled, 0),
+                ("another size by a step, as the other equity gives", [*mine, *sized(more, "0.003")], [*priced, *same], [], 0),
+                ("ten times the size", [*mine, *sized(more, "0.02")], [*priced, *same], [], 1),
+                ("another size and another stop", [*mine, *changed(sized(more, "0.003"), "OrderInitialized", "-S", trigger_price="90.0")], [*priced, *same], [], 1),
+                ("a stop set from that fill, and a later trade the run alone made", [*mine, *more],
+                 changed(priced, "OrderInitialized", "-S", trigger_price="94.9"), [], 1),
+                ("a later stop set from its own fill", [*mine, *more],
+                 [*priced, *changed(changed(same, "OrderFilled", "-E", last_px="99.9"), "OrderInitialized", "-S", trigger_price="94.9")], [], 0),
+                ("a later stop further off than its fill", [*mine, *more],
+                 [*priced, *changed(changed(same, "OrderFilled", "-E", last_px="99.9"), "OrderInitialized", "-S", trigger_price="94.0")], [], 1),
+                ("a later exit moved by three times its fill, which another decision can do too: read by hand", [*mine, *more],
+                 [*priced, *changed(changed(same, "OrderFilled", "-E", last_px="99.9"), "OrderInitialized", "-S", trigger_price="94.7")], [], 0),
+                ("an exit filled much later, and what the replay did meanwhile", late, [*priced, *trade("S", "R-2", "0.00004", at=12)], [], 0)):
+            with self.subTest(name), tempfile.TemporaryDirectory() as root:
+                self.root = Path(root)
+                pack = Pack(self.root, minutes=40)
+                out = self.root / "runs" / pack.run_id / "out"
+                with gzip.open(out / "evidence" / "reports-9" / "order_events.jsonl.gz", "wt") as stream:
+                    stream.writelines(json.dumps(event) + "\n" for event in run)
+                whole = (out / "events.jsonl").read_text().split("\n")[:-1]  # without the torn line
+                (out / "events.jsonl").write_text("".join(line + "\n" for line in [*whole, *map(json.dumps, journal)]))
+                self.compared(pack, replay)
+                self.assertEqual((len(self.found["unexplained"]), self.found["summary"]["by_hand"], self.found["measures"]["unclear"]),
+                                 (told, *[int("by hand" in name)] * 2))
+
+    def test_an_order_to_read_by_hand_counts_when_it_was_decided_not_when_its_trade_began(self):
+        """#6944: a stop moved days after its entry belongs to the week it was moved in."""
+        rows = [{"role": role, "side": "BUY", "class": kind, "stage": stage, "run": {"order": role, "init_ns": at, "fill": None, "qty": None}, "replay": None}
+                for role, kind, stage, at in (("entry", "price", "fill", 2), ("stop", "price", "decision", 50), ("target", "same", None, 60))]
+        found = {"groups": [{"at_ns": 2, "by_hand": True, "cause": "unexplained", "stage": "fill", "orders": rows}], "equity": {"run": [], "replay": []}}
+        self.assertEqual([compare.measures(found, [], *week)["unclear"] for week in ((0, 40), (40, 80))], [0, 1])
+
     def test_a_decision_on_the_windows_last_bar_is_compared_though_it_reached_the_run_after_its_close(self):
         """The window ends at the last bar's close; Live decides on that bar when it arrives, after the close, the
         replay at it. Its fill up to the next close counts with it, and a fill the venue made in the window that reached
@@ -496,8 +544,10 @@ class Compare(unittest.TestCase):
         other = trade("R", "R-1", "0.00004")[:2]
         kept = order("R-S", "STOP_LOSS", "SELL", close_of(3), price=None, trigger="95.0", kind="STOP_MARKET")
         for run, replay, dated in (([stop, refused(7)], [*other, kept], [7]),  # refused at its trigger, long after it was sent
-                                   ([target | {"ts_init": close_of(7)}], other, [7]),  # an exit of its own
-                                   ([target | {"ts_init": close_of(5)}, stop, refused(8)], [*other, kept], [5, 8])):  # both
+                                   ([target | {"ts_init": close_of(7)}], other, [8]),  # an exit of its own, a minute after it (#7102)
+                                   # the same after a stop that only moved with the entry's fill, which is nothing to tell (#6944)
+                                   ([stop | {"trigger_price": "94.9"}, target | {"ts_init": close_of(7)}], [*other, kept], [8]),
+                                   ([target | {"ts_init": close_of(5)}, stop, refused(8)], [*other, kept], [6, 8])):  # both
             with self.subTest(dated=dated):
                 shutil.rmtree(self.root / "out", ignore_errors=True)
                 with gzip.open(reports, "wt") as stream:
@@ -519,7 +569,8 @@ class Compare(unittest.TestCase):
                                        (pack.orders[:2], [both], [], (1, 0)), (pack.orders[:2], [both], [stop], (1, 0)),
                                        # Parted at the entry first, so the day does not read it as its window's end.
                                        ([pack.orders[0] | {"price": "99.0"}, pack.orders[1]], [sized], [], (1, 0)),
-                                       ([pack.orders[0], pack.orders[1] | {"last_px": "99.9"}], [], [], (1, 0))):
+                                       # After a fill at another price the day reads it by hand.
+                                       ([pack.orders[0], pack.orders[1] | {"last_px": "99.9"}], [], [], (0, 1))):
             with self.subTest(days=days, run=len(run), more=len(more), entry=entry[1]['last_px']):
                 with gzip.open(reports, "wt") as stream:
                     stream.writelines(json.dumps(event) + "\n" for event in [*entry, *run])
@@ -653,7 +704,7 @@ class Compare(unittest.TestCase):
                   {"event": "entry_refused", "ts_init": 30, "held_ns": None}, {"event": "entry_held", "ts_init": 100}]
         found = compare.measures({"groups": groups, "equity": equity}, events, 0, 50)
         self.assertEqual(found, {"groups": 3, "entries_unfilled": 1, "partial_fills": 1, "fills_paired": 3,
-                                 "fills_apart": 0, "adverse_slippage_bps": 5.0,
+                                 "fills_apart": 0, "unclear": 0, "adverse_slippage_bps": 5.0,
                                  "fees": {"run": "0.12", "replay": "0.16", "difference": "-0.04"},
                                  "equity_change": {"run": "3", "replay": "4", "difference": "-1"},
                                  "holds": {"held": 2, "held_ns": [5 * 10**9, 60 * 10**9], "held_ns_median": 5 * 10**9,

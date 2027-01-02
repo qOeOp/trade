@@ -37,7 +37,8 @@ bars missing or unlike the archive's, when a second replay on the bars the run r
 (causes.judged): that one lies near the difference shows nothing. Only when none applies is it unexplained, and only an
 unexplained difference that the replay made alone (a group or an order only the replay had) is a look-ahead suspect.
 Once the paths part, the positions they trade from differ, so each later difference up to the next agreeing group is
-a consequence of that first one. After a late bar in a Paper run, one more replay, which has each bar when the run did, tells
+a consequence of that first one, but that after a difference of prices paid, fees or funding alone only what those bring
+about is (causes.attribute, #6908, #6944). After a late bar in a Paper run, one more replay, which has each bar when the run did, tells
 what the bar did not bring about: that is unexplained (causes.followed, #6875).
 
 A live bar is late when the run received it more than LATE_NS after Binance sent it (its event time E,
@@ -75,7 +76,7 @@ from crosscheck.equity import (LISTED, Ranges, MILLISECOND_NS, MINUTE_NS, amount
                            replay_equity, replay_funding, run_funding, text)
 
 
-FORMAT = "run-comparison@2027-01-02.2"
+FORMAT = "run-comparison@2027-01-02.3"
 PAIR_NS = 10 * MINUTE_NS  # an uncalibrated example value: entries further apart are different trades
 ROLES = {"ENTRY": "entry", "STOP_LOSS": "stop", "TAKE_PROFIT": "target"}
 BAR_FIELDS = ("open", "high", "low", "close", "volume")
@@ -274,7 +275,7 @@ def _terms_of(order: Mapping | None) -> tuple:
 
 def pair(run: list[dict], replay: list[dict]) -> list[tuple[dict | None, dict | None]]:
     """Run and replay groups paired per contract and side, the nearest entry decisions within PAIR_NS first (an equal
-    order before a different one at the same distance); the rest stand alone. By the earlier side's start."""
+    order before a different one at the same distance, exits with no entry by their type and, within a minute, their price first); the rest stand alone. By the earlier side's start."""
     def kind(group: Mapping) -> tuple:
         return group["instrument"], group["side"], group["entry"] is None
 
@@ -288,11 +289,14 @@ def pair(run: list[dict], replay: list[dict]) -> list[tuple[dict | None, dict | 
         start, near = _start(mine), starts.get(kind(mine), [])
         for at, j in near[bisect_left(near, (start - PAIR_NS, -1)):bisect_right(near, (start + PAIR_NS, len(replay)))]:
             other = replay[j]
-            candidates.append((abs(start - at), _terms_of(mine["entry"]) != _terms_of(other["entry"]), i, j))
+            unlike = () if mine["entry"] else tuple(mine["exits"][0][term] != other["exits"][0][term] for term in ("type", "price", "trigger"))
+            if unlike:  # exits of one moment: a stop and a target, or two stops
+                unlike = unlike[0], abs(start - at) > MINUTE_NS, *unlike[1:]
+            candidates.append((unlike, abs(start - at), _terms_of(mine["entry"]) != _terms_of(other["entry"]), i, j))
     taken_run: set[int] = set()
     taken_replay: set[int] = set()
     pairs: list[tuple[dict | None, dict | None]] = []
-    for _, _, i, j in sorted(candidates):
+    for _, _, _, i, j in sorted(candidates):
         if i not in taken_run and j not in taken_replay:
             taken_run.add(i)
             taken_replay.add(j)
@@ -636,7 +640,7 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
     compared = None
     if replay_events is None:
         summary |= dict.fromkeys(("replay_orders", "replay_fills", "groups", "same", "differs", "run_only",
-                                  "replay_only", "consequences", "look_ahead_suspects", "trail_unknown"))
+                                  "replay_only", "consequences", "by_hand", "look_ahead_suspects", "trail_unknown"))
     else:
         replay_orders = orders(replay_events)
         mine, run_groups = run_funding(run.get("settlements") or []), groups(run_orders)
@@ -648,7 +652,9 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
                              found, warmed, contract, start, end, run.get("gate"), received_rows, run.get("held"),
                              run.get("interrupted"), run.get("unbooked") or (),
                              {symbol: Decimal(str(item["size_increment"])) for symbol, item in (run.get("terms") or {}).items()
-                              if item.get("size_increment") is not None}, run.get("delisted"))
+                              if item.get("size_increment") is not None}, run.get("delisted"),
+                             {symbol: Decimal(str(item["price_increment"])) for symbol, item in (run.get("terms") or {}).items()
+                              if item.get("price_increment") is not None})
         compared = against(replay_orders, reports)
         if on is not None:
             def again(*late: str) -> list[dict] | None:
@@ -663,6 +669,7 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
                     **{kind: sum(group["class"] == kind for group in compared)
                        for kind in ("same", "differs", "run_only", "replay_only")},
                     "consequences": sum(group.get("cause") == "consequence" for group in compared),
+                    "by_hand": sum(bool(group.get("by_hand")) for group in compared),
                     "look_ahead_suspects": sum(bool(group.get("look_ahead_suspect")) for group in compared),
                     # Order pairs whose trailing terms a side's events did not carry (a Paper run with no sealed
                     # native events: a crash, a preliminary --until comparison), compared without them.

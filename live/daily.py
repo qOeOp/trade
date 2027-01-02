@@ -96,7 +96,7 @@ def combine(found: list[dict]) -> dict:
         return None if None in values else text(sum((Decimal(value) for value in values), Decimal(0)))
 
     return {"groups": sum(item["groups"] for item in found),
-            "entries_unfilled": sum(item["entries_unfilled"] for item in found),
+            "unclear": sum(item["unclear"] for item in found), "entries_unfilled": sum(item["entries_unfilled"] for item in found),
             "partial_fills": sum(item["partial_fills"] for item in found), "fills_paired": paired,
             "fills_apart": sum(item["fills_apart"] for item in found),
             "adverse_slippage_bps": (sum(value * count for value, count in slipped) / sum(count for _, count in slipped)
@@ -128,12 +128,12 @@ def comparable(status: dict) -> bool:
 
 
 def _week(root: Path, market: dict, run_id: str, pack: dict, since: int, bound: int, fresh: int,
-          output: Path, stages: str | None = None) -> tuple[list[dict], list[dict], str | None, int]:
+          output: Path, stages: str | None = None) -> tuple[list[dict], list[dict], str | None, int, str | None]:
     """Replay every trading start that reaches into [since, bound), cut at `bound`: (segments, decisions not explained
-    since `fresh`, market day, decisions not explained in the week)."""
+    since `fresh`, market day, decisions not explained in the week, the first problem of a replay that did not pass)."""
     from live import compare
     from replay import held
-    segments, unexplained, market_day, week = [], [], None, 0
+    segments, unexplained, market_day, week, problem = [], [], None, 0, None
     kept = None if stages else root / HELD / run_id  # no replay of another host's run stays up between days: this computer's memory is its user's
     if kept is not None:
         (root / HELD).mkdir(mode=0o700, exist_ok=True)
@@ -151,14 +151,16 @@ def _week(root: Path, market: dict, run_id: str, pack: dict, since: int, bound: 
                 continue  # no whole minute before the cut
             raise
         market_day = result["market_day"]
+        if result["replay"]["status"] != "passed" and problem is None:
+            problem = next((item["code"] for item in result["replay"].get("problems") or ()), "replay")
         segments.append({"number": number, "of": result["segment"]["of"], "window": result["window"],
-                         "summary": result["summary"], "replay": {"status": result["replay"]["status"]},
+                         "summary": {key: value for key, value in result["summary"].items() if key != "by_hand"}, "replay": {"status": result["replay"]["status"]},
                          "measures": result["measures"]})
         week += sum(since <= row["at_ns"] < bound for row in result["unexplained"])
         unexplained += [row for row in result["unexplained"] if fresh <= row["at_ns"] < bound]
     if kept is not None:
         held.release(kept, lambda name: name.split("-")[0] in replayed)  # its replay with an asked flag too (crosscheck.rerun.replay)
-    return segments, unexplained, market_day, week
+    return segments, unexplained, market_day, week, problem
 
 
 def pending(directory: Path, pack: Mapping, status: dict, today: int) -> tuple[int, dict] | None:
@@ -220,7 +222,7 @@ def compare_run(root: Path, market: dict, run_id: str, today: int, output: Path,
         return {**base, "state": "failed", "code": blocked, "failures": streak + 1}
     write_record(root, run_id, {**base, "state": "running", "failures": streak})
     try:
-        segments, unexplained, market_day, week = _week(root, market, run_id, pack, since, bound, fresh, output, stages)
+        segments, unexplained, market_day, week, problem = _week(root, market, run_id, pack, since, bound, fresh, output, stages)
     except Refusal as exc:
         code = exc.code
         if code == "COMPARE_UNCOVERED":
@@ -233,7 +235,9 @@ def compare_run(root: Path, market: dict, run_id: str, today: int, output: Path,
     if not segments:
         return {**base, "state": "empty", "code": None, "failures": 0}
     unexplained.sort(key=lambda row: row["at_ns"])
-    return {**base, "state": "done", "code": None, "failures": 0, "done": day, "market_day": market_day,
+    # A replay that did not pass agrees with nothing it did not reach: its day failed, and is compared again with the next (#6908).
+    outcome = {"state": "done", "failures": 0, "done": day} if problem is None else {"state": "failed", "failures": streak + 1}
+    return {**base, **outcome, "code": problem, "market_day": market_day,
             "segments": [{key: value for key, value in item.items() if key != "measures"} for item in segments],
             "measures": combine([item["measures"] for item in segments]),
             "unexplained": unexplained[:LISTED], "unexplained_count": len(unexplained), "unexplained_week": week,

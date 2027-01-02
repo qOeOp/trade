@@ -30,6 +30,8 @@ export type Group = {
   funding: { run: string | null; replay: string | null };
   class: "same" | "differs" | "run_only" | "replay_only"; stage: Stage | null; first: number | null;
   cause?: Cause; look_ahead_suspect?: boolean; follows?: string;
+  /** Its orders can come of other prices paid, or of another decision: to be read by hand. */
+  by_hand?: boolean;
   evidence?: { missing_bars: number; late_bars: number; late_aggregate_bars: number; unknown_bars: number; side_down_bars: number; side_down_reasons: SideDown[];
                published_late_bars: number;
                publication_delay_ms: string | null; early_bars: number; early_lead_ms: string | null; differing_bars: number;

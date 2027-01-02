@@ -16,9 +16,11 @@ from engine.config import symbol_of, utc_text
 from engine.kline_events import LATE_NS
 
 
+REACH = 5  # times what money alone explains that may still come of it: a target of four times the risk, another contract's open result
 ON_TIME_NS = MINUTE_NS  # a decision or fill within one bar of its counterpart is on time
 CAUSES = ("settlement", "late_bar", "late_aggregate", *fed.VALUES, "warmup", "contract_terms",
           "window_end", "entry_gate", "held", "unbooked_funding", "missing_bar", "bar_mismatch")  # in this order, those of judged() last
+MONEY_CAUSES = ("unexplained", "contract_terms", "settlement", "unbooked_funding")  # not of what the source read
 OWN_CAUSES = ("settlement", "window_end", "entry_gate", "unbooked_funding")  # read from the group's own orders, not from what lies near it
 # A contract's bar evidence kinds, each counted as `<kind>_bars` in this order (the summary's). Each is a list or dict of
 # bars(), except `published_late`: the live bars Binance sent more than LATE_NS after their close (its `sent`).
@@ -111,8 +113,8 @@ def _unbooked_size(group: Mapping, unbooked: Iterable[Mapping], step: Decimal | 
     notional than an entry of at most ENTRY_EQUITY_MULTIPLE times equity moves with it, plus one quantity step of
     rounding (`step`, the contract's size increment; unknown, None). Else None."""
     from engine.order_rules import ENTRY_EQUITY_MULTIPLE  # Nautilus, as late_aggregates
-    row = group["orders"][group["first"]] if group["stage"] == "decision" and group.get("first") is not None else None
-    if (row is None or step is None or row["class"] != "quantity" or row["role"] != "entry"
+    row = group["orders"][0]  # whatever another order of it parts in as well
+    if (group["stage"] != "decision" or step is None or row["class"] != "quantity" or row["role"] != "entry"
             or None in (row["run"]["qty"], row["replay"]["qty"])):
         return None
     owed = sum((item["funding"] for item in unbooked
@@ -121,6 +123,73 @@ def _unbooked_size(group: Mapping, unbooked: Iterable[Mapping], step: Decimal | 
     price = Decimal(row["run"]["price"] or row["run"]["trigger"] or 0)
     within = abs(run_qty - replay_qty) * price <= ENTRY_EQUITY_MULTIPLE * abs(owed) + step * price
     return owed if owed != 0 and (run_qty > replay_qty) == (owed < 0) and price > 0 and within else None
+
+
+def _money(group: Mapping) -> Decimal:
+    """What `group` can leave the sides' accounts apart by: its results, fees and funding, and its entry's other price while open."""
+    def result(side: str) -> tuple[Decimal, Decimal]:
+        fills = [(item["side"], item[side]["fill"]) for item in group["orders"] if item[side] and item[side]["fill"]]
+        opened = Decimal(fills[0][1]["px"]) if fills else Decimal(0)
+        return opened, Decimal((group.get("funding") or {}).get(side) or 0) + sum(
+            ((1 if way == "SELL" else -1) * Decimal(fill["qty"]) * (Decimal(fill["px"]) - opened) - Decimal(fill["commission"] or 0)
+             for way, fill in fills), Decimal(0))
+    (mine, run), (theirs, replay) = result("run"), result("replay")
+    held = max((Decimal(side["fill"]["qty"]) for side in (group["orders"][0]["run"], group["orders"][0]["replay"]) if side and side["fill"]), default=Decimal(0))
+    return abs(run - replay) + (abs(mine - theirs) * held if mine and theirs else 0)
+
+
+def _from_money(group: Mapping, money: Decimal, step: Decimal | None, tick: Decimal) -> str | None:
+    """Whether all that differs in the group can come of prices paid, fees and funding, its sides having decided alike (#6908, #6944):
+    `yes`: fill prices, fees, funding; an entry's size by what one sized from equity moves with `money` (as _unbooked_size), its
+      exits' by no more; and an exit's price that lies as far from its own entry's fill on both sides, in price or in proportion;
+    `unclear`: an exit's price moved otherwise, or an entry's size by more, each by at most REACH times as much: a target of
+      several times the risk or another contract's open position does so, and so does another decision;
+    `apart`: an entry filled in part on one side alone, its exits differing by no more than that, or an exit whose price so moved
+      and that then filled on one side alone or at another time, which the rest of the group follows;
+    None: an entry's other size where the contract's size increment (`step`) is not known, and anything else, which no price paid brings about: an order of one side only or decided at another time, another size or price."""
+    from engine.order_rules import ENTRY_EQUITY_MULTIPLE
+    found, moved, part, apart = "yes", False, False, Decimal(0)  # `apart`: the entry's sizes, or what it filled of them
+    fills = [Decimal(side["fill"]["px"]) for side in (group["orders"][0]["run"], group["orders"][0]["replay"])
+             if side and side["fill"] and group["orders"][0]["role"] == "entry"]
+    for item in group["orders"]:
+        run, replay = item["run"], item["replay"]
+        if not run or not replay or item["class"] not in ("same", "quantity", "price", "amount", "run_only", "replay_only"):
+            return None
+        for term in ("price", "trigger", *(() if item.get("trail_unknown") else TRAIL_TERMS)):
+            mine, theirs = run.get(term), replay.get(term)
+            if mine == theirs:
+                continue
+            if (item["role"] == "entry" or term not in ("price", "trigger", "activation", "trailing_offset") or None in (mine, theirs)
+                    or len(fills) < 2 or fills[0] == fills[1]):
+                return None
+            (paid, given), moved = fills, True
+            away = abs(Decimal(mine) - Decimal(theirs))
+            if (abs(Decimal(mine) * given / paid - Decimal(theirs)) > tick
+                    and (term == "trailing_offset" or abs((Decimal(mine) - paid) - (Decimal(theirs) - given)) > tick)):
+                if term == "trailing_offset" or away > REACH * abs(paid - given) + tick:
+                    return None
+                found = "unclear"
+        sizes = Decimal(0)
+        if run["qty"] != replay["qty"]:
+            if None in (run["qty"], replay["qty"]):
+                return None
+            sizes = abs(Decimal(run["qty"]) - Decimal(replay["qty"]))
+        filled = abs(Decimal(run["fill"]["qty"]) - Decimal(replay["fill"]["qty"])) if run["fill"] and replay["fill"] else Decimal(0)
+        if item["role"] != "entry" and group["orders"][0]["role"] == "entry":
+            if max(sizes, filled) > apart:
+                return None
+        else:
+            if sizes:
+                price = Decimal(run["price"] or run["trigger"] or (run["fill"] or {}).get("px") or 0)
+                if step is None or price <= 0 or sizes * price > REACH * ENTRY_EQUITY_MULTIPLE * money + step * price:
+                    return None
+                if sizes * price > ENTRY_EQUITY_MULTIPLE * money + step * price:
+                    found = "unclear"
+            part = filled > 0 and any(Decimal(side["fill"]["qty"]) < Decimal(side["qty"] or 0) for side in (run, replay))
+            apart = max(sizes, filled)
+        if bool(run["fill"]) != bool(replay["fill"]) or run["fill"] and abs(run["fill"]["ts_ns"] - replay["fill"]["ts_ns"]) > ON_TIME_NS:
+            return "apart" if moved else None
+    return "apart" if part else found
 
 
 def awaited(missing: Iterable[int], live: Iterable[int], paused: Iterable[tuple[int, int]]) -> dict[int, tuple[int, int]]:
@@ -156,7 +225,7 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
               received_rows: Mapping[str, Mapping[str, dict]] | None = None, held: int | None = None,
               interrupted: Mapping[str, list[tuple[int, int]]] | None = None,
               unbooked: Iterable[Mapping] = (), steps: Mapping[str, Decimal] | None = None,
-              delisted: Mapping[str, int] | None = None) -> list[dict]:
+              delisted: Mapping[str, int] | None = None, ticks: Mapping[str, Decimal] | None = None) -> list[dict]:
     """Each group pair with its cause when it differs (CAUSES, in order; else unexplained), whether it is a
     look-ahead suspect, or the earlier difference it follows. `held`: when a Paper run of a source without the
     recovery protocol was first held (engine.paper_session; its first `resumed`): from then on it sent no entry and
@@ -165,7 +234,10 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
     the bars missing there are the hold's, not evidence (every resume misses at least one). A missing or different bar is evidence
     here and no cause (judged gives those), but for one the run was down in (`down`: awaited), which it had once resumed.
     `unbooked`: the settlements a Paper run's account did not book, `steps` its contracts' size increments
-    (_unbooked_size)."""
+    (_unbooked_size) and `ticks` their price increments. After a difference that came of money alone (_from_money) only what comes of
+    it too is its consequence; any other has its own cause, or a decision unlike the replay's would pass until a whole trade agrees
+    (#6908, #6944). Where an exit's price moved with its entry's fill the group first differs in that fill; `by_hand` marks
+    one whose orders cannot be told from another decision, which is listed: as a consequence it fails nothing."""
     unbooked = list(unbooked)
     gate = gate or {}
     # The entries a gate ended, and those denied alone after Binance refused them, excused on purpose (#6845, #6873); not one withdrawn
@@ -176,6 +248,8 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
     # Its first group since a whole agreement that differs in a fee or its funding alone: what was traded agrees, and only
     # an entry's quantity can follow from it, sized from the equity it moved (#6944).
     paid: dict[str, int] = {}
+    money = Decimal(0)  # what the sides' accounts can differ by so far
+    moneyed: set[str] = set()  # the contracts whose sides have parted in money alone
     empty: dict = dict.fromkeys((*BAR_KINDS, "sent"), ())
     sorted_closes: dict[tuple[str, bool], tuple[dict, ...]] = {}  # each contract's closes sorted once, for _within
     for group in compared:
@@ -184,24 +258,39 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
         for row in group["orders"]:
             if row.get("refused_alone") and row["run"]["order"] in gated:
                 del row["refused_alone"]  # its entry gate (_gated) ended it
+        owed_to = sum((abs(item["funding"]) for item in unbooked if item.get("funding") is not None and item["settlement_ns"] <= first), Decimal(0))
+        # An exit of one side alone in the last minute can be the window's end, as in `window_end`: the rest is asked, and the group read by hand.
+        rest = [row for i, row in enumerate(group["orders"]) if not i or row["class"] not in ("run_only", "replay_only") or arose({**group, "orders": [row]}) < end - MINUTE_NS]
+        if all(row["stage"] not in ("decision", "fill") for row in rest):
+            rest = group["orders"]  # that exit alone, or with a fee (arose): `window_end` names it
+        given = money + owed_to, (steps or {}).get(symbol), (ticks or {}).get(symbol, Decimal(0))
+        came = _from_money(group | {"orders": rest}, *given)
+        if came is None and group["class"] == "differs" and (own := [  # it parts in the earliest decision that no price paid brings about
+                i for i, row in enumerate(group["orders"]) if row["stage"] == "decision" and _from_money(group | {"orders": [group["orders"][0], row][not i:]}, *given) is None]):
+            group["first"] = min(own, key=lambda i: min(side["init_ns"] or 0 for side in (group["orders"][i]["run"], group["orders"][i]["replay"]) if side))
+        money += _money(group)
+        if came and len(rest) < len(group["orders"]):
+            came = "apart"
+        if came and group["stage"] == "decision" and (
+                (row := group["orders"][group["first"]])["class"] == "price" or row not in rest and arose(group) < end - MINUTE_NS):
+            group |= {"stage": "fill", "first": next((i for i, item in enumerate(group["orders"]) if item["stage"] == "fill"), 0)}
+        if came in ("unclear", "apart"):
+            group["by_hand"] = True
         if group["class"] == "same":
             agreed[symbol] = max(first, agreed.get(symbol, start))
-            parted.pop(symbol, None)
-            paid.pop(symbol, None)
+            closed = group["orders"][0]["role"] == "entry" or any(row["run"]["fill"] for row in group["orders"])  # else an exit that closed nothing, which shows nothing of the accounts
+            if closed or symbol not in moneyed:
+                parted.pop(symbol, None)
+            if closed:
+                paid.pop(symbol, None)
             continue
-        follows = parted.get(symbol, paid.get(symbol) if traded_alike(group) or size_alone(group) else None)
-        since = agreed.get(symbol, start)
-        if traded_alike(group):
-            agreed[symbol] = max(first, since)
-            parted.pop(symbol, None)
-            paid.setdefault(symbol, first)
-        if follows is not None:
-            group |= {"cause": "consequence", "follows": utc_text(follows), "look_ahead_suspect": False}
-            continue
-        if not traded_alike(group):
-            parted[symbol] = first
+        if symbol in parted:
+            follows = parted[symbol] if came or symbol not in moneyed else None
+        else:
+            follows = paid.get(symbol) if traded_alike(group) or came and size_alone(group) else None
         # The inputs since the previous agreeing group was decided: that it agreed later, while still open (a
         # concurrent position), shows nothing about the inputs this group's decision read.
+        since = agreed.get(symbol, start)
         inputs = found.get(symbol) or empty
         rows = {name: (received_rows or {}).get(name, {}).get(symbol) or empty for name in fed.VALUES}
         after = held is not None and last >= held
@@ -219,6 +308,19 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
                      for name, item in zip(fed.VALUES, others, strict=True) for kind in fed.KINDS}
         listed = [at for item, kinds in ((bars, CAUSAL_BAR_KINDS), *((item, fed.KINDS) for item in others)) for kind in kinds
                   for at in _within(item[kind], since, last)]
+        if traded_alike(group):
+            agreed[symbol] = max(first, since)
+            parted.pop(symbol, None)
+            paid.setdefault(symbol, first)
+        if follows is not None:
+            group |= {"cause": "consequence", "follows": utc_text(follows), "look_ahead_suspect": False}
+            if came == "apart":
+                moneyed.discard(symbol)
+            elif symbol in moneyed and not listed:  # what it read unlike the archive in between may still show later
+                agreed[symbol] = max(first, since)  # in what it decided
+            continue
+        if not traded_alike(group):
+            parted[symbol] = first
         evidence["first"] = utc_text(min(listed)) if listed else None
         warm = warmed.get(symbol)
         evidence["warmup"] = bool(warm and not warm["same"] and first < start + warm["reach_ns"])
@@ -237,6 +339,10 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
         cause = next((name for name in CAUSES if known.get(name)), "unexplained")
         if cause == "entry_gate" and group["class"] == "run_only" and not any(row["run"]["fill"] for row in group["orders"]):
             del parted[symbol]  # an entry the run alone decided and never sent changed nothing that a later difference could follow
+        # What a source read may stay in its state, so after such a cause every later difference can follow from it.
+        (moneyed.add if came in ("yes", "unclear") and cause in MONEY_CAUSES else moneyed.discard)(symbol)
+        if symbol in moneyed and evidence["first"] is None:
+            agreed[symbol] = max(first, since)
         early = [inputs["early"][close] for close in _within(bars["early"], since, last)]
         evidence |= {"early_bars": len(early), "early_lead_ms": text(Decimal(max(early)) / MILLISECOND_NS) if early else None}
         published = [inputs["sent"][close] for close in _within(bars["sent"], since, last)]
@@ -330,7 +436,7 @@ def traded_alike(group: Mapping) -> bool:
 def size_alone(group: Mapping) -> bool:
     """Whether what `group` first differs in is an entry's quantity alone. Contracts share one account, so one sized from
     equity can differ for what another contract's difference left in it."""
-    entry = group["orders"][group["first"]] if group.get("first") is not None else {}
+    entry = group["orders"][0] if group.get("first") is not None else {}
     return entry.get("class") == "quantity" and group["stage"] == "decision" and entry["role"] == "entry" and all(
         entry["run"].get(term) == entry["replay"].get(term) for term in ("price", "trigger", *(() if entry.get("trail_unknown") else TRAIL_TERMS)))
 

@@ -91,6 +91,7 @@ function Row({ g, row, i, only, p }: { g: Group; row: OrderRow; i: number; only:
           {row.class === "quantity" && <>{" "}<span className="whitespace-nowrap text-fg-muted">{fixed(row.run?.fill?.qty ?? row.run?.qty, p.size) ?? MISSING} vs {fixed(row.replay?.fill?.qty ?? row.replay?.qty, p.size) ?? MISSING}</span></>}
           {g.cause && <>{" "}<span className="whitespace-nowrap text-fg-muted">· {suspect ? "look-ahead suspect"
             : g.cause === "consequence" ? `after the difference at ${g.follows ? dateTime(utcInstant(g.follows), zone) : MISSING}` : CAUSE[g.cause]}</span></>}
+          {g.by_hand && <>{" "}<span className="whitespace-nowrap text-misses-fg">· read by hand: other prices paid or another decision</span></>}
           {!!g.evidence?.early_bars && <>{" "}<span className="whitespace-nowrap text-fg-muted">· {plural(g.evidence.early_bars, "bar")} early, up to {Number(g.evidence.early_lead_ms).toFixed(1)} ms: the run's clock was behind</span></>}
           {!!g.evidence?.published_late_bars && <>{" "}<span className="whitespace-nowrap text-fg-muted">· {plural(g.evidence.published_late_bars, "bar")} sent late by Binance{g.evidence.publication_delay_ms ? `, up to ${(Number(g.evidence.publication_delay_ms) / 1000).toFixed(1)} s` : ""}</span></>}
           {!!g.evidence?.unknown_bars && <>{" "}<span className="whitespace-nowrap text-fg-muted">· {plural(g.evidence.unknown_bars, "bar")} with no Binance send time, reason unknown</span></>}
@@ -203,6 +204,7 @@ export function Compare({ r, run, only, digits }: {
           ...(mine.some(refused) ? [<Count key="refused" n={mine.filter(refused).length} one="with an order refused on one side" many="with an order refused on one side" tone="text-misses-fg" />] : []),
           <Count key="suspects" n={suspects} one="look-ahead suspect" tone="text-fail-fg" />,
           ...(following ? [<span key="following" className="text-fg-faint">{following} after an earlier difference</span>] : []),
+          ...(mine.some((g) => g.by_hand) ? [<Count key="by-hand" n={mine.filter((g) => g.by_hand).length} one="to read by hand" many="to read by hand" tone="text-misses-fg" />] : []),
           <span key="bars">{barCounts}</span>,
           ...fedCounts,
         ].flatMap((item, i) => (i ? [<span key={`sep-${i}`} className="text-fg-faint">·</span>, item] : [item]))}
