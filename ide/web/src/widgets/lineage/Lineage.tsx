@@ -111,7 +111,7 @@ export function Lineage({ widget }: { widget: LineageWidget }) {
                      onNodeClick={(_, node) => { if (node.type === "version") select(node.id); }}
                      onNodeDoubleClick={(_, node) => { if (node.type === "version") openSource(node.id); }}>
             <Backdrop widget={shown} folds={foldBars} frame={frame} />
-            <AxisDriver widget={shown} folds={foldBars} positions={positions} frame={frame} handled={handled.current} />
+            <AxisDriver widget={shown} folds={foldBars} positions={positions} frame={frame} size={size} handled={handled.current} />
             {at != null && <Crosshair x={x0 + at * unit} y={pointer?.y ?? null} width={size.width} height={size.height} reticle={!pointer?.onVersion} />}
           </ReactFlow>
           {summary && (
