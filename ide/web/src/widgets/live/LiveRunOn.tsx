@@ -1,7 +1,7 @@
 import { ago } from "../../lib/format";
 import type { Place } from "../../lib/place";
 import { remoteLive } from "../../lib/plane";
-import { unavailableReason } from "../../model/liveLaunch";
+import { heldBy, unavailableReason } from "../../model/liveLaunchText";
 import type { LiveTradingView } from "../../model/liveTrading";
 import { slotHeld } from "../../model/liveLaunchRows";
 import { machinesDialog, useMachines, type Machine } from "../../state/machines";
@@ -17,8 +17,8 @@ import { PlaceList } from "../machines/PlaceList";
  *  runs one Live run at a time, and any number of Paper runs its memory holds. */
 function state({ live, paper }: Machine, view: LiveTradingView | undefined, held: string | null, now: number): { text: string; blocked: boolean } {
   const closed = view && unavailableReason(view);
-  if (live.error && closed) return { blocked: true, text: `${closed}${live.at !== null ? ` Last answered ${ago(live.at * 1000, now)} ago.` : ""}` };
-  if (!live.value) return { blocked: true, text: "Reading it" };
+  if (closed) return { blocked: heldBy(view) !== "reading", text: `${closed}${live.error && live.at !== null ? ` Last answered ${ago(live.at * 1000, now)} ago.` : ""}` };
+  if (!live.value) return { blocked: false, text: "Reading it" };
   if (held) return { blocked: true, text: held };
   const version = paper.value?.start?.version, free = paper.value?.memory?.free;
   return { blocked: false, text: [version && `Version ${version}`, free !== undefined && gibFree(free)].filter(Boolean).join(" · ") || "Ready" };

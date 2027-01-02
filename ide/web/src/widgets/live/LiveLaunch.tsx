@@ -58,7 +58,8 @@ export function LiveLaunch({ version }: { version: string | null }) {
   const checking = useLiveAction(), starting = useLiveAction();
   const input = { view, source, edits, checked, checking: checking.busy, reading, environment, ...others, excused: trusted };
   const columns = launchColumns(input), values = launchValues(view, edits);
-  const closed = unavailableReason(view) !== null;
+  // Said once: a chosen machine's line in Run on says why it takes no run.
+  const closed = unavailableReason(view) !== null, above = machine === null ? unavailableReason(view) : null;
   const canStart = ready(columns) && Boolean(actions.prepare && actions.start);
   const unmet = (row: (typeof columns)[number]["rows"][number]) => row.required && !(row.value !== null && (row.mark === "pass" || row.mark === "shown"));
   const waiting = columns.filter((column) => column.rows.some(unmet)).map((column) => column.title);
@@ -127,12 +128,12 @@ export function LiveLaunch({ version }: { version: string | null }) {
   const wallet = checked?.venue?.wallet ?? null;
   const busy = checking.busy || starting.busy;
   return <section aria-label="New live run" className="@container flex h-full min-h-0 flex-col text-dense">
-    {(closed || unknown || checking.failed || starting.failed) && <div role="status" className="shrink-0 space-y-2 border-b border-line px-3 py-2">
-      {closed && <p className="text-fg">{unavailableReason(view)} Each row below says what it needs.</p>}
+    {(above || unknown || checking.failed || starting.failed) && <div role="status" className="shrink-0 space-y-2 border-b border-line px-3 py-2">
+      {above && <p className="text-fg">{above} Each row below says what it needs.</p>}
       <LiveActionFailure failed={checking.failed || starting.failed} />
       {unknown && <LiveNoReply request={unknown} view={view} resend={actions.resend && sendAgain} />}
     </div>}
-    <div className="min-h-0 flex-1 overflow-y-auto">
+    <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
       <LiveRunOn className="border-b border-line px-3 py-2" disabled={busy || running} />
       <div className="grid grid-cols-1 @3xl:grid-cols-3">
         <LiveLaunchColumn column={columns[0]!} index={0} closed={closed} edit={busy ? undefined : edit}
@@ -146,19 +147,20 @@ export function LiveLaunch({ version }: { version: string | null }) {
             {name} trades nothing on this account</label>) }} />
       </div>
     </div>
-    {/* The check, then the start: outside the scroll, so neither leaves the page. */}
-    <footer className="grid shrink-0 grid-cols-1 gap-3 border-t border-line px-3 py-2 @2xl:grid-cols-2">
-      <div className="min-w-0 space-y-1">
+    {/* The check, then the start, each under its column: outside the scroll, so neither leaves the page, with its
+        scrollbar's width kept free, so they line up. */}
+    <footer className="grid shrink-0 grid-cols-1 overflow-hidden border-t border-line [scrollbar-gutter:stable] @3xl:grid-cols-3">
+      <div className="min-w-0 space-y-1 border-line px-3 py-2 @3xl:col-start-2 @3xl:border-l">
         <div className="flex flex-wrap items-center gap-2">
           <LiveEnvironmentSwitch disabled={busy || running} />
           <FormButton disabled={blocker !== null || busy || running} onClick={check}>
             {checking.busy ? "Checking…" : running ? "Checking the account…" : checked?.accountCheck ? "Check again" : "Check account"}</FormButton>
-          <TextButton size="form" onClick={openLiveCredentials}>Manage keys…</TextButton>
+          <TextButton size="form" className="-mx-1" onClick={openLiveCredentials}>Manage keys…</TextButton>
         </div>
         {said?.at === "check" ? <p role="alert" className="text-small text-fail-fg">{said.text}</p>
           : blocker && !closed && <p className="text-small text-fg-faint">{blocker}</p>}
       </div>
-      <div className="min-w-0 space-y-1">
+      <div className="min-w-0 space-y-1 border-line px-3 py-2 @3xl:border-l">
         <LiveLaunchStart machine={machine} demo={environment === "demo"} ready={canStart} waiting={closed ? null : waiting} blocker={startBlocker(input)} armed={armed} busy={starting.busy} sourceHash={source?.sourceHash ?? null}
           refused={said?.at === "start" ? said.text : null}
           reset={limitsEdited && !busy ? () => update((base) => ({ edits: Object.fromEntries(Object.entries(base.edits).filter(([id]) => !LIMITS.includes(id))) })) : null}

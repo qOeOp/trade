@@ -400,13 +400,17 @@ test("each of the three looks and reads differently, and an answer read again ke
 });
 
 test("the launch page has one scroll, and the check and start controls stand outside it (#7132)", async () => {
-  const render = await page({ draft: null, shown: [] }), tree = render({ version: "rsi@4", view: view(), actions: {} });
+  const state = { draft: null, shown: [] }, render = await page(state), tree = render({ version: "rsi@4", view: view(), actions: {} });
   const scrolls = walk(tree).filter((node) => /overflow-y-auto/.test(node.props?.className ?? ""));
   assert.equal(scrolls.length, 1);
   const names = (node) => walk(node).map((n) => n.type?.name).filter(Boolean), inside = names(scrolls[0]), foot = names(walk(tree).find((node) => node.type === "footer"));
   assert.deepEqual(inside.filter((name) => name === "LiveLaunchColumn").length, 3);
   assert.ok(inside.includes("LiveRunOn") && !inside.includes("LiveLaunchStart") && !inside.includes("FormButton"));
   assert.ok(foot.includes("LiveLaunchStart") && foot.includes("FormButton") && foot.includes("LiveEnvironmentSwitch"));
+  // Why Live takes no run is said once: by the chosen machine's line, else above the form.
+  const said = (machine) => { state.machine = machine; return renderToStaticMarkup(createElement("div", null, walk(render({ version: "rsi@4", view: view({ availability: "unavailable", reason: "EXEC_REMOTE_UNAVAILABLE" }), actions: {} })).filter((node) => node.props?.role === "status"))); };
+  assert.equal(said("tokyo"), "<div></div>");
+  assert.match(said(null), /not answering over SSH/);
 });
 
 // The page with deterministic hooks: no effects, its own state slots, every element it returns inspected as props.

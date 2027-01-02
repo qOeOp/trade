@@ -2,7 +2,7 @@
 // that does not answer keeping its last ones, and a start on a machine sent once and looked up when its answer is lost.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { storage, walk } from "./harness.mjs";
+import { find, storage, walk } from "./harness.mjs";
 import { loader } from "./load.mjs";
 
 const START = { format: "paper-start-v1", runtime: "r", version: "0.9.8" };
@@ -234,11 +234,11 @@ test("a look-up from before a start was sent again does not drop it", async () =
 });
 
 test("Live's Register a machine is off with its form and needs a Paper daemon", async () => {
-  let paper = true; const dialogs = [], chosen = [];
+  let paper = true, machines = [], reason = "EXEC_REMOTE_UNAVAILABLE"; const dialogs = [], chosen = [], PlaceList = () => null;
   const { LiveRunOn } = await loader({ stubs: {
-    "state/machines": { useMachines: () => [], machinesDialog: { set: (value) => dialogs.push(value) } }, "ui/hooks/useNow": { useNow: () => 0 }, "lib/plane": { remoteLive: () => true },
-    "state/liveTrading": { useLiveTrading: () => ({ places: [] }), liveMachine: { set: (name) => chosen.push(name) } }, "widgets/machines/RunOn": { gibFree: () => "" },
-    "state/paper": { usePaperPanel: () => paper }, "widgets/machines/PlaceList": { PlaceList: () => null }, "ui/TextButton": { TextButton: "button" },
+    "state/machines": { useMachines: () => machines, machinesDialog: { set: (value) => dialogs.push(value) } }, "ui/hooks/useNow": { useNow: () => 0 }, "lib/plane": { remoteLive: () => true },
+    "state/liveTrading": { useLiveTrading: () => ({ places: [{ machine: "tokyo", view: { availability: "unavailable", reason, runs: [] } }] }), liveMachine: { set: (name) => chosen.push(name) } }, "widgets/machines/RunOn": { gibFree: () => "" },
+    "state/paper": { usePaperPanel: () => paper }, "widgets/machines/PlaceList": { PlaceList }, "ui/TextButton": { TextButton: "button" },
     "state/liveWorkspace": { useLiveDraft: () => null, useLivePlace: () => ({ machine: "tokyo" }) },
   } }).namespace("widgets/live/LiveRunOn.tsx");
   const register = (disabled) => walk(LiveRunOn({ disabled })).find((node) => node.type === "button")?.props;
@@ -247,4 +247,12 @@ test("Live's Register a machine is off with its form and needs a Paper daemon", 
   assert.deepEqual([dialogs, chosen], [[{ page: "register" }], ["tokyo"]], "a second machine leaves the settings on the one they show");
   paper = false;
   assert.equal(register(false), undefined);
+  // The machine's line says why it takes no run, as the page no longer does above it; being read is no warning.
+  const line = () => { const { text, blocked } = find(LiveRunOn({ disabled: false }), PlaceList).props.places[0]; return [text, blocked]; };
+  machines = [{ name: "tokyo", live: { at: null, value: null, error: { code: reason } }, paper: {} }];
+  assert.deepEqual(line(), ["This machine is not answering over SSH. Check that it is on, then refresh.", true]);
+  reason = "LIVE_READING"; machines[0].live.error = null;
+  assert.deepEqual(line(), ["Reading Live.", false]);
+  reason = "LIVE_RELEASE_UNAVAILABLE"; machines[0].live.value = {};
+  assert.match(line()[0], /switching to a new release/);
 });
