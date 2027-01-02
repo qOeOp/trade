@@ -1,14 +1,14 @@
 """Paper's TERMS_CHANGED: the contract's terms (engine.contract_terms.TERMS_COMPARED) against the market's at the run's market
 day, on the instrument the loader gave at start and on Binance's terms read for each entry, as Live admits each entry
-(engine.live_venue.require_admission): this read does not wait for rc7's own reload (engine.paper.build_node). The same read admits an entry only on an active
+(engine.live_venue.require_admission): rc7's own reload of them is off (engine.realtime.node_base). The same read admits an entry only on an active
 USDT-margined perpetual (engine.contract_terms.venue_inactive): on another the entry is not sent and the run goes on (PAPER_INSTRUMENT), as Live denies an entry on a contract that is not TRADING and goes on (Live's
 LIVE_INSTRUMENT for another type or margin asset ends its run); Binance keeps sending bars of a SETTLING contract. A read that
 shows the contract's delisting scheduled sends none either (PAPER_NOT_A_MEMBER), before the runner's own read ends its
 membership (engine.delisting.listed) or a resumed run has made one. A read that fails (a Binance ban, a lost connection)
 says nothing of the terms: its entries alone are not sent (PAPER_TERMS_UNREAD) and the run goes on, as Live goes on when
 an entry's account read fails (#6748). A finer tick, or a smaller minimum notional, costs the contract's entries alone too, each
-TERMS_CHANGED, and the run goes on (engine.contract_terms.still_sendable, as in Live; #6933), its stops and closes on the finer tick once
-rc7 has reloaded it; after a resume its entries trade on it too; a resume that loads a smaller minimum ends the run.
+TERMS_CHANGED, and the run goes on (engine.contract_terms.still_sendable, as in Live; #6933), its stops and closes filled at
+prices on the finer tick (`finer`); after a resume its entries trade on it too; a resume that loads a smaller minimum ends the run.
 
 As Live's account observation, an entry's read runs off the node's thread: the entry waits in QUEUE, unsent, while
 bars, timers and reduce-only orders go on, and the recorder's tick (`release`) sends it, or refuses it, once its read is
@@ -25,6 +25,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable, Iterable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from decimal import Decimal
 from functools import cache
@@ -35,7 +36,7 @@ from nautilus_trader.trading import ExecutionAlgorithm, ExecutionAlgorithmConfig
 
 from engine import klines, unsent
 from engine.contract_terms import loaded_terms, still_sendable, terms_changed, venue_inactive, venue_terms
-from engine.delisting import passed, scheduled, scheduled_ms
+from engine.delisting import passed, rows_by_instrument, scheduled, scheduled_ms
 from engine.order_rules import native_cache, strategy_ns
 from engine.strategy import source_config
 
@@ -98,6 +99,23 @@ def _entry(market_terms: dict, rows: list[dict], instrument_id: str) -> Answer:
         return f"Binance changed the contract's terms ({'; '.join(changed)})" if changed and still_sendable(market, terms) else None, changed
     except Exception as exc:  # an answer without the contract, its fields or filters
         return None, [f"Binance's answer does not give the terms ({type(exc).__name__}: {exc})"]
+
+
+def finer(instruments: Iterable[Any], rows: list[dict]) -> list:
+    """Of the loaded `instruments`, those Binance's contract `rows` now give a finer tick, on it: the Sandbox fills no order at a
+    price off its tick. Each keeps the decimals it was loaded with, on which the run's bars come: the Sandbox drops a bar with
+    others. A tick of more decimals is thus that of the last one, to which the run's prices are rounded."""
+    row_of, found = rows_by_instrument(rows), []
+    for instrument in instruments:
+        row = row_of(str(instrument.id)) if instrument else None
+        if row is None or row.get("status") != "TRADING":  # a delisted one is the settlement's
+            continue
+        with suppress(LookupError, TypeError, ArithmeticError):  # an answer without its terms: the next entry's own read says so
+            places, was = instrument.price_precision, instrument.price_increment.as_decimal()
+            tick = max(Decimal(venue_terms(row)["price_increment"]), Decimal(1).scaleb(-places))
+            if tick < was and not was % tick:
+                found.append(type(instrument).from_dict(instrument.to_dict() | {"price_increment": f"{tick:.{places}f}"}))
+    return found
 
 
 @dataclass

@@ -39,8 +39,7 @@ def build_node(session: Session, credentials: Credentials, cache_config, loaded=
     # A run warms its source up from its Catalog; a reconciliation constructs no source.
     binance = NATIVE[manifest["config"]["environment"]]
     builder = node_base("live", manifest["trader_id"], Environment.LIVE,
-                        session.catalog() if session.mode == "run" else None, instrument_ids, proxy, binance,
-                        refresh_secs=0)  # a start trades on the terms it loaded: after a reload engine.live_terms sees no change
+                        session.catalog() if session.mode == "run" else None, instrument_ids, proxy, binance)
     builder.with_cache_config(history.cache_config(loaded.warmup if loaded else (), flush_on_start=False))
     builder.with_cache_database_factory(cache_config)
     builder.with_load_state(False).with_save_state(False)

@@ -199,8 +199,7 @@ def build_node(planned: list[PaperInputs], loaded: LoadedStrategy, proxy_url: st
     account = ACCOUNT_CONTRACT
     usdt = Currency.from_str(account["base_currency"])
     builder = node_base("paper", account["trader_id"], Environment.SANDBOX, catalog,
-                        [item.instrument_id for item in planned], proxy_url, external=[settlement.CLIENT], status_poll_secs=0,
-                        refresh_secs=delisting.POLL_SECONDS)  # the Sandbox fills nothing at a price off the tick it loaded: no stop or close after a finer one
+                        [item.instrument_id for item in planned], proxy_url, external=[settlement.CLIENT], status_poll_secs=0)
     # The recorder stops with the node (Recorder.on_stop_timer): over rc7's 10 seconds after a stop the Sandbox would
     # fill orders that no journal line and no source hears of (#6582).
     builder.with_delay_post_stop_secs(0)
@@ -255,6 +254,7 @@ def build_node(planned: list[PaperInputs], loaded: LoadedStrategy, proxy_url: st
     recorder = Recorder(RecorderConfig([item.instrument_id for item in planned], terms))
     recorder.delisting, recorder.settlements = delisting.Poll(functools.partial(klines.contracts, proxy_url),
                                                                journal=paper_journal.journal), settlements
+    recorder.hand = functools.partial(settlement.hand, session.backend.port)
     node.add_actor(recorder)
     if recorder.trader_id is None:  # the node registers this instance itself; one it does not would record nothing
         raise Refusal("NATIVE_EXECUTION_FAILED", "the node did not register the paper recorder")

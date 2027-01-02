@@ -442,14 +442,18 @@ def run_record(market: Iterable[Mapping], **run) -> dict:
     return {**kept, "warmup": warmup, **run}
 
 
-def _places(mine: Mapping[int, Mapping]) -> list[tuple[int, int]]:
-    """The decimals of a contract's live prices, [(from this close on, decimals)]: more than one where Paper loaded a finer
-    tick as it ran (engine.paper.build_node) or resumed (#6933); in a Live run more than one names none (compare)."""
-    found: list[tuple[int, int]] = []
+def _places(mine: Mapping[int, Mapping], paused: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
+    """The decimals of a contract's live prices, [(from this close on, decimals)]. A start loads its instrument once, so they
+    change only where the run was `paused` (Binance made the tick finer, #6933): any other change leaves them unknown, []."""
+    spans, found = list(paused), []
+    before = None
     for close, bar in sorted(mine.items()):
         decimals = len(bar["close"].partition(".")[2])
-        if not found or decimals != found[-1][1]:
+        if before is None or decimals != found[-1][1]:
+            if before is not None and not any(pause < close + MINUTE_NS and before < resume for pause, resume in spans):
+                return []
             found.append((close, decimals))
+        before = close
     return found
 
 
@@ -495,7 +499,7 @@ def bars(run_bars: Iterable[Mapping], archive: Mapping[str, list[list]], start: 
                           "unknown": sorted(timing["unknown"]), "side_down": dict(sorted(timing["side_down"].items())),
                           "sent": Sent(timing["sent"].items()), "early": early,
                           "missing": (missing := sorted(set(stored) - set(mine))), "down": causes.awaited(missing, mine, paused), "live_only": sorted(set(mine) - set(stored)),
-                          "differing": differing, "places": _places(mine)}
+                          "differing": differing, "places": _places(mine, paused)}
     return result
 
 
@@ -672,8 +676,7 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
     gaps = [abs(value - replayed[minute]) for minute, value in run_equity if minute in replayed]
     summary["equity_max_difference"] = str(max(gaps)) if gaps else None
     explained = equity_differences(run_equity, replayed, compared, run.get("taken") or {}, run.get("paused") or (),
-                                   archived_marks, {symbol: item["places"] for symbol, item in found.items()
-                                                    if len(item["places"]) == 1 or run.get("matched_on_arrival")}, archived_ranges, run.get("outages") or ())
+                                   archived_marks, {symbol: item["places"] for symbol, item in found.items()}, archived_ranges, run.get("outages") or ())
     # The list stops at LISTED, those with no known cause first; the count is complete.
     equity["differences"] = sorted(explained, key=lambda item: item["cause"] != "unexplained")[:LISTED]
     summary["equity_unexplained_minutes"] = sum(item["cause"] == "unexplained" for item in explained)

@@ -34,8 +34,8 @@ class PaperTermsTests(unittest.TestCase):
             refused(1)
             run.wait(lambda: len(fills(OTHER_IID)) == 2, "the other contract's entry", 30)
             with run.venue.lock:
-                run.venue.terms[OTHER].update(tick="0.01")
-            run.venue.bar(OTHER, "75600.37", volume=3)  # a close at a price of the new tick, with no start between
+                run.venue.terms[OTHER].update(tick="0.001")
+            run.venue.bar(OTHER, "75600.372", volume=3)  # a close at a price of the new tick, with no start between
             run.wait(lambda: closed(OTHER_IID) and fills(OTHER_IID)[-1] == "75600.37", "the other contract's close", 100)
             entered = len(fills(OTHER_IID))
 

@@ -376,12 +376,15 @@ class Compare(unittest.TestCase):
                               ("a finer grid", {"places": {"XRPUSDT": [(0, 5)]}})):
             with self.subTest(name):
                 self.assertEqual(causes(real, **changed), ["unexplained"] * 4)
-        # #6933: a run may load a finer tick; each minute's mark is rounded on the one it then had.
+        # #6933: a resume may load a finer tick; each minute's mark is rounded on the one its start had.
         finer = [(close_of(0), 4), (close_of(1), 5)]
         self.assertEqual(causes([real[0], *(Decimal(0) for _ in real[1:])], places={"XRPUSDT": finer})[0], "mark_rounding")
         self.assertEqual(causes(real, places={"XRPUSDT": finer}), ["mark_rounding", *["unexplained"] * 3])
-        self.assertEqual(shared.bars([bar(close_of(i), close) for i, close in enumerate(("0.93", "0.932", "0.933"))],
-                                     {"BTCUSDT": []}, START, START + 3 * MINUTE)["BTCUSDT"]["places"], [(close_of(0), 2), (close_of(1), 3)])
+        for name, paused, places in (("no pause", (), []), ("a pause between them", [(close_of(0) + 1, close_of(0) + 2)], [(close_of(0), 2), (close_of(1), 3)]),
+                                     ("a pause before both", [(START, START + 1)], [])):
+            with self.subTest(name):
+                self.assertEqual(shared.bars([bar(close_of(i), close) for i, close in enumerate(("0.93", "0.932"))],
+                                             {"BTCUSDT": []}, START, START + 2 * MINUTE, paused=paused)["BTCUSDT"]["places"], places)
 
     def test_a_minute_beside_a_silence_differs_by_no_more_than_its_marks_can_make(self):
         """#6865: a run valued 44 minutes beside minutes without any mark, its computer asleep, at marks it had from before."""

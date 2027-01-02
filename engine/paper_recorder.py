@@ -3,6 +3,7 @@ and the runner's watcher of the STOP file, the duration and the runtime failures
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import functools
 import time
 from dataclasses import dataclass
@@ -107,6 +108,7 @@ class Recorder(DataActor):
         self.sockets: dict[tuple[str, str], float | None] = {}  # (client, endpoint) -> connected since; None: down
         self.delisting: delisting.Poll | None = None  # Binance's contract rows, bound to the run's proxy (build_node)
         self.settlements: settlement.Settlements | None = None  # of the contracts Binance delists (build_node)
+        self.hand: Callable[[Any], None] = lambda instrument: None  # a contract on its finer tick, to the Sandbox (build_node)
 
     def on_start(self):
         self.subscribe_socket_state()  # at once: rc7 hands on the startup's events, the first connections among them
@@ -339,6 +341,8 @@ class Recorder(DataActor):
             rows = self.delisting.tick(lambda source, status: source._paper_status(status), self.settlements.every())
             if rows is not None:
                 paper_klines.listed(rows, time.time_ns())
+                for instrument in paper_terms.finer(map(self.cache.instrument, self.instrument_ids), rows):
+                    self.hand(instrument)
                 self._delisted(self.settlements.observe(rows))
             self.settlements.tick(self, self._cancel)
         elif self._settling():
