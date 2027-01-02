@@ -29,8 +29,7 @@ tick "finishes"; tick "next"; tick "next"
 [ ! -e $S/transaction.json ] && grep -q $NEW $S/router/active.json && [ "$(controls)" = "trade-release-live-<0.10.1> " ]; ok $? "the next ticks finish 0.10.1: $(controls)"
 : > /tmp/stopped; wait; ! grep -v '^0 ' /tmp/poll; ok $? "$(wc -l < /tmp/poll) stops asked one after the other over all of this were each taken, the slowest in $(sort -n -k2 /tmp/poll | tail -1 | cut -d' ' -f2) ms"
 public > /tmp/public2; same /tmp/public /tmp/public2 "the release left the old Web, router, login and edge as they were"
-for i in 1 2 3; do tick "settles"; grep -q ' live: ' /tg/telegram.log && { cp /tg/telegram.log /tmp/live.log; break; }; done
-[ -s /tmp/live.log ] || grep -h 'live: ' /tmp/tick.log > /tmp/live.log; grep -o 'v0.10.1 live: [^.]*' /tmp/live.log | head -1 | name > /tmp/said; [ -s /tmp/said ]; ok $? "it says so: $(cat /tmp/said)"
+grep -o 'v0.10.1 live: [^.]*' /tmp/told | head -1 > /tmp/said; [ -s /tmp/said ]; ok $? "it said so: $(cat /tmp/said)"
 golive live-c new; opened live-c "a run is open on 0.10.1"; runner > /tmp/run
 tick "with the run open"; runner > /tmp/run2; same /tmp/run /tmp/run2 "a tick leaves it alone"
 docker stop atelier-exec trade-release-live-$NEW > /dev/null

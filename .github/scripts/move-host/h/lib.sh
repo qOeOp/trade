@@ -11,7 +11,7 @@ golive() { # RUN [new]: the version's own code prepares and starts one run on th
   docker run --rm --network none -v /var/run/docker.sock:/var/run/docker.sock -v $S:$S --user 0:0 -w /opt/trade -v /live:/live:ro -e PYTHONPATH=/opt/trade -e LOOP=/live/$w --entrypoint python $(of $v service) /live/prepare.py $1 $IMG $(of $v revision) 2>&1 | tail -12; }
 opened() { s=1; for i in $(seq 60); do c=$(docker ps -q --filter name=$1-run); [ -n "$c" ] && docker logs $c 2>&1 | grep -qi "probe.*filled" && { s=0; break; }; sleep 4; done
   ok $s "$2, its entry filled"; [ $s = 0 ] || { docker logs --tail 40 $(docker ps -aq --filter name=$1-run) 2>&1; exit 1; }; }
-tick() { echo "== tick: $1"; : > /tg/telegram.log; /opt/trade-release/trade-release-tick > /tmp/tick.log 2>&1; s=$?; name < /tmp/tick.log | tail -14 | cut -c1-330; echo "   exit $s; control $(readlink $S/control/current | name); telegram $(wc -l < /tg/telegram.log)"; cut -c1-400 /tg/telegram.log | name; }
+tick() { echo "== tick: $1"; : > /tg/telegram.log; /opt/trade-release/trade-release-tick > /tmp/tick.log 2>&1; s=$?; name < /tmp/tick.log | tail -14 | cut -c1-330; echo "   exit $s; control $(readlink $S/control/current | name); telegram $(wc -l < /tg/telegram.log)"; cut -c1-400 /tg/telegram.log | name | tee -a /tmp/told; }
 state() { [ -z "$*" ] || docker inspect -f '{{.Name}} {{.Id}} {{.State.StartedAt}} {{.State.Status}}' "$@" | sort | name; }
 runner() { state $(docker ps -aq --filter name=trade-live-); }
 public() { state $(docker ps -aq --filter name=trade-release-web- --filter name=-edge --filter name=-oauth2 --filter name=-ide-router); }
