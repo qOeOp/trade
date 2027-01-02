@@ -9,7 +9,7 @@ import { Tip } from "../../ui/Tip";
 import { fold, unfold } from "../useFolded";
 import { crosshair, useAxisView, useCrosshair, useExpandedBranches, useLineageMode } from "../../state/linking";
 import { openSource } from "../../state/editors";
-import { select, useSelection } from "../../state/selection";
+import { select, selection, useSelection } from "../../state/selection";
 import { walk } from "./walk";
 import { ancestors, compactLineage, lineageTree } from "../../model/lineageTree";
 import { useResolvedTheme } from "../../state/theme";
@@ -98,6 +98,10 @@ export function Lineage({ widget }: { widget: LineageWidget }) {
         <div className="shrink-0 border-b border-line"><Ruler lineage={shown} gutter={gutter} /></div>
         <div ref={box} data-crosshair={pointer && !pointer.onVersion ? "" : undefined} tabIndex={-1} className="relative min-h-0 flex-1 outline-none"
              onKeyDown={(e) => walk(e, shown.nodes, selected)}
+             onFocus={(e) => {  // Tab to a version out of view pans there, with no event of its own
+               const id = e.target.closest<HTMLElement>(".react-flow__node")?.dataset.id;
+               if (id && id !== selection.get()) handled.current.on = undefined;
+             }}
              onMouseMove={(e) => {
                const r = box.current?.getBoundingClientRect();
                if (!r) return;
