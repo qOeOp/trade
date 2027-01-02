@@ -10,7 +10,7 @@ from unittest import mock
 
 from nautilus_trader.model import PositionSide
 
-from engine import live_connection, live_settlement
+from engine import live_connection, live_renewal, live_settlement
 from engine.delisting import UNSCHEDULED_MS
 from engine.live_errors import LiveRefusal
 from engine.live_session import Session
@@ -126,7 +126,7 @@ class SettlementTests(unittest.TestCase):
                 mock.patch("engine.live_session.protection.covered", lambda _h, name: name not in unprotected), \
                 mock.patch("engine.live_session.protection.filling", return_value=(Decimal(0), False)), \
                 mock.patch.object(live_connection, "rewarm_pending", return_value=False), \
-                mock.patch.object(live_connection, "renew"):
+                mock.patch.object(live_renewal, "renew"):
             for now in range(200):
                 if now == 50:
                     session.settlement.unbooked |= unbooked
