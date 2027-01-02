@@ -1,0 +1,1 @@
+- Fixed — Live: a run keeps the contract terms it loaded at its start. Nautilus reloaded them each hour, and after that a contract whose price step, quantity step or minimum order value Binance had changed went on trading as if nothing had changed; after a coarser quantity step the run could not close its position there and ended with it open, its stop still at Binance.

@@ -85,6 +85,8 @@ def patches(http: str, ws: str, environment: str, memory_cache: bool) -> list:
     def with_origins(build):
         def built(*args, **kwargs):
             ours = kwargs.get("environment") == native
+            if kwargs.get("instrument_refresh_interval_secs") is None:
+                kwargs["instrument_refresh_interval_secs"] = 5  # rc7's default is an hour, which no scene lasts (#6931)
             return build(*args, **{**kwargs, "base_url_http": http if ours else CLOSED_HTTP,
                                    "base_url_ws": ws if ours else CLOSED_WS})
         return built
@@ -104,7 +106,7 @@ def patches(http: str, ws: str, environment: str, memory_cache: bool) -> list:
     if memory_cache:
         node_base = live_node.node_base
         found += [mock.patch.object(live, "LiveCache", MemoryCache),
-                  mock.patch.object(live_node, "node_base", lambda *args: _MemoryBuilder(node_base(*args)))]
+                  mock.patch.object(live_node, "node_base", lambda *args, **given: _MemoryBuilder(node_base(*args, **given)))]
     return found
 
 
