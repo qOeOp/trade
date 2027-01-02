@@ -365,8 +365,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     unarchived = journal is not None and not (data / generation.ARCHIVE / journal["archive"]).exists()
     # Up to 0.10.0 a cutover named its images before its archive: the newest release before it is put back. It goes with
     # the move from EARLIER (names.py), the last one such a version made.
-    early = unarchived and stands is not None and stands["line"] == journal["line"]
-    if early:
+    if unarchived and stands is not None and stands["line"] == journal["line"]:
         stands = max((found for found in written(data)
                       if generation.order(found["line"]) < generation.order(journal["line"])),
                      key=lambda found: generation.parse(found["version"]), default=None)
@@ -399,7 +398,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     except RuntimeError as refused:
         raise Refused("LEDGER_UNCHECKED", str(refused)) from refused
     values = {key: release[key] for key in IMAGES}
-    if how == "same" and not (early and check):  # a check put nothing back
+    if how == "same":
         # Only what stopped starts again: images in the env file that no release here has, or a service on another
         # definition, were not moved by this code or not to their end, and moving them back is refused as above.
         named = read_env(env) if env.exists() else {}

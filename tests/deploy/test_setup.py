@@ -565,9 +565,11 @@ class SetupTests(unittest.TestCase):
                  {"0.8.5": moves, "0.8.6": moves, "0.9.0": ends, "0.9.1": ends, "0.9.2": ends, "0.10.0": "CONFIRM_IN_IDE"}),
                 # Left by 0.10.0 or earlier, which named its images first: what stood before is put back.
                 ("0.8.5", "0.8.5", "0.9.1", "archiving", "runs", "v0.9",
-                 {"0.8.5": moves, "0.8.6": moves, "0.9.0": ends, "0.9.1": ends, "0.9.2": ends, "0.10.0": "CONFIRM_IN_IDE"}),
+                 {"0.8.6": moves, "0.9.0": ends, "0.9.1": ends, "0.9.2": ends, "0.10.0": "CONFIRM_IN_IDE"}),
                 ("0.8.5", "0.8.7", "0.9.1", "archiving", "stopped", "v0.9", {"0.8.6": older, "0.8.7": moves, "0.9.1": ends}),
-                (None, "0.8.5", "0.9.1", "archiving", None, "v0.9", {"0.8.5": moves, "0.8.6": moves, "0.9.1": ends}),
+                (None, "0.8.5", "0.9.1", "archiving", None, "v0.9", {"0.8.6": moves, "0.9.1": ends}),
+                ("0.8.5", "0.8.5", "0.9.1", "archive begun", None, "v0.9",
+                 {"0.8.6": refused, "0.9.1": ends, "0.9.2": ends, "0.10.0": refused}),
                 ("0.8.5", "0.8.5", "0.8.5", "archiving", "stopped", "v0.9", {"0.8.6": moves, "0.9.1": ends}),
                 ("0.8.5", "0.8.5", "0.8.5", "archiving", None, "v0.9", {"0.8.6": moves, "0.9.1": ends}),
                 # Its archive began, or is done.
