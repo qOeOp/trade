@@ -31,10 +31,11 @@ const shown = (n: N, text: (n: number) => ReactNode, busy = false) => (n == null
 const Short = ({ whole, children }: { whole: string; children: ReactNode }) => (
   <Tip content={whole}><span className="relative"><span aria-hidden="true">{children}</span><span className="sr-only">{whole}</span></span></Tip>
 );
-/** The days a run has of those its annual return needs, without their unit `u` where the ledger sets it in its column. */
-const Days = ({ days, u }: { days: number; u?: string }) => (
-  <span className="text-fg-faint"><Short whole={`Annual return is shown from ${ANNUAL_DAYS} days; this run has ${Math.floor(days)}`}>{Math.floor(days)} / {ANNUAL_DAYS}&nbsp;{u}</Short></span>
-);
+/** The days a run has of those its annual return needs, their unit apart; on a phone, which opens no tooltip, that they are too few. */
+const few = (days: number, phone: boolean): Pick<Row, "n" | "u"> => ({
+  n: <span className="text-fg-faint"><Short whole={`Annual return is shown from ${ANNUAL_DAYS} days; this run has ${Math.floor(days)}`}>{phone ? "Too short" : `${Math.floor(days)} / ${ANNUAL_DAYS}`}</Short></span>,
+  u: !phone && <span aria-hidden="true" className="text-fg-faint">d</span>,
+});
 /** The characters a cell of the two-column strip holds, its name and its value, at the narrowest it is drawn (Board);
  *  an amount in the ledger keeps to it too, so its narrowest column of names is not cut for a long one. */
 const CELL = 22;
@@ -76,7 +77,7 @@ const num = (n: N, text: (n: number) => string, u?: string, busy = false): Pick<
 
 /** Narrow: one ledger. Each reading a line, its name at the left, its number on one right edge and its
  *  unit in a faint column after it; what qualifies it stands indented under it. */
-function Ledger({ f }: { f: Facts }) {
+function Ledger({ f, phone }: { f: Facts; phone: boolean }) {
   const { account: a, stats: t } = f;
   const hold = t?.hold == null ? null : duration(t.hold);
   const groups: Group[] = [
@@ -84,7 +85,7 @@ function Ledger({ f }: { f: Facts }) {
       { name: <Drawdown f={f} />, ...num(f.mdd, digits, "%", f.reading) },
       ...a ? [a.dd === "stop" ? { name: "At the stop", sub: true } : { name: a.ended ? "Below peak at end" : "Below peak, last seen", ...num(a.dd, digits, "%", a.stale), sub: true },
         { name: "Return", ...num(a.ret, (n) => `${sign(n)}${digits(n)}`, "%", a.stale) }] : [],
-      { name: "Annual return", ...f.short != null ? { n: <Days days={f.short} />, u: <span aria-hidden="true">d</span> } : num(f.annual, (n) => `${sign(n)}${digits(n)}`, "%", f.reading) },
+      { name: "Annual return", ...f.short != null ? few(f.short, phone) : num(f.annual, (n) => `${sign(n)}${digits(n)}`, "%", f.reading) },
     ] },
     ...f.sharpe === undefined && f.winRate === undefined && !t ? [] : [{ title: "Ratios", rows: [
       { name: "Sharpe", ...num(f.sharpe ?? null, (n) => `${sign(n, false)}${Math.abs(n).toFixed(2)}`, undefined, f.reading) },
@@ -127,14 +128,14 @@ type Cell = { name: string; value: ReactNode };
  *  left and value at the cell's right edge on one line, under small group headings. The grid is pulled out by a
  *  cell's padding and its rule and clipped, so the left cells start at the card's edge and the right
  *  cells end at it. */
-function Strip({ f }: { f: Facts }) {
+function Strip({ f, phone }: { f: Facts; phone: boolean }) {
   const { account: a, stats: t } = f;
   const ddNote = a?.dd === "stop" ? "at the stop" : typeof a?.dd === "number" ? (a.ended ? `${pct(a.dd)} below the peak at the end` : `last seen ${pct(a.dd)} below the peak`) : null;
   const lines = [
     { name: "Max drawdown", value: shown(f.mdd, pct, f.reading), note: [ddNote] },
     ...a ? [{ name: "Return", value: shown(a.ret, (n) => `${sign(n)}${pct(n)}`, a.stale), note: [] }] : [],
   ];
-  const annual = f.short != null ? <Days days={f.short} u="d" />
+  const short = f.short != null && few(f.short, phone), annual = short ? <>{short.n}{short.u && <>&nbsp;{short.u}</>}</>
     : shown(f.annual, (n) => <span className={pnlClass(n * 100, 2)}>{fitted("Annual return", n * 100, `${sign(n)}${pct(n)}`, "%")}</span>, f.reading);
   const groups: { title: string; aside?: string; cells: Cell[] }[] = [
     { title: "Returns", cells: [
@@ -176,11 +177,11 @@ function Strip({ f }: { f: Facts }) {
 
 /** The card's readings as a compact two-column strip once the card is wide enough for CELL characters in each half (the
  *  default 420px inspector and wider), or as a single-column ledger when narrower. */
-export function Board({ f }: { f: Facts }) {
+export function Board({ f, phone = false }: { f: Facts; phone?: boolean }) {
   return (
     <div data-readings className="@container">
-      <div className="@min-[22.75rem]:hidden"><Ledger f={f} /></div>
-      <div className="hidden @min-[22.75rem]:block"><Strip f={f} /></div>
+      <div className="@min-[22.75rem]:hidden"><Ledger f={f} phone={phone} /></div>
+      <div className="hidden @min-[22.75rem]:block"><Strip f={f} phone={phone} /></div>
     </div>
   );
 }

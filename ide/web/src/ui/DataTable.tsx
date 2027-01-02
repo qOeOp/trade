@@ -44,9 +44,11 @@ export function DataTable<T extends RowData>({ data, columns: cols, rowId, versi
               const sortable = header.column.getCanSort();
               // the sort arrow sits outside the label, so headers line up with their column's values, and centred on
               // the label's line
+              const { header: head } = header.column.columnDef, text = flexRender(head, header.getContext());
               const label = (
                 <>
-                  <span className="truncate">{flexRender(header.column.columnDef.header, header.getContext())}</span>
+                  {/* an element keeps its place and its focus ring */}
+                  {typeof head === "string" ? <span className="truncate">{text}</span> : text}
                   {dir && (
                     <span className={`absolute top-1/2 flex -translate-y-1/2 text-fg-ghost ${numeric ? "right-full" : "left-full"}`}>
                       <Icon name={dir === "asc" ? "arrow-up" : "arrow-down"} size={12} />
