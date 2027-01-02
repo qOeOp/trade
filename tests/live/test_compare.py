@@ -471,6 +471,15 @@ class Compare(unittest.TestCase):
         second, _ = compare.segment(whole, 2)
         self.assertEqual({event["client_order_id"] for event in second["orders"]}, {"M-E", "M-S", "M-T"})
 
+    def test_a_segment_of_one_whole_minute_is_compared_and_one_without_any_is_refused(self):
+        """#7058: the daily comparison passes an empty segment over, orders of its only minute included."""
+        pack = Pack(self.root)
+        given, _ = self.compared(pack, until=START + MINUTE)
+        self.assertEqual((given["start"], given["end"]), (START, START + MINUTE))
+        with self.assertRaises(Refusal) as caught:
+            self.compared(pack, until=START + MINUTE - 10**6)
+        self.assertEqual(caught.exception.code, "LIVE_COMPARE_EMPTY")
+
     def test_a_pack_whose_source_changed_or_that_never_warmed_is_refused(self):
         for given, code in (({"source": b"changed"}, "LIVE_IDENTITY_CHANGED"), ({"warmed": False}, "LIVE_COMPARE_EMPTY")):
             with self.subTest(code), tempfile.TemporaryDirectory() as name:
