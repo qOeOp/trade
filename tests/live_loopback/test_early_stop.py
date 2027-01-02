@@ -1,10 +1,12 @@
 """Live on the loopback venue when an entry fills in several parts within one round trip and its source, which passes over a stop
 being canceled, exchanges its stop meanwhile (#6915)."""
 
+from collections import Counter
 from decimal import Decimal
-import time
+import threading
 import unittest
 
+from tests.live_loopback.clock import limit
 from tests.live_loopback.harness import TERMS, Loopback
 from tests.live_loopback.probe_source import SOURCE
 
@@ -32,14 +34,22 @@ REPLACING = SOURCE.replace('Quantity.from_str("0.002")', 'Quantity.from_str("0.0
 
 
 class EarlyStopTests(unittest.TestCase):
-    def enter(self, symbols, apart: float, trip: float, cancel=None) -> Loopback:
-        """Every contract's entry fills in its parts, `apart` seconds apart; a stop or a cancel takes `trip` to reach Binance."""
+    def enter(self, symbols, together: bool, cancel=None) -> Loopback:
+        """Every contract's entry fills in its parts: the first, then one more each time the contract's stop or the stop's
+        cancel has reached Binance, which answers it once the run has handled that part; or `together`, with Binance
+        answering the first stop once the run has handled them all. `cancel`: what Binance answers a cancel."""
         run = self.enterContext(Loopback(wallet="5000", symbols=symbols, source=REPLACING))
         venue, answer, whole = run.venue, run.venue.answer, run.venue._fill_later
+        asked, handled = ({symbol: threading.Semaphore(0) for symbol in symbols} for _ in range(2))
+        parting = {symbol for symbol in symbols if PARTS[symbol] > 1}
 
         def answered(method, path, params):
             if path.endswith("/algoOrder") and method in ("POST", "DELETE"):
-                time.sleep(trip)
+                symbol = params.get("symbol") or next(algo.symbol for algo in venue.algos.values()
+                                                      if algo.client_id == params["clientAlgoId"])
+                if symbol in parting:
+                    asked[symbol].release()
+                    handled[symbol].acquire(timeout=limit(None, 150))
                 if method == "DELETE" and cancel and not run.named("stopping"):
                     return cancel
             return answer(method, path, params)
@@ -48,10 +58,20 @@ class EarlyStopTests(unittest.TestCase):
             order = venue.orders[order_id]
             if order.side == "SELL":
                 return whole(order_id, price)
-            for _ in range(PARTS[order.symbol]):
+            symbol, parts = order.symbol, PARTS[order.symbol]
+            for part in range(1, parts + 1):
+                if part > 1 and not together:
+                    asked[symbol].acquire(timeout=limit(None, 150))
                 with venue.lock:
-                    venue._fill(order, price, maker=False, part=Decimal("0.010") / PARTS[order.symbol])
-                time.sleep(apart)
+                    venue._fill(order, price, maker=False, part=Decimal("0.010") / parts)
+                if part == parts or part > 1 and not together:
+                    # The journal has a fill after what its source did on it.
+                    run.wait(lambda: sum(fill["instrument_id"].startswith(symbol) and fill["order_side"] == "BUY"
+                                         for fill in run.native("OrderFilled")) == part, what=f"{symbol}'s part {part}")
+                    if part == parts:
+                        parting.discard(symbol)
+                    handled[symbol].release()
+
         run.start()
         run.ready()
         venue.answer, venue._fill_later = answered, parted
@@ -60,9 +80,9 @@ class EarlyStopTests(unittest.TestCase):
         run.wait(lambda: all(venue.position(symbol, "LONG") == Decimal("0.010") for symbol in symbols), what="every entry, whole")
         return run
 
-    def exchange(self, apart: float, trip: float) -> Loopback:
+    def exchange(self, together: bool) -> Loopback:
         """Each position ends with exactly the one stop an entry in one part gets, and the run goes on."""
-        run = self.enter(tuple(PARTS), apart, trip)
+        run = self.enter(tuple(PARTS), together)
         stops = lambda: sorted((algo.symbol, *(getattr(algo, name) for name in STOP)) for algo in run.venue.open_algos())
         run.wait(lambda: run.named("stopping") or [(row[0], row[4]) for row in stops()] ==
                  [(symbol, Decimal("0.010")) for symbol in sorted(PARTS)], what="each position's whole stop")
@@ -73,16 +93,19 @@ class EarlyStopTests(unittest.TestCase):
         self.assertEqual((run.wait_exit(), run.events()[-1]["event"], run.venue.errors), (0, "clean_stop", []))
         return run
 
-    def test_parts_spread_over_the_round_trip(self):
-        run = self.exchange(0.03, 0.1)
-        self.assertLessEqual({row["symbol"] for row in run.named("stop_denied")}, {"BNBUSDT", "ETHUSDT", "SOLUSDT"})
-        self.assertTrue(run.named("stop_denied"))
+    def test_a_part_during_each_stop_and_each_cancel(self):
+        """Parts 2, 4, ... come before Binance has taken the stop, whose cancel waits; parts 3, 5, ... before it has canceled it,
+        and the new stop is denied."""
+        run = self.exchange(together=False)
+        self.assertEqual(Counter(row["symbol"] for row in run.named("stop_denied")), {"ETHUSDT": 2, "SOLUSDT": 4})
+        self.assertEqual(len(run.named("stop_cancel_held")), 1 + 2 + 5)
 
     def test_every_part_at_one_moment(self):
-        self.assertTrue(self.exchange(0, 0.001).named("stop_cancel_held"))
+        run = self.exchange(together=True)
+        self.assertEqual((len(run.named("stop_cancel_held")), run.named("stop_denied")), (3, []))
 
     def test_a_cancel_binance_refuses_leaves_the_position_to_the_stop_check(self):
-        run = self.enter(("ETHUSDT",), 0.03, 0.1, (400, {"code": -2011, "msg": "Unknown order sent."}))
+        run = self.enter(("ETHUSDT",), True, (400, {"code": -2011, "msg": "Unknown order sent."}))
         self.assertEqual(run.wait_event("stopping", 150)["reason"], "protection_missing")
         self.assertEqual(run.wait_exit(180), 1)
         self.assertEqual(run.venue.position("ETHUSDT", "LONG"), 0)
