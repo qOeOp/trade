@@ -416,10 +416,10 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
                        if moved else [])]
             raise Refused("UPDATE_UNFINISHED", f"{'; '.join(found)}: an update from a newer session did not finish; "
                                                "nothing moves back: a later release moves it on")
-        owner = data.stat()
-        owned = {"TRADE_DATA": str(data), "TRADE_UID": str(owner.st_uid), "TRADE_GID": str(owner.st_gid)}
-        if moved and any(named.get(key) != value for key, value in owned.items()):
-            raise Refused("SETTINGS_CHANGED", f"{env} must name {', '.join(f'{k}={v}' for k, v in owned.items())}, the data "
+        by = data.stat()
+        fixed = {"TRADE_DATA": str(data), "TRADE_UID": str(by.st_uid), "TRADE_GID": str(by.st_gid)}
+        if moved and any(named.get(key) != value for key, value in fixed.items()):
+            raise Refused("SETTINGS_CHANGED", f"{env} must name {', '.join(f'{k}={v}' for k, v in fixed.items())}, the data "
                                               "directory and its owner. Nothing was changed; put them back: an edit "
                                               "moves no data and gives it to no other user")
         if moved:
