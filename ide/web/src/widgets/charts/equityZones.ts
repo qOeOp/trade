@@ -40,3 +40,14 @@ export function inPlot(c: CanvasRenderingContext2D, plot: Plot, w: number, vr: n
   draw();
   c.restore();
 }
+
+/** `band` filled flat twice on a bitmap `h` device px high: in `up` above the edge through `ref` (device px), in `down` below
+ *  it, each fading into the plot's edges. */
+export function fillSplit(c: CanvasRenderingContext2D, plot: Plot, vr: number, h: number, band: Path2D, ref: readonly (readonly [x: number, y: number])[], up: string, down: string): void {
+  for (const [edge, colour] of [[0, up], [h, down]] as const) {
+    const clip = new Path2D();
+    ref.forEach(([x, y], k) => clip[k ? "lineTo" : "moveTo"](x, y));
+    clip.lineTo(ref.at(-1)![0], edge); clip.lineTo(ref[0]![0], edge); clip.closePath();
+    c.save(); c.clip(clip); c.fillStyle = toEdges(c, plot, vr, colour); c.fill(band); c.restore();
+  }
+}

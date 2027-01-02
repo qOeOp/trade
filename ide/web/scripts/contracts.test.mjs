@@ -26,7 +26,7 @@ test("the box finds a contract, and adds what it names once it finds none or nam
   assert.deepEqual(search("pepeusdt"), [1, ["PEPEUSDT"], []], "named whole, it can be added beside 1000PEPEUSDT");
   assert.deepEqual(search("solusdt"), [0, ["SOLUSDT"], []]);
   assert.deepEqual(search("ada"), [0, ["ADAUSDT"], []], "a bare coin is its USDT contract");
-  assert.deepEqual(search("BTCUSDC"), [0, ["BTCUSDC"], []]);
+  assert.deepEqual(search("BTCUSDC"), [0, [], ["BTCUSDC"]], "nothing here trades a contract quoted in USDC");
   assert.deepEqual(search("btcusdt, ADAUSDT eth", ["BTCUSDT"]), [2, ["ADAUSDT", "ETHUSDT"], []], "a pasted list adds those not chosen");
   assert.deepEqual(search("BTC-USDT"), [0, [], ["BTC-USDT"]]);
 });
@@ -80,5 +80,5 @@ test("the panel's boxes, Enter, Clear and lists send the changed list", async ()
   assert.equal(bubbled, 1, "with nothing typed it is the dialog's");
   find().onChange({ target: { value: "BTC-X SOLUSDT" } }); enter();
   assert.deepEqual([sent.splice(0), find().value], [[[...POOL.slice(1), "SOLUSDT"]], "BTC-XUSDT"], "what is no symbol stays in the box");
-  assert.match(text(draw()[0]), /Not a Binance symbol: BTC-XUSDT/);
+  assert.match(text(draw()[0]), /Not a USDT contract: BTC-XUSDT/);
 });

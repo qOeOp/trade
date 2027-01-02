@@ -13,14 +13,12 @@ import { FRESH_DRAFT, liveDraft, openLiveCredentials, showLiveRun, useLiveDraft,
 import { useLiveTrading } from "../../state/liveTrading";
 import { LiveRunOn } from "./LiveRunOn";
 import { LiveEnvironmentSwitch } from "./LiveEnvironment";
-import { evidenceKey, replayBalance, walletAction, paperAction } from "../../model/liveLaunchRows";
+import { evidenceKey, replayBalance, UNTRADED, walletAction, paperAction } from "../../model/liveLaunchRows";
 import { activeRun, useListingAt, startPaper, usePaperService, useStartBlocked, useStarting } from "../../state/paper";
 import type { PaperRun } from "../../lib/paperApi";
 import { chooseRun } from "../../state/stage";
 import { showRunsPage } from "../../state/shell";
 
-// A prepared run that has not traded may still start (live/runs.py REPEATABLE).
-const STARTABLE = new Set(["prepared", "preflight_complete", "preflight_failed"]);
 // The rows of Limits & start that Reset limits puts back.
 const LIMITS = ["drawdown_brake", "duration_seconds"];
 
@@ -94,7 +92,7 @@ export function LiveLaunch({ version }: { version: string | null }) {
     if (!source || source.read !== "found" || !symbols || !actions.prepare) return null;
     // A run records the replays found when it was prepared: once others are found (a replay from the wallet), prepare anew.
     const evidence = evidenceKey(source.evidence);
-    if (checked && STARTABLE.has(checked.hostState ?? "") && preparedWith(checked, source.candidate, symbols, environment, values) && backed === evidence) return checked.id;
+    if (checked && UNTRADED.has(checked.hostState ?? "") && preparedWith(checked, source.candidate, symbols, environment, values) && backed === evidence) return checked.id;
     const receipt = await actions.prepare({ candidate: source.candidate, symbols, environment, values });
     const id = receipt.outcome === "effect_recorded" ? receipt.target.run_id ?? null : null;
     if (id) update(() => ({ preparedId: id, backed: evidence })); else answer(receipt, at);
@@ -149,7 +147,7 @@ export function LiveLaunch({ version }: { version: string | null }) {
         {said?.at === "check" ? <p role="alert" className="text-small text-fail-fg">{said.text}</p>
           : blocker && !closed && <p className="text-small text-fg-faint">{blocker}</p>}
       </LiveLaunchColumn>
-      <LiveLaunchColumn column={columns[2]!} index={2} closed={closed} edit={edit}
+      <LiveLaunchColumn column={columns[2]!} index={2} closed={closed} edit={busy ? undefined : edit}
         actions={{ alone: environment === "live" && unread.map((name) => <label key={name} className="flex items-center gap-2 text-small">
           <input type="checkbox" disabled={busy} checked={trusted.includes(name)} onChange={(event) => setExcused(event.target.checked ? [...trusted, name] : trusted.filter((n) => n !== name))} />
           {name} trades nothing on this account</label>) }}>

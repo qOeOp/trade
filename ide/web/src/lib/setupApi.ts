@@ -24,6 +24,7 @@ async function post<T extends object>(path: string, body: object, is: (value: un
     const response = await pageFetch(`${URL}${path}`, {
       method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
     });
+    if (response.status === 401) return { code: "AUTH_REQUIRED", message: "Your session expired: sign in, then ask again." };  // the sign-in's page, not JSON
     const answer = await response.json() as T | SetupRefusal;
     return is(answer) || "code" in answer ? answer : failed(`${response.status}`);
   } catch (error) {

@@ -2,7 +2,7 @@
 // comes from, whether the user may change it here (editable), and whether it passes, with a plain reason when it does
 // not. Start opens only when every required row has a value and passes; the server still checks everything again.
 import { selectedCredential, type LaunchRow, type LiveCredential, type LiveEnvironment, type LiveRun, type LiveSource, type LiveTradingView } from "./liveTrading";
-import { KEYS_ON_HOST, refusalText, unavailableReason } from "./liveLaunchText";
+import { keyOnHost, refusalText, unavailableReason } from "./liveLaunchText";
 import { aloneRow, historyBlocker, historyRow, paperRow, readingRow, walletRow, type Elsewhere } from "./liveLaunchRows";
 export { refusalText, restText, SPAN_UNITS, spanText, unavailableReason } from "./liveLaunchText";
 import { contractsRow, launchSymbols } from "./launchContracts";
@@ -93,8 +93,8 @@ function account({ view, source, edits, checked, environment }: LaunchInput, clo
     { id: "key", label: "API key", value: credential ? `${demo ? "Binance Demo" : "Binance Futures"} · ${credential.ref.slice(0, 8)}` : null,
       source: `${demo ? "Demo" : "Live"} key saved ${view.keysOnHost ? "on the machine" : "in Settings"}`, editable: false,
       required: true, mark: credential ? credential.available === false ? "fail" : "pass" : "fail",
-      reason: credential ? credential.available === false ? "Its copy on the server is gone. Save the key again in Settings." : null
-        : closed ?? (view.keysOnHost ? KEYS_ON_HOST : null) ?? (demo ? "Save a Binance Demo Trading API key (binance.com demo trading, API Management) in Settings, under Demo."
+      reason: credential ? credential.available === false ? `Its copy on the server is gone. ${view.keysOnHost ? keyOnHost(environment) : "Save the key again in Settings."}` : null
+        : closed ?? (view.keysOnHost ? keyOnHost(environment) : null) ?? (demo ? "Save a Binance Demo Trading API key (binance.com demo trading, API Management) in Settings, under Demo."
           : "Save a Binance Futures API key (no withdrawals, restricted to this server's IP) in Settings, under Live.") },
     { id: "check", label: "Account check", source: "Read-only, by the Live service", editable: false, required: true,
       value: check ? { passed: "Passed", failed: "Failed", running: "Running", unknown: "Unknown" }[check.state] : null,
@@ -179,9 +179,8 @@ export function checkBlocker(input: LaunchInput, canPrepare: boolean): string | 
   const history = historyBlocker(source.history);
   if (history) return history;
   if (!launchSymbols(source, input.edits)) return "Needs valid contracts first (Strategy: Contracts).";
-  const credential = selectedCredential(input.view, input.environment), name = input.environment === "demo" ? "Demo" : "Live";
-  if (!credential) return `Save a ${name} API key in Settings first.`;
-  if (credential.available === false) return `Save the ${name} API key again in Settings (Account: API key).`;
+  const credential = selectedCredential(input.view, input.environment);
+  if (!credential || credential.available === false) return "Needs a saved API key first (Account: API key).";
   for (const column of launchColumns(input)) {
     const setting = column.rows.find((row) => PREPARED.has(row.id) && row.mark === "fail");
     if (setting) return `Needs a valid ${setting.label.toLowerCase()} first (${column.title}: ${setting.label}).`;

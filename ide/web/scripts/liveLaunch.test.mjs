@@ -144,15 +144,24 @@ test("with no saved key the API key row fails, saying where to save one, and the
   const v = view({ credentials: { live: [], demo: [] } }), cols = columns(v);
   assert.equal(row(cols, "key").mark, "fail");
   assert.match(row(cols, "key").reason, /Save a Binance Futures API key \(no withdrawals, restricted to this server's IP\) in Settings/);
-  assert.match(model.checkBlocker({ view: v, source: source(found), edits: {}, environment: "live" }, true), /Save a Live API key/);
+  assert.match(model.checkBlocker({ view: v, source: source(found), edits: {}, environment: "live" }, true), /Needs a saved API key first \(Account: API key\)/);
   assert.equal(model.ready(cols), false);
+});
+
+test("a remote machine's missing key is saved with the machine's own command, never in Settings", () => {
+  const said = "The machine's API keys are saved on the machine itself: sudo /opt/trade-exec/live-key save --environment live";
+  for (const live of [[], [{ ...key, available: false }]]) {
+    const v = view({ keysOnHost: true, credentials: { live, demo: [] } });
+    assert.doesNotMatch(model.checkBlocker({ view: v, source: source(found), edits: {}, environment: "live" }, true), /Settings/);
+    assert.equal(row(columns(v), "key").reason, live.length ? `Its copy on the server is gone. ${said}` : said);
+  }
 });
 
 test("the account check waits for a key the server still holds and the leverage and brake Live prepares the run with", () => {
   const input = (over = {}, edits = {}) => ({ view: view(over), source: source(found), edits, checked: null, reading: null, environment: "live" });
   assert.equal(model.checkBlocker(input(), true), null);
   assert.match(model.checkBlocker(input({ credentials: { live: [{ ...key, available: false }], demo: [] } }), true),
-    /Save the Live API key again in Settings \(Account: API key\)/);
+    /Needs a saved API key first \(Account: API key\)/);
   assert.match(model.checkBlocker(input({}, { leverage: "0" }), true), /Needs a valid leverage first \(Strategy: Leverage\)/);
   for (const brake of ["0", "x", "101", "", "0.00001"])
     assert.match(model.checkBlocker(input({}, { drawdown_brake: brake }), true), /Needs a valid drawdown brake first \(Limits & start: Drawdown brake\)/, brake);
@@ -167,7 +176,7 @@ test("the Demo switch binds the demo key alone, never the live one, and checks n
   const cols = columns(live, checked(), { environment: "demo" });
   assert.equal(row(cols, "key").mark, "fail", "the live key is not the demo run's");
   assert.match(row(cols, "key").reason, /Binance Demo Trading API key/);
-  assert.match(model.checkBlocker({ view: live, source: source(found), edits: {}, environment: "demo" }, true), /Save a Demo API key/);
+  assert.match(model.checkBlocker({ view: live, source: source(found), edits: {}, environment: "demo" }, true), /Needs a saved API key first/);
   const both = columns(view({ credentials: { live: [key], demo: [demo] } }), checked(), { environment: "demo" });
   assert.equal(row(both, "key").value, "Binance Demo · 0123demo");
   assert.equal(row(both, "withdraw").mark, "shown");
@@ -369,6 +378,19 @@ async function page(state) {
 }
 const named = (tree, name) => walk(tree).find((node) => node.type?.name === name);
 const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test("while the account check runs no column takes an edit, the limits included", async () => {
+  const render = await page({ draft: { version: "rsi@4", edits: {}, preparedId: "web-check", backed: "12@95" }, shown: [] });
+  let answer; const held = new Promise((resolve) => { answer = resolve; });
+  const props = { version: "rsi@4", view: view({ runs: [checked()] }), actions: { prepare: async () => null, preflight: () => held, start: async () => null } };
+  const open = (tree) => walk(tree).filter((node) => node.type?.name === "LiveLaunchColumn").map((node) => !!node.props.edit);
+  const tree = render(props);
+  assert.deepEqual(open(tree), [true, false, true]);
+  walk(tree).find((node) => node.type?.name === "FormButton" && /Check/.test([node.props.children].flat().join(""))).props.onClick();
+  assert.deepEqual(open(render(props)), [false, false, false]);
+  answer(null);
+  await settle();
+});
 
 test("the first click arms the start in place; the second starts the checked run with its source as the confirmation", async () => {
   const state = { draft: { version: "rsi@4", edits: {}, preparedId: "web-check", backed: "12@95" }, shown: [] }, calls = [];

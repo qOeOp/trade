@@ -186,7 +186,7 @@ const testing = { useGates: () => (trials) => { const t = [...trials].reverse().
       "ui/Eased": { Eased: pass },
       "ui/Missing": { Skeleton: empty },
       "ui/Section": { CardGroup: pass, Section: pass },
-      "widgets/analytics/Calendar": { Calendar: empty },
+      "widgets/analytics/Calendar": { Calendar: empty, WEEK: [] },
       "widgets/analytics/Bridge": { PnlBridge: ({ b }) => { drawn = b; return null; } },
       "widgets/analytics/MarketExposure": { MarketExposure: empty, PeriodsAndRegimes: empty },
       "widgets/analytics/Reliability": { CostsAndCapacity: empty, Reliability: empty },

@@ -1,0 +1,1 @@
+- Fixed — ide: the folded branches of the version tree and the lineage graph, and the track of the Beta and Alpha bar, have their background again: they named a colour the page no longer has, so graph edges ran through the label. The page's checks now refuse a background of such a name (#7074)

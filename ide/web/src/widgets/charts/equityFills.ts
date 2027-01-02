@@ -12,7 +12,7 @@ import type { Reading } from "../../model/equityReadings";
 import type { EquityPoint } from "./equityPlace";
 import { perColumn } from "./equityPlace";
 import { drawReference, monthly, NONE, type Reference, type ReferenceLook } from "./equityReferences";
-import { inPlot, toEdges, type Plot } from "./equityZones";
+import { fillSplit, inPlot, toEdges, type Plot } from "./equityZones";
 
 export type FillsLook = { up: string; down: string; costs: string; rim: string };
 type Range = AutoscaleInfo["priceRange"];
@@ -136,11 +136,7 @@ export class EquityFills extends Primitive {
 
     const shown = perColumn(from, to, X, value, (i) => this.balances[i] !== null);
     if (shown.length < 2) return;
-    const base = (i: number) => this.balances[i]!, open = band(shown, base, shown), above = new Path2D(), below = new Path2D();
-    for (const clip of [above, below]) shown.forEach((i, k) => clip[k ? "lineTo" : "moveTo"](X(i), Y(base(i))));
-    const x0 = X(shown[0]!), x1 = X(shown.at(-1)!);
-    above.lineTo(x1, 0); above.lineTo(x0, 0); above.closePath();
-    below.lineTo(x1, bitmapSize.height); below.lineTo(x0, bitmapSize.height); below.closePath();
-    for (const [clip, colour] of [[above, look.up], [below, look.down]] as const) { c.save(); c.clip(clip); c.fillStyle = toEdges(c, plot, vr, colour); c.fill(open); c.restore(); }
+    const base = (i: number) => this.balances[i]!;
+    fillSplit(c, plot, vr, bitmapSize.height, band(shown, base, shown), shown.map((i) => [X(i), Y(base(i))]), look.up, look.down);
   }
 }

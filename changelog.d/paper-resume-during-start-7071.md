@@ -1,0 +1,1 @@
+- Fixed — ide: Resume and Delete of a Paper run stay open while another version's start is being prepared. The daemon has taken them at once since starts got a lock of their own; the page still held them back for the minutes the start took (#7071)

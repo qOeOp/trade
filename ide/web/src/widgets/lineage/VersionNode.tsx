@@ -52,8 +52,9 @@ export const VersionNode = memo(function VersionNode({ data }: NodeProps<Node<Ve
 export const FoldNode = memo(function FoldNode({ data }: NodeProps<Node<FoldData>>) {
   const preview = data.nodes.slice(0, 8);
   const rest = data.nodes.length - preview.length;
+  // The ground is opaque under the button's own hover and pressed fills, which are not: an edge may pass behind it.
   return (
-    <div className="relative flex items-center">
+    <div className="relative flex items-center rounded-control bg-island-alt">
       <Handle type="target" position={Position.Left} className="!opacity-0" />
       <Tip side="bottom" content={
         <div className="space-y-1">
@@ -69,7 +70,7 @@ export const FoldNode = memo(function FoldNode({ data }: NodeProps<Node<FoldData
       }>
         <TextButton size="inline" active={data.expanded}
                     onClick={(e) => { e.stopPropagation(); toggleBranch(data.id); }}
-                    className="border border-dashed border-line-strong bg-well/90 px-2 !text-small !text-fg-muted hover:border-fg-faint hover:!text-fg">
+                    className="border border-dashed border-line-strong px-2 !text-small !text-fg-muted hover:border-fg-faint hover:!text-fg">
           <span className="text-fg">{data.expanded ? "▾" : "▸"}</span>
           <span className="font-medium text-fg">{data.expanded ? `Fold ${data.nodes.length} unrecommended` : `${data.nodes.length} unrecommended folded`}</span>
           <span className="font-mono text-fg-faint">· {data.rangeLabel}</span>
