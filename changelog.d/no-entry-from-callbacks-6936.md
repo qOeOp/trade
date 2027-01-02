@@ -1,0 +1,1 @@
+- Changed — Strategy-writing rules: a source sends no entry from `on_order_denied`, or from `on_order_canceled` of an entry never accepted that it did not cancel, and decides again on a later bar. Sent again at once, an entry the runner withholds repeats every second in Paper and ends the run in Live (#6936).
