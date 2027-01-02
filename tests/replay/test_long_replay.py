@@ -47,7 +47,7 @@ def wallet(reports: Path, funding: str) -> Decimal:
 
 
 def most_states(reports: Path, days: int) -> int:
-    """The most account states of any `days` UTC days in a row."""
+    """The most account states of any `days` UTC days with a state, one after another."""
     by_day = Counter(row["ts_event"][:10] for row in rows(reports, "account.csv"))
     counts = [count for _, count in sorted(by_day.items())]
     return max(sum(counts[at:at + days]) for at in range(len(counts)))
@@ -78,7 +78,8 @@ class LongReplayTests(unittest.TestCase):
                 self.assertEqual(report_fingerprint(reports),
                                  report_fingerprint(self.replay(shape) / "run" / "reports"), "the same input twice")
                 fills = max(fills, len(rows(reports, "fills.csv")))
-        # What replay.room reserves for a replay of any length, a part for each fill apart.
+        # The product's own peak of a replay of any length, a part for each fill apart. A month of six contracts fits whole
+        # in the engine's first window, so only a year shows memory that grows with the length.
         peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss * (1 if sys.platform == "darwin" else 1024)
         self.assertLessEqual(peak, stage_peak(CONTRACTS, fills, 1))
 
