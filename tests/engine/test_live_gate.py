@@ -94,7 +94,7 @@ class GateTests(unittest.TestCase):
                                             Cache([], [stop, order(None, OrderStatus.SUBMITTED, self.strategy),
                                                        order("9", OrderStatus.FILLED, self.strategy, closed=True)]),
                                             self.session.manifest)
-        self.assertEqual(found["unknown_orders"], {SYMBOL: [["5"]]})  # by contract: each is canceled on its own
+        self.assertEqual(found["foreign"], {SYMBOL: [["5"]]})
         self.assertIn("positions", found)
         self.assertEqual(found["in_flight"], {SYMBOL: ["O-None"]})
         self.assertNotIn("native_only", found)
@@ -107,7 +107,7 @@ class GateTests(unittest.TestCase):
         with mock.patch("engine.live_venue.time.time_ns", return_value=snapshot["observed_ns"] + 31 * 10**9):
             slow = live_comparison.compare(snapshot, Cache([position], [stop]), self.session.manifest)
         self.assertEqual(slow, {"observation": ["LIVE_OBSERVATION_STALE"]})  # read again; not a held reason
-        self.assertEqual(foreign, {"foreign": ["LIVE_ACCOUNT_NOT_FLAT"]})
+        self.assertEqual(foreign, {"foreign": {"ETHUSDT": ["position"]}})
 
     def test_an_order_of_the_run_that_changed_after_the_read_is_not_unknown(self):
         self.session.sources = {SYMBOL: mock.Mock()}
@@ -146,13 +146,13 @@ class GateTests(unittest.TestCase):
                 self.assertEqual(cancel_all.called, "stale_orders" in found)
                 self.assertEqual(set(self.session.connection.closed),
                                  {"unknown_orders" if "stale_orders" in found else "unverified"})
-                # Control: an order the cache does not hold is canceled at the first read, beside such a one.
+                # Control: an order the cache does not hold at all closes entries at the first read, beside such a one, and nothing is canceled.
                 self.session.connection = live_connection.Connection()
                 cancel_all.reset_mock()
                 live_connection.judge(self.session, Cache([], [held]), dict(
                     snapshot, orders=[*snapshot["orders"], {"symbol": SYMBOL, "orderId": 5, "clientOrderId": "web_5"}]))
-                cancel_all.assert_called_once()
-                self.assertEqual(self.events()[-1]["orders"], {SYMBOL: [["5"]]})
+                cancel_all.assert_not_called()
+                self.assertEqual((self.events()[-1]["reason"], self.events()[-1]["foreign"]), ("foreign", {SYMBOL: [["5"]]}))
                 self.assertEqual(self.session.connection.suspect, "stale_orders" in found)  # read again soon
 
     def test_a_working_order_two_reads_running_do_not_list_is_asked_for(self):
@@ -1379,6 +1379,34 @@ class GateTests(unittest.TestCase):
         self.assertFalse(live_connection.rewarm_pending(self.session, Cache()))
         self.assertFalse(self.session.stopping)
 
+    def test_what_is_not_the_runs_is_read_each_minute_told_each_hour_and_opens_entries_once_gone(self):
+        state, observer = self.session.connection, SimpleNamespace(cache=Cache())
+        self.session.sources, self.session.cancel_entries = {SYMBOL: mock.Mock()}, mock.Mock()
+        found = {"foreign": {"ETHUSDT": ["order"]}}
+        with mock.patch.object(live_connection.Strategy, "cancel_all_orders") as cancel_all, \
+                mock.patch.object(live_connection, "compare", return_value=found):
+            live_connection.judge(self.session, Cache(), dict(self.snapshot))
+        cancel_all.assert_not_called()
+        self.assertEqual((live_connection.holdable(self.session), live_connection.deniable(self.session)), (False, True))
+        state.closed["foreign"] = state.last_compare = 10_000.0
+        with mock.patch.object(live_observation, "observe_account", return_value=None) as observe:
+            for now, reads, told in ((10_059, 0, 0), (10_060, 1, 0), (13_599, 2, 0), (13_600, 2, 1), (13_700, 3, 1), (17_199, 4, 1), (17_200, 4, 2)):
+                live_connection.tick(self.session, observer, now)
+                self.assertEqual((observe.call_count, [row["reasons"] for row in self.events() if row["event"] == "entries_held"]),
+                                 (reads, [["foreign"]] * told), now)
+        for positions, deniable in (({"positions": []}, True), ({"positions": []}, False), ({}, True)):  # a fill under way, or not
+            with mock.patch.object(live_connection, "compare", return_value=found | positions):
+                live_connection.judge(self.session, Cache(), dict(self.snapshot))
+            self.assertIs(live_connection.deniable(self.session), deniable)
+        state.closed["bars_missing"] = 0.0
+        self.session.mode = "held"  # no start again here
+        self.agree_twice(Cache())
+        self.assertEqual(set(state.closed), {"bars_missing"})
+        del state.closed["bars_missing"]
+        state.closed["foreign"] = 0.0
+        self.agree_twice(Cache())
+        self.assertEqual(state.closed, {})
+
     def test_only_a_flat_strategy_waits_to_warm_up_and_only_for_reasons_a_restart_clears(self):
         self.gap()
         open_order = order(1, strategy=self.strategy)
@@ -1386,7 +1414,9 @@ class GateTests(unittest.TestCase):
         self.assertTrue(live_connection.rewarm_pending(self.session, Cache(orders=[order(2, closed=True)])))
         self.session.connection.closed["unverified"] = 0.0
         self.assertTrue(live_connection.rewarm_pending(self.session, Cache()))
-        self.session.connection.closed["foreign"] = 0.0
+        self.session.connection.closed["foreign"] = 0.0  # no check agrees while it is there
+        self.assertTrue(live_connection.rewarm_pending(self.session, Cache()))
+        self.session.connection.closed["account_mode"] = 0.0
         self.assertFalse(live_connection.rewarm_pending(self.session, Cache()))
 
     def test_a_flat_source_sees_no_bar_after_the_gap_and_one_with_a_position_does(self):
@@ -1832,9 +1862,10 @@ class GateTests(unittest.TestCase):
             unknown = live_comparison.compare(dict(snapshot, orders=[{"symbol": "ETHUSDT", "orderId": 5}]),
                                               Contracts([position(ids["ETHUSDT"], eth)], [stop]), self.session.manifest)
         self.assertEqual(agreed, {})
-        self.assertEqual(crossed["foreign"], ["P-ETHUSDT-PERP.BINANCE"])
+        self.assertEqual(crossed["foreign"], {"ETHUSDT": ["P-ETHUSDT-PERP.BINANCE"]})
         self.assertEqual([row["symbol"] for row in crossed["positions"]], ["ETHUSDT"])
-        self.assertEqual(unknown, {"unknown_orders": {"ETHUSDT": [["5"]]}})
+        self.assertEqual(unknown, {"foreign": {"ETHUSDT": [["5"]]}})
+        unknown = {"unknown_orders": unknown["foreign"]}
         self.session.sources = {SYMBOL: mock.Mock(), "ETHUSDT": mock.Mock()}
         self.session.cancel_entries = mock.Mock()
         with mock.patch.object(live_connection, "compare", return_value=unknown), \

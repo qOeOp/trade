@@ -99,12 +99,13 @@ state and the cash budget before the native submit:
   equity grows, up to **3 times equity** (`engine.order_rules.ENTRY_EQUITY_MULTIPLE`), measured against the native portfolio
   equity and against replay's equity (USDT wallet plus unrealized result) in that read. An entry above the cash needs the
   venue's leverage set high enough. It is no loss guarantee;
-- the status, terms and minimum size of the entry's own contract, and no position or order on a symbol outside the run;
+- the status, terms and minimum size of the entry's own contract;
 - Binance's positions and working orders equal to the native cache's, contract by contract and side by side. A difference is
   read again (`entry_reread`; with empty `positions`, working orders caused it, in its `observation`), since an order that is
   filling differs for a moment. One that two reads in a row find, the same sizes on a leg or the same order, refuses the
-  entry (`LIVE_CONNECTION_UNVERIFIED`; below, where Binance only holds less), as do two differing reads of which one shows an order the cache does not know, and
-  any difference in the fifth read (`ENTRY_READS`).
+  entry (`LIVE_CONNECTION_UNVERIFIED`; below, where Binance only holds less), as do two differing reads of which one shows an order of the run that
+  the cache holds as ended, and any difference in the fifth read (`ENTRY_READS`). When all that is found is a position or an order that is not the run's, the
+  entry is denied alone ([below](#what-is-not-the-runs)).
 
 Entries decided at one bar's close share a read and go out together, so the account is not read again between them; the first to be
 submitted starts a read at once and usually goes alone, the others about a second later. A fill or a cancel that the read does not
@@ -130,7 +131,7 @@ short may be uneven for a time.
 
 - `entry_account_incomplete`: Binance's answer to the entry's account read was incomplete (`LIVE_ACCOUNT_RESPONSE`).
 - `entry_position_smaller`: Binance holds less of the run's positions, as after a stop it did not hear of. Entries close (`unverified`) until
-  two reads agree, and working ones are canceled. Binance holding more on any leg, or an order there that the run does not know or
+  two reads agree, and working ones are canceled. Binance holding more on any leg, or an order of the run there that it
   holds as ended, still ends the run; a stop of the run missing there does not. An
   account that holds nothing at all ends it as `venue_flat`.
 - `entry_equity_fell`: the open positions' loss since the entry's submit took it past 3 times equity. It fits with their result at
@@ -154,7 +155,7 @@ short may be uneven for a time.
 - `entry_wallet_low`, `entry_minimum_too_large`: the account is too small for the entry. The USDT wallet is under 85% of what the run
   first started with, while open gains keep equity above the brake line; or the contract's smallest order is worth more than 3 times
   equity. The same read is judged by the drawdown brake first: at its line the run closes everything, as before. Whatever else of
-  the read ended the run still does, such as another order on the account or an entry over 3 times equity for another reason. While the wallet
+  the read ended the run still does, such as an entry over 3 times equity for another reason. While the wallet
   stays low every entry is denied, and the old positions stay open with their stops. A start still refuses both. `live compare` names a
   difference from any of these `entry_gate`, as for the others; `entry_denied` in the run's events says which one it was.
 
@@ -243,6 +244,8 @@ Each is denied natively and never sent, but for one Binance refuses (those with 
 | `entry_while_contract_not_trading` | its contract is not `TRADING`, or trades again and has not delivered its first data |
 | `contract_status` | the same, for an entry that already waited when the contract stopped trading |
 | `entry_terms_changed` | Binance made its contract's tick finer, or lowered its minimum notional, since this start loaded them |
+| `entry_while_foreign` | the account holds a position or an order that is not the run's ([below](#what-is-not-the-runs)) |
+| `foreign` | the same, for an entry that already waited, or whose own account read found it |
 | `entry_while_bars_missing` | a bar is missing and the run holds a position |
 | `bars_missing` | it already waited when a bar was missed, with a position or without |
 
@@ -258,7 +261,7 @@ entry gate; reductions, cancels and closes go on over REST, and exchange stops s
 | an entry submitted or still waiting for its account check | held unsent (`entry_held`). It is sent once, unchanged, if the gate reopens within 60 seconds of its decision (for GTD, with more than 601 seconds left) and before the source receives another bar of the type it decided on (`entry_released`). Otherwise it alone is denied natively, before that bar reaches the source, and the run goes on (`entry_denied`, `entry_hold_expired` or `entry_hold_bar`). Reopening takes about 40 seconds, so a drop of a few seconds just after a decision usually still lets them go; those that do not get out before the next bar are lost, and a source that enters only at a rebalance is without them until the next |
 | a held entry its source cancels | never sent; the run goes on |
 | an entry submitted during the source's own market exit | denied natively (`entry_during_market_exit`); the run goes on |
-| the gate closed for a reason no check clears | entries are refused at once, held ones included, and the run ends, except after a missing bar or for a contract not trading (below) |
+| the gate closed for a reason no check clears | entries are refused at once, held ones included, and the run ends, except after a missing bar, for a contract not trading or for what is not the run's (below) |
 | an entry that should be denied but cannot be (already in the native cache, submitted from within a denial's callbacks, or the denial fails) | refused, and the run ends |
 
 **Reopening** needs every socket back, two comparisons of a REST read with the native cache at least 30 seconds apart that
@@ -267,8 +270,19 @@ run), and a live bar since the reconnect or, while no kline due by then is missi
 that trades. The entries so sent were decided on bars received before the drop; whether the next ones come is not known yet.
 The comparison also runs every five minutes while entries are open; two disagreeing reads in a row close them, or three when
 the first two are about different contracts only (after such two, an agreeing read is followed by another ten seconds later,
-not five minutes). Orders at Binance the cache does not know are canceled with every order on their contract, and entries
-then stay closed for the run, as after changed account modes.
+not five minutes). An order of the run that Binance still works though the cache holds it as ended is canceled with every order on
+its contract, and entries then stay closed for the run, as after changed account modes.
+
+<a id="what-is-not-the-runs"></a>
+**What is not the run's** (`foreign`): a position or an open order on a contract outside the run, or an order on one of its contracts that the
+cache does not hold at all, such as one placed by hand. Entries close on every contract, working ones are withdrawn and each new one is
+denied alone, with a position held or none. The run touches nothing of it, and its own stops and exits go on. As before, a run whose last
+account read still finds it ends `unresolved` (`LIVE_ACCOUNT_NOT_FLAT`). It is read again each
+minute; once two reads agree, entries reopen. You are told at once, then each hour while it is there. Until it is gone the run only
+reduces, so long and short may be uneven ([decision](../docs/plans/live-entry-hold-20261113.zh.md)). This holds only while the run's own
+positions match Binance's: when two reads in a row differ, the next entry ends the run as before. So does a position by hand on a
+contract of the run, as Binance keeps one position for each side of a contract. A first start still needs a flat account, and so does a start
+again that is to trade.
 
 **A kline Binance did not push** by 15 seconds after its close is read once from its REST (`engine/live_refetch.py`,
 `klines_fetched` with the bar types read and those `unread`) and reaches the source in the same order as a pushed one, with its

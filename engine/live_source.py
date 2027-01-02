@@ -112,10 +112,11 @@ class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delisti
                 raise Refusal("LIVE_CONNECTION_UNVERIFIED", "an entry submitted from within a denial's callbacks is refused")
             closed = self._live.account_verified and not live_connection.entries_open(self._live, symbol)
             halted = live_connection.shut(self._live, symbol)
-            # Denied natively: with a position of the run held after a missing bar, or while this contract is not
-            # TRADING (the user, 2026-11-13).
+            # Denied natively: with a position of the run held after a missing bar, while this contract is not
+            # TRADING (the user, 2026-11-13), or while the account holds what is not the run's (the owner, 2027-01-02; #6933).
             holdable = live_connection.holdable(self._live, symbol)
-            denied = closed and not holdable and live_connection.deniable(self._live, symbol) and (halted or bool(
+            foreign = "foreign" in self._live.connection.closed
+            denied = closed and not holdable and live_connection.deniable(self._live, symbol) and (halted or foreign or bool(
                 owned(native_cache(self).positions_open, self._live.manifest)))
             if closed and not holdable and not denied:
                 raise Refusal("LIVE_CONNECTION_UNVERIFIED", f"entries are closed "
@@ -134,7 +135,7 @@ class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delisti
             if denied:
                 # Only this entry, which passed every entry check, is denied, natively.
                 live_connection.deny(self._live, order, "entry_while_contract_not_trading" if halted
-                                     else "entry_while_bars_missing")
+                                     else "entry_while_foreign" if foreign else "entry_while_bars_missing")
                 return None
             if denied_exiting(self, order):
                 # A replay denies it too; queued, its read's timing would decide whether a real order is sent.

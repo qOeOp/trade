@@ -1134,6 +1134,43 @@ class NativeEntryTests(unittest.TestCase):
         self.session.account_observation.result.result(timeout=2)
         self.assert_dispatch_refused("LIVE_CONNECTION_UNVERIFIED")
 
+    def test_what_is_not_the_runs_costs_each_entry_alone_while_the_runs_positions_match(self):
+        """#6933; the owner, 2027-01-02: found by the entry's own account read, twice, or by a check before it."""
+        for name, held, foreign in (("an order on another contract, with a position", True, {"orders": [{"symbol": "ETHUSDT", "orderId": 5}]}),
+                                    ("an order on the run's own, with a position", True, {"algo_orders": [{"symbol": "BTCUSDT", "algoId": 5}]}),
+                                    ("a position on another contract, flat", False, {"positions": [{"symbol": "ETHUSDT", "positionSide": "LONG", "positionAmt": "1"}]})):
+            with self.subTest(name):
+                self.doCleanups()
+                self.setUp()
+                stop = (self.owned_position(), self.stop())[1] if held else None
+                answer = self.reader.snapshot
+                self.reader.snapshot = lambda symbols, **more: (read := answer(symbols, **more)) | {key: [*read[key], *rows] for key, rows in foreign.items()}
+                entry = self.entry_read()
+                self.assertEqual((len(self.read_events("entry_reread")), self.read_events("entry_denied")), (1, []))
+                self.session.account_observation.result.result(timeout=2)
+                commands.dispatch_entry(self.session)
+                self.advance("99.00", "100.00")
+                self.source.submit_order(later := self.limit(price="94.00"))
+                self.advance("99.00", "100.00")
+                self.assertEqual([(row["client_order_id"], row["detail"]) for row in self.read_events("entry_denied")],
+                                 [(str(entry.client_order_id), "foreign"), (str(later.client_order_id), "entry_while_foreign")])
+                self.assertEqual([self.engine.cache.order(order.client_order_id).status for order in (entry, later)], [OrderStatus.DENIED] * 2)
+                self.assertEqual(stop and self.engine.cache.order(stop.client_order_id).status, stop and OrderStatus.ACCEPTED)
+                self.assertFalse(self.session.stopping or self.session.failed)
+                self.session.connection.unequal = live_connection.UNEQUAL_READS  # the run's own positions differ too: as before
+                with self.assertRaises(LiveRefusal):
+                    self.source.submit_order(self.limit(price="93.00"))
+                self.assertTrue(self.session.stopping and self.session.failed)
+
+    def test_more_than_the_runs_position_beside_what_is_not_the_runs_still_ends_the_run(self):
+        self.owned_position()
+        self.venue_mirrors = False
+        self.reader.snapshot_value.update(positions=[{"symbol": "BTCUSDT", "positionSide": "LONG", "positionAmt": "0.700"}],
+                                          orders=[{"symbol": "ETHUSDT", "orderId": 5}])
+        self.entry_read()
+        self.session.account_observation.result.result(timeout=2)
+        self.assert_dispatch_refused("LIVE_CONNECTION_UNVERIFIED")
+
     def test_only_less_on_every_leg_and_nothing_else_is_denied_alone(self):
         def legs(*rows, **more):
             return {"positions": [{"symbol": "BTCUSDT", "venue": {"LONG": rows[0], "SHORT": rows[1]},
@@ -1224,6 +1261,9 @@ class NativeEntryTests(unittest.TestCase):
                 ("another order", stale, {"stale_orders": {"BTCUSDT": [["10"]]}}, False),
                 ("an unknown order", leg("1", "2"), unknown, True),
                 ("an unknown order, then another difference", unknown, leg("1", "2"), True),
+                ("what is not the run's, first read", {}, {"foreign": {"ETHUSDT": ["order"]}}, False),
+                ("then it alone", leg("1", "2"), {"foreign": {"ETHUSDT": ["order"]}}, True),
+                ("it went, while an order fills", {"foreign": {"ETHUSDT": ["order"]}}, leg("1", "2"), False),
                 ("two unknown orders", {"unknown_orders": {"BTCUSDT": [["4"]]}}, unknown, True)):
             with self.subTest(name):
                 self.assertIs(commands.lasting(before, now), lasts)
@@ -3330,8 +3370,7 @@ class NativeEntryTests(unittest.TestCase):
     def test_a_fresh_snapshot_that_is_stale_or_no_longer_admissible_cannot_dispatch(self):
         for change, code in (
                 (lambda read: read.update(observed_ns=read["observed_ns"] - 60_000_000_000), "LIVE_OBSERVATION_STALE"),
-                (lambda read: read["config"].update(dualSidePosition=False), "LIVE_ACCOUNT_MODE"),
-                (lambda read: read.update(orders=[{"symbol": "ETHUSDT"}]), "LIVE_ACCOUNT_NOT_FLAT")):
+                (lambda read: read["config"].update(dualSidePosition=False), "LIVE_ACCOUNT_MODE")):
             with self.subTest(code=code):
                 self.doCleanups()
                 self.setUp()
@@ -3524,7 +3563,7 @@ class NativeEntryTests(unittest.TestCase):
         self.assert_no_orders()
         return pending.order
 
-    def assert_reopens_and_cancels_unknown(self):
+    def assert_reopens_and_leaves_what_is_foreign(self):
         self.reader.release.set()
         base = {**self.reader.snapshot(["BTCUSDT"]), **moment()}
         now = base["observed_ns"]
@@ -3544,9 +3583,9 @@ class NativeEntryTests(unittest.TestCase):
         self.assertTrue(self.session.connection.closed)  # one second apart is not a native reconciliation cycle
         judge(31 * 10**9)
         self.assertEqual(self.session.connection.closed, {})
-        # An order at the venue the cache does not know: every order on the contract is canceled, entries stay closed.
+        # An order at the venue the cache does not know: entries close, and nothing is canceled.
         judge(32 * 10**9, unknown=True)
-        self.assertEqual(set(self.session.connection.closed), {"unknown_orders"})
+        self.assertEqual(set(self.session.connection.closed), {"foreign"})
         self.assertFalse(self.session.stopping)
         self.assertEqual([row["event"] for row in self.all_events() if row["event"].startswith("entries_")],
                          ["entries_closed", "entries_checking", "entries_opened", "entries_closed"])
@@ -3654,9 +3693,9 @@ class NativeEntryTests(unittest.TestCase):
                     self.assertTrue(self.session.account_verified)
                     self.assertEqual(set(self.session.connection.closed), {"unverified"})
                     if withdrawn and gtd:
-                        self.assert_reopens_and_cancels_unknown()
+                        self.assert_reopens_and_leaves_what_is_foreign()
                         self.advance("100.00", "101.00", size="0.001", step=10_000_000)
-                        self.assertEqual(self.engine.cache.order(protection.client_order_id).status, OrderStatus.CANCELED)
+                        self.assertEqual(self.engine.cache.order(protection.client_order_id).status, OrderStatus.ACCEPTED)
                 self.assertEqual(live.strategy_runtime.FAILURES, [])
 
     def test_a_source_that_stops_itself_enters_the_stop_path_and_is_closed(self):

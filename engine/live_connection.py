@@ -24,7 +24,10 @@ and no bar missing, with a live bar received since the reconnect or a mark price
 from every contract that trades (fed; the owner, 2027-01-01; #6704): the next bar ends the wait of an entry decided on
 the one before it. Native reconciliation (open orders every 18 s,
 positions every 20 s) repairs what a reconnect's replay misses; two agreeing reads a cycle apart are the barrier rc7 does
-not provide. Orders at the venue the cache does not know are canceled at once with every order on the contract, and
+not provide. What the account holds that is not the run's (`foreign`: a position or order on another contract, an order the cache
+does not hold at all) closes entries until it is gone; none of it is touched, and the run's stops stay. While the run's own positions
+match Binance's, each entry is denied alone meanwhile, and otherwise the next one ends the run (the owner, 2027-01-02; #6933). An order
+of the run that Binance still works though the cache holds it as ended is canceled at once with every order on the contract, and
 entries stay closed for the rest of the run, as they do after a missing bar. An order the cache knows may have changed
 after the read and is not unknown: one in flight only disagrees until it settles, and one known only as closed, or by a
 former ID, is judged unknown when the next read shows it again. A kline is only ever Binance's own (engine.live_refetch), and only a restart's
@@ -67,9 +70,13 @@ HELD_SECONDS = 600  # entries held closed this long by a failing check is a noti
 LATE = "persistence_late"  # the native cache has not confirmed a write in time (Session.persistence_late)
 AWAITED = "first_data"  # a contract that trades has not delivered its first data since the start (live_bars.first_data)
 RECOVERABLE = frozenset({"disconnected", "unverified", LATE, AWAITED})
+CLEARED = RECOVERABLE | {"foreign"}  # what two agreeing checks clear; an entry does not wait for the owner to remove what is foreign
 # Reasons a check cannot clear for which an entry is denied natively and the run goes on (the user, 2026-11-13): a
-# missing bar, and the contract not TRADING at Binance, which reopens once it trades again and a check passes.
-DENIABLE = frozenset({"bars_missing", "contract_status"})
+# missing bar, and the contract not TRADING at Binance, which reopens once it trades again and a check passes; and what the
+# account holds that is not the run's (the owner, 2027-01-02; #6933), but for UNEQUAL_READS.
+DENIABLE = frozenset({"bars_missing", "contract_status", "foreign"})
+UNEQUAL_READS = 2  # this many in a row finding the run's positions other than Binance's, beside what is foreign, are no fill under way
+FOREIGN_TOLD_SECONDS = 3600  # the owner is told again this often while it is there
 # When a held run renews: entries stay closed for about 40 s after it, and a slow reconnect has until the minute's close.
 RENEW_HOLDING_MINUTES, RENEW_HOLDING_SECONDS = range(10, 50), range(20, 26)
 MARKET_ENDPOINT = "binance-futures-market-streams"  # Nautilus's name of the klines' and marks' connections, "-1" and on after the first
@@ -94,6 +101,8 @@ class Connection:
     disputes: list[set[str] | None] = field(default_factory=list)  # `disputed` of each disagreeing one since the last agreed
     reconnected: float | None = None  # when the last socket came back; a later bar shows the feed continues
     last_compare: float | None = None
+    unequal: int = 0  # complete reads in a row that found the run's positions other than Binance's
+    foreign_told: float = 0.0  # when the owner was last told of what is foreign
     bars: dict[tuple[str, str], int] = field(default_factory=dict)  # (instance's contract, bar type) -> its latest ts_event
     lost: set[tuple[str, int]] = field(default_factory=set)  # (bar type, close) of each longer kline that never came
     awaited: dict[str, int] = field(default_factory=dict)  # contract without its first data (live_bars.first_data) -> last seen not
@@ -181,10 +190,10 @@ def holdable(session, symbol: str | None = None) -> bool:
 
 
 def deniable(session, symbol: str | None = None) -> bool:
-    """The gate is closed for a missing bar or the contract not TRADING and for no other reason a check cannot clear:
-    an entry is denied natively and the run goes on (the user, 2026-11-13)."""
+    """The gate is closed for DENIABLE reasons and for no other reason a check cannot clear: an entry is denied natively and the
+    run goes on."""
     lasting = reasons(session, symbol) - RECOVERABLE
-    return bool(lasting) and lasting <= DENIABLE
+    return bool(lasting) and lasting <= DENIABLE and not ("foreign" in lasting and session.connection.unequal >= UNEQUAL_READS)
 
 
 def deny(session, order, detail: str, held_ns: int | None = None, reason: str | None = None) -> None:
@@ -364,7 +373,7 @@ def rewarm_due(session) -> bool:
     closed, ended = session.connection.closed, session.settlement.ended
     return (session.mode == "run" and not session.stopping and not session.persistence_late and not session.pending_entries
             and set(session.connection.halted) <= ended < set(session.manifest["symbols"]) and "bars_missing" in closed
-            and set(closed) - {"bars_missing"} <= RECOVERABLE)
+            and set(closed) - {"bars_missing"} <= CLEARED)
 
 
 def rewarm_pending(session, cache) -> bool:
@@ -385,7 +394,7 @@ def rewarm(session) -> None:
 
 
 def entry_differences(session, snapshot: dict) -> dict:
-    """compare's `positions`, `stale_orders` and `unknown_orders` for an entry's own account read
+    """compare's `positions`, `foreign`, `stale_orders` and `unknown_orders` for an entry's own account read
     (engine.live_commands.dispatch_entry): an entry is not sent while Binance's positions differ from the native cache's
     (finding 20261114-25), or while Binance works an order on the run's contracts that the cache does not hold as
     working. rc7 judges a cancel whose outcome it cannot learn as done after about 30 seconds while Binance may still
@@ -396,7 +405,7 @@ def entry_differences(session, snapshot: dict) -> dict:
     found = compare(snapshot, native_cache(source), session.manifest)
     if "response" in found:
         raise Refusal("LIVE_ACCOUNT_RESPONSE", "the venue did not supply complete position and order observations")
-    return {name: found[name] for name in ("positions", "stale_orders", "unknown_orders") if name in found}
+    return {name: found[name] for name in ("positions", "foreign", "stale_orders", "unknown_orders") if name in found}
 
 
 def phantom(session, cache, snapshot: dict) -> bool:
@@ -455,6 +464,9 @@ def tick(session, observer, now: float) -> None:
     if held and now - min(held) >= HELD_SECONDS and "held" not in state.notified:
         state.notified.add("held")
         session.event("entries_held", strict=False, reasons=sorted(state.closed), seconds=int(now - min(held)))
+    if "foreign" in state.closed and now - max(state.closed["foreign"], state.foreign_told) >= FOREIGN_TOLD_SECONDS:
+        state.foreign_told = now
+        session.event("entries_held", strict=False, reasons=["foreign"], seconds=int(now - state.closed["foreign"]))
     if session.persistence_late:
         if state.observation is not None:  # nothing is judged on a cache whose writes are not confirmed; a later read is
             state.observation.result.cancel()
@@ -482,9 +494,10 @@ def tick(session, observer, now: float) -> None:
     if state.last_compare is None:
         state.last_compare = now  # the start's own account check just agreed; the periodic one follows
         return
-    checking = bool(state.closed) and set(state.closed) <= RECOVERABLE or rewarm_pending(session, observer.cache)
+    checking = bool(state.closed) and set(state.closed) <= CLEARED or rewarm_pending(session, observer.cache)
+    retry = CONTRACT_SECONDS if "foreign" in state.closed else COMPARE_RETRY_SECONDS  # it may stay for hours
     interval = live_settlement.pace(session) if session.settlement.awaited else \
-        (COMPARE_RETRY_SECONDS if state.agreed is None or not checking else COMPARE_SPACING_SECONDS) \
+        (retry if state.agreed is None or not checking else COMPARE_SPACING_SECONDS) \
         if checking or state.suspect else CONTRACT_SECONDS if state.halted else PERIODIC_SECONDS
     unfed = state.reconnected is not None and now - state.reconnected < MARK_WAIT_SECONDS and not fed(session)
     if now - state.last_compare >= interval and not unfed or not all(refused.flat for refused in session.refused_closes.values()):
@@ -626,6 +639,7 @@ def judge(session, cache, snapshot: dict) -> None:
     found = compare(snapshot, cache, session.manifest, session.absent.orders)
     live_observation.unread(session, time.monotonic() if "response" in found else None)
     if "response" not in found:
+        state.unequal = state.unequal + 1 if "positions" in found else 0
         session.matching = frozenset(str(row["orderId"]) for row in snapshot["orders"] if "orderId" in row)
     settle_stale(state, found)
     missing_orders(session, cache, found)
@@ -634,7 +648,7 @@ def judge(session, cache, snapshot: dict) -> None:
     if not fed(session):
         found.setdefault("bars", []).append("no bar since the reconnect, nor a mark price of every contract")
     rewarming = rewarm_pending(session, cache)
-    checking = bool(state.closed) and set(state.closed) <= RECOVERABLE or rewarming
+    checking = bool(state.closed) and set(state.closed) <= CLEARED or rewarming
     observation = None
     if found or checking:
         # Kept when it disagrees or decides a check; a periodic agreement adds nothing to keep.
@@ -646,6 +660,7 @@ def judge(session, cache, snapshot: dict) -> None:
         state.suspect, state.phantom_ns, state.phantom_reads, state.disputes = len(state.disputes) > 1, None, 0, []
         orphans(session, cache, snapshot["monotonic_ns"])
         if not checking:
+            state.closed.pop("foreign", None)  # gone, while another reason keeps entries closed: no more notices of it
             return
         if state.reconnected is not None and snapshot["monotonic_ns"] < state.reconnected * 10**9:
             return  # begun before the connection was back: not one of the two
@@ -680,9 +695,10 @@ def judge(session, cache, snapshot: dict) -> None:
                 # the cache cannot say which of them protect a position.
                 Strategy.cancel_all_orders(source, contract_id(symbol), None, None, False)
         return
-    for reason in ("account_mode", "foreign"):
-        if reason in found:
-            close_entries(session, reason)
+    if "account_mode" in found:
+        close_entries(session, "account_mode")
+    if "foreign" in found:
+        close_entries(session, "foreign", symbol=sorted(found["foreign"])[0], foreign=found["foreign"])
     if entries_open(session):
         # An order or fill in flight disagrees for a moment: a second disagreeing read, soon after, closes entries,
         # whatever each found on the contract (one fault can show as an order in flight, then as a position). Two reads

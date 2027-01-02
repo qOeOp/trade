@@ -137,7 +137,7 @@ def unlisted_stops(session, cache, snapshot: dict, found: dict) -> None:
     state, read_ns, before = session.connection, snapshot["monotonic_ns"], session.connection.unlisted
     state.unlisted = {}
     unsure = {row["symbol"] for row in found.get("positions", ())}.union(
-        found.get("unknown_orders", ()), found.get("stale_orders", ()))
+        found.get("unknown_orders", ()), found.get("stale_orders", ()), found.get("foreign", ()))
     flying = found.get("in_flight", {}).keys() - unsure
     listed = venue_orders(snapshot, flying) if flying else {}
     for symbol in flying:

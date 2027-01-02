@@ -198,12 +198,12 @@ def end_canceled(session: Session, observer: Strategy) -> None:
 
 def lasting(before: dict, now: dict) -> bool:
     """Whether what two reads in a row found (live_connection.entry_differences) is more than orders still filling, which move on between
-    them: the same sizes on a leg, the same stale order, or in either an order the cache does not know at all."""
+    them: the same sizes on a leg, the same stale order, in either an order the run holds as ended, or now only what is not the run's."""
     def parts(found):
         return {(row["symbol"], side, row["venue"][side], row["native"][side]) for row in found.get("positions", ())
                 for side in ("LONG", "SHORT") if row["venue"][side] != row["native"][side]} | {
                     (symbol, one) for symbol, orders in found.get("stale_orders", {}).items() for ids in orders for one in ids}
-    return bool(before) and ("unknown_orders" in {**before, **now} or bool(parts(before) & parts(now)))
+    return bool(before) and ("unknown_orders" in {**before, **now} or set(now) == {"foreign"} or bool(parts(before) & parts(now)))
 
 
 def holds_less(differences: dict) -> bool:
@@ -338,7 +338,7 @@ def _dispatch(session: Session, shared: tuple[dict, str] | None = None) -> tuple
             # observation.
             pending.disagreed += 1
             stays = lasting(pending.differed, differences)
-            less = holds_less(differences) and "unknown_orders" not in pending.differed
+            less = holds_less(differences) and not {"unknown_orders", "foreign"} & pending.differed.keys()
             pending.differed = differences
             if not stays and pending.disagreed < ENTRY_READS:
                 session.event("entry_reread", strict=False, client_order_id=str(pending.order.client_order_id),
@@ -355,6 +355,12 @@ def _dispatch(session: Session, shared: tuple[dict, str] | None = None) -> tuple
                 live_connection.close_entries(session, "unverified", observation=observation, positions=differences["positions"])
                 live_connection.deny(session, pending.order, "entry_position_smaller", pending.held_ns(),
                                      reason="Binance holds less of a position than the run")
+                return waits
+            if set(differences) == {"foreign"}:
+                session.account_observation = None
+                # Denies every entry waiting, this one first, or refuses them and ends the run where none can be denied.
+                live_connection.close_entries(session, "foreign", symbol=sorted(differences["foreign"])[0], foreign=differences["foreign"],
+                                              observation=observation)
                 return waits
             raise Refusal("LIVE_CONNECTION_UNVERIFIED", "Binance's positions or orders differ from the native cache "
                                                         f"in {pending.disagreed} reads, so no entry is sent: {differences}")

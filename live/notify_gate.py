@@ -6,8 +6,11 @@ from engine.config import MINUTE_NS
 STOPS_APART_NS = 60 * 10**9  # denied stops of one contract closer than this are one notice
 
 
-HELD = {"unknown_orders": "Binance holds orders this run does not know; every order on the contract was canceled",
-        "account_mode": "the account's modes changed", "foreign": "the account holds a position or order of another symbol"}
+HELD = {"unknown_orders": "Binance still works an order of the run that had ended for the run; every order on the contract was canceled",
+        "account_mode": "the account's modes changed"}
+FOREIGN = ("The run touches nothing of it, and positions keep their stops and the strategy's exits. Close or cancel it at Binance, and "
+           "entries open again within about two minutes. Until then the strategy only reduces, so long and short may be uneven. "
+           "If it changes the run's own positions, the next entry ends the run, which closes them.")
 
 
 # Why an entry was denied alone, for the denials the user is told of (views.TOLD_DENIALS).
@@ -52,6 +55,11 @@ def gate_messages(run: dict, name: str) -> list[tuple[str, str]]:
             noticed = True
             result.append((key, f"{name}: a Binance connection has been down for over a minute. Entries are closed; "
                                 "positions keep their exchange stops and the strategy's exits."))
+        elif reasons == ["foreign"] and event in ("entries_closed", "entries_held"):
+            noticed = True
+            result.append((key, f"{name}: the account holds a position or an order that is not this run's ({row.get('symbol') or 'a contract'}, "
+                                f"perhaps others too), so new entries are refused. {FOREIGN}" if event == "entries_closed" else
+                                f"{name}: the account still holds what is not this run's, so new entries are still refused. {FOREIGN}"))
         elif event == "entries_held":
             noticed = True
             result.append((key, f"{name}: entries are still closed after ten minutes: Binance and the run's records "

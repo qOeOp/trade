@@ -17,7 +17,7 @@ import urllib.parse
 from engine import binance_ban, klines, rest_pace
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_venue import (
-    require_clock, require_own_symbol,
+    outside, require_clock,
     BinanceReadOnly, Credentials, moment, read_credentials, require_account_mode, require_admission,
 )
 from tests.helpers import Answer, refused
@@ -300,10 +300,6 @@ class LiveAdmissionTest(unittest.TestCase):
         self.assertEqual((ask().code, ask().detail, ask().equity), ("LIVE_FUNDS", "entry_wallet_low", Decimal("94")))
         observation["symbols"]["BTCUSDT"]["instrument"]["filters"][0]["notional"] = "51"
         self.assertEqual(ask().code, "TERMS_CHANGED")
-        observation, manifest = fixture()
-        observation["account"]["assets"][0].update(walletBalance="84")
-        observation["positions"] = [{"symbol": "ETHUSDT", "positionSide": "LONG", "positionAmt": "1"}]
-        self.assertEqual(ask().code, "LIVE_ACCOUNT_NOT_FLAT")
 
     def test_minimum_notional_and_lot_both_must_fit_three_times_equity(self):
         # Wallet 100 USDT: the limit is 300.
@@ -384,10 +380,11 @@ class LiveAdmissionTest(unittest.TestCase):
         observation, manifest = two_contracts()
         observation["positions"] = [{"symbol": "ETHUSDT", "positionAmt": "0.1"}]
         observation["algo_orders"] = [{"symbol": "BTCUSDT"}]
-        require_own_symbol(observation, manifest)
+        self.assertEqual(outside(observation, manifest), {})
         observation["orders"] = [{"symbol": "SOLUSDT"}]
-        self.assertEqual(refused(require_own_symbol, observation, manifest,
-                                 error=Refusal).code, "LIVE_ACCOUNT_NOT_FLAT")
+        observation["positions"] += [{"symbol": "SOLUSDT", "positionAmt": "-1"}, {"symbol": "XRPUSDT", "positionAmt": "0"}]
+        self.assertEqual(outside(observation, manifest), {"SOLUSDT": ["position", "order"]})
+        self.assertEqual(refused(outside, {**observation, "orders": [{}]}, manifest, error=Refusal).code, "LIVE_ACCOUNT_RESPONSE")
 
 
 class AccountModeTest(unittest.TestCase):

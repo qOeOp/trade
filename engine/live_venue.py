@@ -359,16 +359,17 @@ def require_flat(snapshot: dict) -> None:
         raise Refusal("LIVE_ACCOUNT_NOT_FLAT", "new Live execution requires no account positions or open orders")
 
 
-def require_own_symbol(snapshot: dict, manifest: dict) -> None:
-    """A later entry may join the run's own positions and orders, but never exposure on a symbol outside the run."""
-    symbols = set(manifest["symbols"])
+def outside(snapshot: dict, manifest: dict) -> dict[str, list[str]]:
+    """The contracts outside the run on which the account holds a position or an open order, and which of the two."""
+    found: dict[str, list[str]] = {}
     try:
-        foreign = (any(Decimal(row["positionAmt"]) != 0 and row["symbol"] not in symbols for row in snapshot["positions"])
-                   or any(row["symbol"] not in symbols for row in (*snapshot["orders"], *snapshot["algo_orders"])))
+        for what, rows in (("position", [row for row in snapshot["positions"] if Decimal(row["positionAmt"]) != 0]),
+                           ("order", (*snapshot["orders"], *snapshot["algo_orders"]))):
+            for symbol in {row["symbol"] for row in rows}.difference(manifest["symbols"]):
+                found.setdefault(symbol, []).append(what)
     except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
         raise Refusal("LIVE_ACCOUNT_RESPONSE", "the venue did not supply complete position/order observations") from exc
-    if foreign:
-        raise Refusal("LIVE_ACCOUNT_NOT_FLAT", "an entry requires no position or open order on a symbol outside the run")
+    return found
 
 
 def require_account_mode(snapshot: dict, manifest: dict, *, answered: dict | None = None) -> None:
@@ -489,8 +490,6 @@ def require_admission(snapshot: dict, manifest: dict, budget: Decimal | None, *,
                     f"the venue minimum of {symbol} exceeds the entry limit of 3 times USDT equity", equity)
         if flat:
             require_flat(snapshot)
-        else:
-            require_own_symbol(snapshot, manifest)
         if small:
             raise small
         return equity

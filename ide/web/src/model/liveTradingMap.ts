@@ -35,8 +35,8 @@ function equityOf(run: LiveRunDto): LiveRun["equity"] {
 // Why the entry gate is closed (engine/live_connection.py; live/views.py GATE_REASONS), as Telegram words them
 // (tests/live/test_gate_reasons.py).
 const GATE_TEXT: Record<string, string> = {
-  disconnected: "connection lost", unverified: "checking the account with Binance", unknown_orders: "unknown orders at Binance",
-  bars_missing: "a bar is missing", account_mode: "account modes changed", foreign: "another symbol at Binance",
+  disconnected: "connection lost", unverified: "checking the account with Binance", unknown_orders: "an ended order still working at Binance",
+  bars_missing: "a bar is missing", account_mode: "account modes changed", foreign: "a position or order that is not this run's",
   contract_status: "contract not trading",
 };
 // A process of the run ends at these, and the next one starts closed until it warms up (engine.live).
