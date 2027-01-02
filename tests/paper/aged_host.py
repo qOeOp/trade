@@ -21,7 +21,7 @@ import time
 
 HOME = Path(os.environ.get("TMPDIR", "/aged"))
 NO_CONTAINER = "no container runs here"
-_, DAYS, ACCOUNT_STATES = (int(value) for value in os.environ.get("AGED", "0 0 0").split())
+DAYS, ACCOUNT_STATES = (int(value) for value in os.environ.get("AGED", "0 0").split())
 MINUTE, EIGHT_HOURS = 60 * 10**9, 8 * 3_600_000  # ns, ms
 BAR = ('{{"kind": "bar", "wall_ns": {wall}, "instrument_id": "{symbol}-PERP.BINANCE", "ts_event": {close}, "ts_init": {init}, '
        '"open": "100.0", "high": "100.0", "low": "100.0", "close": "100.0", "volume": "5.000"}}\n')
@@ -181,7 +181,7 @@ class Binance(BaseHTTPRequestHandler):
 
 
 def binance() -> None:
-    server = HTTPServer(("127.0.0.1", int(os.environ.get("AGED_TLS", "443"))), Binance)
+    server = HTTPServer(("127.0.0.1", 443), Binance)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(HOME / "binance.pem")
     server.socket = context.wrap_socket(server.socket, server_side=True)

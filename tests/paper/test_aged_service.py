@@ -15,9 +15,11 @@ import time
 import unittest
 import uuid
 
+from engine.config import RUNTIME_CONTRACT
 from ledger import db, paper as records, strategies
 from paper import runs
 from runtime import container
+from runtime.image import CONTRACT_LABEL
 from tests.helpers import ROOT
 from tests.ledger.dolt import BINARY, SKIP, Service, service_port, sha, source
 from tests.paper import aged_host
@@ -25,8 +27,9 @@ from tests.replay.test_stage_command import IMAGE
 
 SEALED, CONTRACTS, DAYS, ACCOUNT_STATES = 100, 200, 10, 200_000
 LIMIT = re.search(r'contained\("(\d+m)"', (ROOT / "deploy/paper_host.py").read_text())[1]  # type: ignore[index]
-AGED = f"{CONTRACTS} {DAYS} {ACCOUNT_STATES}"
-ENVIRONMENT = {"TMPDIR": "/aged", "PYTHONPATH": "/src", "AGED": AGED}
+ENVIRONMENT = {"TMPDIR": "/aged", "PYTHONPATH": "/src", "AGED": f"{DAYS} {ACCOUNT_STATES}"}
+# What Paper may reserve, whatever this machine has free: a comparison of this run waits for about 9.5 GiB.
+MEMINFO = f"MemTotal: {32 * 2**20} kB\nMemAvailable: {24 * 2**20} kB\n"
 ASK = "import sys, urllib.request; print(urllib.request.urlopen(sys.argv[1], timeout=600).read().decode())"
 
 
@@ -69,7 +72,9 @@ class AgedServiceTests(unittest.TestCase):
             for role, memory in (("runner", container.runner_mib(CONTRACTS, {})), ("egress", 64))}))
         (aged / "row.json").write_text(json.dumps(self.row, default=str))
         (aged / "strategy.py").write_bytes(source("start"))
-        (aged / "image.json").write_text(self.docker("image", "inspect", str(IMAGE)))
+        image = json.loads(self.docker("image", "inspect", str(IMAGE)))
+        image[0]["Config"]["Labels"][CONTRACT_LABEL] = RUNTIME_CONTRACT  # a published image has the contract before a change of it
+        (aged / "image.json").write_text(json.dumps(image))
         (aged / "docker").write_text("#!/bin/sh\nexport " + " ".join(f"{key}='{value}'" for key, value in ENVIRONMENT.items())
                                      + '\nexec python -m tests.paper.aged_host docker "$@"\n')
         (aged / "docker").chmod(0o755)
@@ -90,12 +95,15 @@ class AgedServiceTests(unittest.TestCase):
                        "TRADE_DOLT_HOST": "127.0.0.1" if linux else "host.docker.internal", "MALLOC_ARENA_MAX": "2",
                        "PATH": "/aged:/opt/trade/.venv/bin:/usr/local/bin:/usr/bin:/bin"}
         host = "python -m tests.paper.aged_host"
+        meminfo = self.service.root / "meminfo"
+        meminfo.write_text(MEMINFO)
         self.addCleanup(subprocess.run, ["docker", "rm", "--force", self.name], capture_output=True, check=False)
         self.docker("create", "--name", self.name, "--init", "--restart", "unless-stopped", "--memory", LIMIT, "--memory-swap",
                     LIMIT, *(["--network", "host"] if linux else []), "--add-host", "fapi.binance.com:127.0.0.1",
                     *(part for key, value in environment.items() for part in ("--env", f"{key}={value}")),
-                    "--mount", f"type=bind,src={ROOT},dst=/src,readonly", "--workdir", "/src", "--entrypoint", "sh", str(IMAGE),
-                    "-c", f"[ -d {self.run_dir} ] || {host} write {self.run_dir}; {host} binance & "
+                    "--mount", f"type=bind,src={ROOT},dst=/src,readonly", "--mount",
+                    f"type=bind,src={meminfo.resolve()},dst=/proc/meminfo,readonly", "--workdir", "/src", "--entrypoint", "sh",
+                    str(IMAGE), "-c", f"[ -d {self.run_dir} ] || {host} write {self.run_dir}; {host} binance & "
                           "exec python -m cli.main paper serve --ledger=paper --research-ledger=research --market=market "
                           f"--host=127.0.0.1 --port={self.port}")
         with tempfile.TemporaryDirectory() as name:
