@@ -1699,7 +1699,7 @@ class TermsTests(unittest.TestCase):
     def test_a_resumed_run_goes_on_with_a_finer_tick_and_with_no_other_change(self):
         """#6933: what it holds keeps its stops, and its entries trade on the new terms."""
         finer = {"price_increment": Price.from_str("0.01")}
-        for changes, stops in ((finer, False), ({"min_notional": Money(5, Currency.from_str("USDT"))}, False),
+        for changes, stops in ((finer, False), ({"min_notional": Money(5, Currency.from_str("USDT"))}, True),
                                ({"price_increment": Price.from_str("1.00")}, True), ({"size_increment": Quantity.from_str("0.0001")}, True),
                                ({"min_notional": Money(100, Currency.from_str("USDT"))}, True), ({"min_notional": None}, True),
                                ({**finer, "margin_init": Decimal("0.05")}, True)):

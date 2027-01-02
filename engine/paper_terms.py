@@ -8,8 +8,8 @@ shows the contract's delisting scheduled sends none either (PAPER_NOT_A_MEMBER),
 membership (engine.delisting.listed) or a resumed run has made one. A read that fails (a Binance ban, a lost connection)
 says nothing of the terms: its entries alone are not sent (PAPER_TERMS_UNREAD) and the run goes on, as Live goes on when
 an entry's account read fails (#6748). A finer tick, or a smaller minimum notional, costs the contract's entries alone too, each
-TERMS_CHANGED, and the run goes on (engine.contract_terms.still_sendable, as in Live; #6933); a resume loads the new terms, and the
-contract trades on them.
+TERMS_CHANGED, and the run goes on (engine.contract_terms.still_sendable, as in Live; #6933); a resume loads the finer tick, and the
+contract trades on it; one that loads a smaller minimum ends the run.
 
 As Live's account observation, an entry's read runs off the node's thread: the entry waits in QUEUE, unsent, while
 bars, timers and reduce-only orders go on, and the recorder's tick (`release`) sends it, or refuses it, once its read is
@@ -57,13 +57,14 @@ Answer = tuple[str | None, list[str] | None]  # an entry's (engine.paper_terms.e
 
 def loaded(market: dict, instrument, held: Iterable[Any] | None = None) -> list[str]:
     """The differences of the loaded instrument (None: the loader gave none) from the market's terms and the rates its
-    leverage is set from. A resumed run (`held`: its open orders on the contract) goes on with terms it can (still_sendable), which
-    `market` then holds: its entries trade on them (`entries`). An order of it off the loaded tick is a difference: the tick
+    leverage is set from. A resumed run (`held`: its open orders on the contract) goes on with a finer tick (still_sendable), which
+    `market` then holds: its entries trade on it (`entries`). A smaller minimum notional ends it, as nothing shows a comparison with
+    the replay that an entry went out below the market's. An order of it off the loaded tick is a difference: the tick
     became coarser again while it was paused."""
     if instrument is None:
         return ["the loader gave no instrument"]
     terms = loaded_terms(instrument)
-    if held is not None and still_sendable(market, terms):
+    if held is not None and still_sendable(market, terms) and Decimal(market["min_notional"]) == Decimal(str(terms["min_notional"])):
         changed = [f"price_increment: {order.client_order_id} at {price}, exchange {terms['price_increment']}" for order in held
                    for name in ("price", "trigger_price", "activation_price") if (price := getattr(order, name, None)) is not None
                    and Decimal(str(price)) % Decimal(str(terms["price_increment"]))]

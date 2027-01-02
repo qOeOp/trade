@@ -188,7 +188,7 @@ during its market exit does not wait: it is denied at once, as in a replay, in P
 entry gate (`entry_denied`, detail `entry_during_market_exit`), and Live's run goes on. A difference is
 `TERMS_CHANGED`, with both values: the entry is not sent and the run stops; reduce-only orders are not checked. Both go on
 after a finer tick or a smaller minimum notional (`engine.contract_terms.still_sendable`): only that contract's entries are refused, until the next start (`engine.live_terms`), or in Paper (`entry_not_sent`, `TERMS_CHANGED`) the run's resume, loads the new terms,
-on which it trades again. A Paper resume may hold positions and orders of the contract; an order whose price is off the loaded tick stops it. Paper refuses an entry whose terms Binance's answer lacks the
+on which it trades again. A Paper resume may hold positions and orders of the contract; a smaller minimum notional, or an order whose price is off the loaded tick, ends the run there. Paper refuses an entry whose terms Binance's answer lacks the
 same way. When Paper's read fails (a Binance ban, a lost connection) it says nothing of the terms: that entry alone is not
 sent, is journalled as `entry_not_sent` (`PAPER_TERMS_UNREAD`), and the run goes on. Every entry Paper gives up while the run
 goes on ends `CANCELED` natively, whatever withheld it, so that a source which waits for its order's end enters again; one still

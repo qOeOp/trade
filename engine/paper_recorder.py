@@ -200,8 +200,8 @@ class Recorder(DataActor):
             paper_journal.market("funding_settlement", **record)
 
     def _check_terms(self) -> None:
-        """TERMS_CHANGED: each loaded contract has the market's terms, or a resumed run ones it goes on with (which
-        then are its entries' too), and the rates its leverage is set from."""
+        """TERMS_CHANGED: each loaded contract has the market's terms, or a resumed run a finer tick (which
+        then is its entries' too), and the rates its leverage is set from."""
         for iid in self.instrument_ids:
             changed = paper_terms.loaded(self.terms[str(iid)], self.cache.instrument(iid), self.cache.orders_open(instrument_id=iid) if paper_journal.SESSION.saved else None)
             if changed:
