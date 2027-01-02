@@ -504,6 +504,31 @@ class Compare(unittest.TestCase):
                 self.compared(pack, replay_events=replay)
                 self.assertEqual([row["at_ns"] for row in self.found["unexplained"]], [close_of(at) for at in dated])
 
+    def test_an_exit_of_the_replays_alone_on_a_days_last_bar_is_told_the_next_day_and_once(self):
+        """#7102: the day reads it as its window's end, and dated by its decision it was too early for the next."""
+        pack = Pack(self.root)
+        reports = self.root / "runs" / pack.run_id / "out" / "evidence" / "reports-9" / "order_events.jsonl.gz"
+        cut = START + 6 * MINUTE
+        exit_ = order("R-T", "TAKE_PROFIT", "SELL", cut - 10**6, price="110.0")
+        later = pack.orders[3] | {"ts_init": cut + 3 * MINUTE}  # the run's own exit, which pairs with the replay's the next day
+        both = pack.orders[3] | {"ts_init": cut + 10**9, "price": "120.0"}  # its exit of the same bar, at another price
+        stop = order("R-S", "STOP_LOSS", "SELL", cut + 10 * 10**9, price=None, trigger="95.0", kind="STOP_MARKET")  # no day 1 can see it
+        sized = pack.orders[3] | {"ts_init": cut + 10**9, "price": "110.0"}
+        for entry, run, more, days in ((pack.orders[:2], [], [], (0, 1)), (pack.orders[:2], [later], [], (0, 1)),
+                                       (pack.orders[:2], [both], [], (1, 0)), (pack.orders[:2], [both], [stop], (1, 0)),
+                                       # Parted at the entry first, so the day does not read it as its window's end.
+                                       ([pack.orders[0] | {"price": "99.0"}, pack.orders[1]], [sized], [], (1, 0)),
+                                       ([pack.orders[0], pack.orders[1] | {"last_px": "99.9"}], [], [], (1, 0))):
+            with self.subTest(days=days, run=len(run), more=len(more), entry=entry[1]['last_px']):
+                with gzip.open(reports, "wt") as stream:
+                    stream.writelines(json.dumps(event) + "\n" for event in [*entry, *run])
+                told = []
+                for since, until in ((0, cut), (cut, START + 12 * MINUTE)):
+                    shutil.rmtree(self.root / "out", ignore_errors=True)
+                    self.compared(pack, replay_events=[*trade("R", "R-1", "0.00004")[:2], exit_, *(more if until > cut else [])], until=until)
+                    told.append(sum(since <= row["at_ns"] < until for row in self.found["unexplained"]))
+                self.assertEqual(tuple(told), days)
+
     def test_a_comparison_puts_comparison_json_in_place_durably(self):
         pack = Pack(self.root)
         durable.assert_durable_replace(self, self.root / "out" / "comparison.json", lambda: self.compared(pack))
