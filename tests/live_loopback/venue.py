@@ -330,6 +330,20 @@ class Venue:
             self.orders[order.order_id] = order
             self._fill(order, Decimal(str(price)) if price is not None else self.last[symbol], maker=False)
 
+    def external_order(self, symbol: str, side: str, position_side: str, quantity, price) -> Order:
+        """A resting limit order this account's API client never placed, as by hand; external_cancel takes it back."""
+        with self.lock:
+            order = Order(next(self.ids), "web_manual", symbol, side, position_side, "LIMIT", Decimal(str(quantity)),
+                          Decimal(str(price)), "GTC", False)
+            self.orders[order.order_id] = order
+            self._order_update(order, "NEW")
+            return order
+
+    def external_cancel(self, order: Order) -> None:
+        with self.lock:
+            order.status, order.update_ms = "CANCELED", now_ms()
+            self._order_update(order, "CANCELED")
+
     def settle(self, symbol: str, price, *, client_id: str = "settlement_autoclose-1", cancel_stops: bool = True,
                trades: int = 1, status: str = "SETTLING") -> None:
         """A delisting's settlement as rc7 expects it (never observed on a real account): the contract stops trading

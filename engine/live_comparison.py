@@ -9,7 +9,7 @@ from nautilus_trader.model import OrderStatus, PositionSide
 from engine import live_refused
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_records import contract as contract_id, strategy_ids
-from engine.live_venue import require_account_mode, require_clock, require_own_symbol, venue_legs
+from engine.live_venue import outside, require_account_mode, require_clock, venue_legs
 from engine.order_rules import unclosed
 
 # Native order states whose venue state may still be changing; a comparison seeing one is not yet consistent.
@@ -36,13 +36,18 @@ def position_differences(snapshot: dict, cache, manifest: dict) -> list[dict]:
 
 def compare(snapshot: dict, cache, manifest: dict, absent=frozenset()) -> dict:
     """What the venue's REST read and the native cache disagree on, contract by contract; empty when they agree.
-    `unknown_orders` maps each contract to the venue's orders on it the cache does not know; `stale_orders`, to those
-    it knows only as a closed order's or by a former ID (the read may be older than the cache). An order in `absent` counts as in
+    `foreign` maps each contract to what of it is not the run's: a position or order on a contract outside the run, or an order the
+    cache does not hold at all. `unknown_orders`, to the run's own that it holds as ended and under no ID Binance lists;
+    `stale_orders`, to those it knows only as a closed order's or by a former ID (the read may be older than the cache). An order in `absent` counts as in
     flight only once Binance lists it."""
     found: dict = {}
     strategies = strategy_ids(manifest)
-    for check, name in ((require_account_mode, "account_mode"), (require_own_symbol, "foreign"),
-                        (lambda read, _: require_clock(read), "clock")):
+    try:
+        if elsewhere := outside(snapshot, manifest):
+            found["foreign"] = elsewhere
+    except Refusal as exc:
+        found["observation"] = [exc.code]
+    for check, name in ((require_account_mode, "account_mode"), (lambda read, _: require_clock(read), "clock")):
         try:
             check(snapshot, manifest)
         except Refusal as exc:
@@ -60,7 +65,7 @@ def compare(snapshot: dict, cache, manifest: dict, absent=frozenset()) -> dict:
         instrument = contract_id(symbol)
         for position in cache.positions_open(instrument_id=instrument):
             if position.strategy_id != strategy:
-                found.setdefault("foreign", []).append(str(position.id))
+                found.setdefault("foreign", {}).setdefault(symbol, []).append(str(position.id))
         ids: set[str] = set()  # of working orders
         silent: set[str] = set()  # those in `absent` that Binance still has not answered
         in_flight: set[str] = set()  # in-flight orders' venue and client IDs (one may have no venue ID yet)
@@ -76,9 +81,10 @@ def compare(snapshot: dict, cache, manifest: dict, absent=frozenset()) -> dict:
                 found.setdefault("in_flight", {}).setdefault(symbol, []).append(str(order.client_order_id))
                 continue
             if order.strategy_id != strategy:
-                found.setdefault("foreign", []).append(str(order.client_order_id))
+                found.setdefault("foreign", {}).setdefault(symbol, []).append(str(order.client_order_id))
             ids.add(current)
         former: set[str] | None = None  # closed orders', and every order's former ones: read only for an unmatched row
+        sent: set[str] = set()  # the client ID of each
         for row, client in at_venue[symbol]:
             if row & ids or row & in_flight or client in in_flight:
                 if client in silent:
@@ -87,10 +93,11 @@ def compare(snapshot: dict, cache, manifest: dict, absent=frozenset()) -> dict:
             if former is None:  # Cache.orders builds each order the run ever sent on the contract
                 former = set()
                 for order in cache.orders(instrument_id=instrument):
+                    sent.add(str(order.client_order_id))
                     former.update(map(str, order.venue_order_ids))
                     if order.is_closed and order.venue_order_id is not None:
                         former.add(str(order.venue_order_id))
-            found.setdefault("stale_orders" if row & former else "unknown_orders", {}).setdefault(
+            found.setdefault("stale_orders" if row & former else "unknown_orders" if client in sent else "foreign", {}).setdefault(
                 symbol, []).append(sorted(row))
         missing = sorted(ids - set().union(*(row for row, _ in at_venue[symbol])))
         if missing:

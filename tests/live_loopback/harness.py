@@ -76,12 +76,13 @@ class Loopback:
     def __init__(self, *, wallet: str = "100", source: str = SOURCE, terms: dict | None = None,
                  environment: str = "live", venue_key: tuple[str, str] | None = None,
                  symbols: tuple[str, ...] = (SYMBOL,), leverage: int = 50, delays: Delays | None = None,
-                 compare_seconds: int | None = None, renew_after: int | None = None):
+                 compare_seconds: int | None = None, renew_after: int | None = None, listed: tuple[str, ...] = ()):
         """`environment`: the run's (its manifest's config.environment); the runner puts the fake venue on that
         environment's hosts alone. `venue_key`: the key the venue's account knows, when not the run's (another
         environment's key). `symbols`: the run's contracts, each with `terms`. `leverage`: the run's and the venue's.
         `delays`: the venue's. `compare_seconds`: between the run's periodic account comparisons, for the product's.
-        `renew_after`: the age in seconds at which a connection is renewed, in any minute of the hour, for the product's."""
+        `renew_after`: the age in seconds at which a connection is renewed, in any minute of the hour, for the product's.
+        `listed`: contracts the venue has beside the run's."""
         self.environment = environment
         self.symbols = symbols
         self.compare_seconds = compare_seconds
@@ -95,7 +96,7 @@ class Loopback:
         self.credentials = Credentials(KEY, SECRET)
         known = venue_key or (self.credentials.api_key, self.credentials.api_secret)
         self.venue = Venue(api_key=known[0], api_secret=known[1],
-                           symbols={symbol: dict(TERMS, **(terms or {})) for symbol in symbols}, wallet=wallet,
+                           symbols={symbol: dict(TERMS, **(terms or {})) for symbol in (*symbols, *listed)}, wallet=wallet,
                            leverage=leverage, delays=delays)
         self.process: subprocess.Popen | None = None
         self.stdout = None

@@ -35,8 +35,8 @@ function equityOf(run: LiveRunDto): LiveRun["equity"] {
 // Why the entry gate is closed (engine/live_connection.py; live/views.py GATE_REASONS), as Telegram words them
 // (tests/live/test_gate_reasons.py).
 const GATE_TEXT: Record<string, string> = {
-  disconnected: "connection lost", unverified: "checking the account with Binance", unknown_orders: "unknown orders at Binance",
-  bars_missing: "a bar is missing", account_mode: "account modes changed", foreign: "another symbol at Binance",
+  disconnected: "connection lost", unverified: "checking the account with Binance", unknown_orders: "an ended order still working at Binance",
+  bars_missing: "a bar is missing", account_mode: "account modes changed", foreign: "a position or order that is not this run's",
   contract_status: "contract not trading",
 };
 // A process of the run ends at these, and the next one starts closed until it warms up (engine.live).
@@ -61,6 +61,7 @@ function entriesOf(run: LiveRunDto): LiveRun["entries"] {
     if (moment.kind === "restart" && PROCESS_ENDS.has(moment.event)) { warmed = false; held = moment.event === "resuming" && moment.held === true; finishing = moment.event === "finishing"; closed.clear(); }
     else if (moment.kind === "restart" && moment.event === "warmup") { warmed = true; held = false; }
     else if (["entries_closed", "connection_lost", "entries_checking"].includes(moment.event)) moment.reasons.forEach((reason) => closed.add(reason));
+    else if (moment.event === "foreign_gone") { closed.clear(); moment.reasons.forEach((reason) => closed.add(reason)); }
     else if (moment.event === "entries_opened") closed.clear();
   }
   if (finishing) return { open: false, text: "Closed · finishing its stop" };

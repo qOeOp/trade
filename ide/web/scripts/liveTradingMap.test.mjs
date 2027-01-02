@@ -173,6 +173,10 @@ test("a running run's entries are closed until its latest start warms up, then f
   assert.deepEqual(entries([restart("1", "warmup")]), { open: true, text: "Open" });
   assert.deepEqual(entries([restart("1", "warmup")], [gate("2", "entries_closed", ["disconnected"]), gate("3", "entries_closed", ["bars_missing"])]),
     { open: false, text: "Closed · connection lost, a bar is missing" });
+  assert.deepEqual(entries([restart("1", "warmup")], [gate("2", "entries_closed", ["bars_missing"]), gate("3", "entries_closed", ["foreign"]), gate("4", "foreign_gone", ["bars_missing"])]),
+    { open: false, text: "Closed · a bar is missing" });
+  assert.deepEqual(entries([restart("1", "warmup")], [gate("2", "entries_closed", ["foreign"]), gate("3", "foreign_gone", ["unverified"])]),
+    { open: false, text: "Closed · checking the account with Binance" });
   // A contract that does not trade closes entries on itself alone, and no reopening of the run's opens it (#6774).
   const halts = (halted, rows = [], symbols = ["BTCUSDT", "ETHUSDT"]) => liveRunPresentation({ ...run(), symbols, halted,
     host: { ...run().host, state: "running" }, restarts: [restart("1", "warmup")],

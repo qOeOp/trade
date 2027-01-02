@@ -547,6 +547,20 @@ class Sending(Base):
         gate[-1]["symbol"] = "ETHUSDT"
         self.assertIn("missing from the feed (ETHUSDT, perhaps others too), so entries", notify.messages(run(gate=gate))[-1][1])
 
+    def test_what_is_not_the_runs_is_noticed_at_once_again_while_it_is_there_and_once_entries_open(self):
+        """#6933; the owner, 2027-01-02."""
+        gate = [{"event": "entries_closed", "observed_ns": "1", "reasons": ["foreign"], "symbol": "SOLUSDT"},
+                {"event": "entries_held", "observed_ns": "2", "reasons": ["foreign"], "symbol": None},
+                {"event": "entries_held", "observed_ns": "3", "reasons": ["foreign"], "symbol": None},
+                {"event": "entries_opened", "observed_ns": "4", "reasons": ["foreign"], "symbol": None}]
+        first, *again, opened = [text for key, text in notify.messages(run(gate=gate)) if ":gate:" in key]
+        self.assertIn("not this run's (SOLUSDT, perhaps others too), so new entries are refused", first)
+        self.assertEqual(["still refused" in text for text in again], [True, True])
+        for text in (first, *again):
+            self.assertIn("long and short may be uneven", text)
+            self.assertNotIn("rest of the run", text)
+        self.assertIn("entries are open", opened)
+
     def test_a_start_again_to_warm_up_is_noticed_once_and_so_is_the_reopening(self):
         restarts = [{"event": "warmup", "observed_ns": "1", "held": None},  # the first start: nothing to say
                     {"event": "rewarming", "observed_ns": "2", "held": None},
