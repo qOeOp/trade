@@ -9,9 +9,9 @@ import type { IconName } from "../icons/registry";
 import type { HeaderAction } from "../ui/PanelHeader";
 import { executionPlane } from "../lib/plane";
 import { locate } from "../state/editors";
-import { selection } from "../state/selection";
+import { selection, useSelection } from "../state/selection";
 import { hideSide, type Side } from "../state/shell";
-import type { Atom } from "../state/atom";
+import { useAtom, type Atom } from "../state/atom";
 import { sourceTreeControl, versionTreeControl, type TreeControl } from "../state/versionTree";
 import { RENDERERS, type Renderer } from "../widgets/registry";
 import { CoinsWindow } from "../widgets/market/CoinsWindow";
@@ -30,9 +30,9 @@ export type ToolWindow = {
 const hide = (side: Side): HeaderAction => ({ id: "hide", icon: "hide", label: "Hide", keys: "⇧Esc", run: () => hideSide(side) });
 // The tree registers its control after the header has rendered, so each action reads it when it runs.
 const treeActions = (tree: Atom<TreeControl | null>): HeaderAction[] => [
-  { id: "locate", icon: "locate", label: "Locate the selected version in the tree", run: () => tree.get()?.revealSelected() },
-  { id: "expand", icon: "expand-all", label: "Expand all", run: () => tree.get()?.expandAll() },
-  { id: "collapse", icon: "collapse-all", label: "Collapse all", run: () => tree.get()?.collapseAll() },
+  { id: "locate", icon: "locate", label: "Locate the selected version in the tree", run: () => tree.get()?.revealSelected?.(), useIdle: () => !useAtom(tree)?.revealSelected },
+  { id: "expand", icon: "expand-all", label: "Expand all", run: () => tree.get()?.expandAll?.(), useIdle: () => !useAtom(tree)?.expandAll },
+  { id: "collapse", icon: "collapse-all", label: "Collapse all", run: () => tree.get()?.collapseAll?.(), useIdle: () => !useAtom(tree)?.collapseAll },
   hide("left"),
 ];
 const alt = (n: number) => ({ keys: `⌥${n}`, binding: `Alt+Digit${n}` });
@@ -44,7 +44,7 @@ const SPECS: readonly ToolWindow[] = [
     actions: () => treeActions(sourceTreeControl) },
   { id: "inspector", side: "right", icon: "tool.inspector", shortcut: alt(2), source: "candidate-detail", renderer: RENDERERS.detail,
     // An execution-plane Web draws no graph to locate in (lib/plane.ts).
-    actions: () => [...(executionPlane() ? [] : [{ id: "locate", icon: "locate" as const, label: "Locate in graph", run: () => { const id = selection.get(); if (id) locate(id); } }]), hide("right")] },
+    actions: () => [...(executionPlane() ? [] : [{ id: "locate", icon: "locate" as const, label: "Locate in graph", run: () => { const id = selection.get(); if (id) locate(id); }, useIdle: () => !useSelection() }]), hide("right")] },
   { id: "progress", side: "bottom", icon: "tool.progress", shortcut: alt(3), source: "progress", renderer: RENDERERS.progress, actions: () => [hide("bottom")] },
   { id: "readings", side: "bottom", icon: "tool.readings", shortcut: alt(4), source: "scatter", renderer: RENDERERS.scatter, actions: () => [hide("bottom")] },
   { id: "table", side: "bottom", icon: "tool.table", shortcut: alt(5), source: "table", renderer: RENDERERS.table, tools: VersionTableTools,

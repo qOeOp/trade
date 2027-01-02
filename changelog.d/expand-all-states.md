@@ -1,0 +1,1 @@
+- Fixed — Web: "Expand all" and "Collapse all" on the closing-history page and in the version and source trees are greyed while they would do nothing, and the page greys them at the click, before many lines have drawn; so are the "Locate" buttons with nothing selected.

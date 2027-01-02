@@ -55,7 +55,12 @@ export function useSelectionTree<T>({ item, children, name, folder, selectable, 
   }, [tree, shape]);
   useEffect(() => reveal(selected), [selected]);  // follow a selection made elsewhere
   useEffect(() => {
-    control.set({ expandAll: () => setExpandedItems(folders), collapseAll: () => setExpandedItems([]), revealSelected: () => reveal(selected) });
+    control.set({
+      expandAll: folders.every((id) => expandedItems.includes(id)) ? null : () => setExpandedItems(folders),
+      // By the rows shown: a folder open inside a closed one leaves nothing to see closing.
+      collapseAll: tree.getItems().some((i) => i.isFolder() && i.isExpanded()) ? () => setExpandedItems([]) : null,
+      revealSelected: selectable(selected) ? () => reveal(selected) : null,
+    });
     return () => control.set(null);
   });
   return tree;
