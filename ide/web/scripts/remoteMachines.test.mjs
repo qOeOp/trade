@@ -239,7 +239,7 @@ test("Live's Register a machine is off with its form and needs a Paper daemon", 
   let paper = true, machines = [], reason = "EXEC_REMOTE_UNAVAILABLE", availability = "unavailable"; const dialogs = [], chosen = [], PlaceList = () => null;
   const { LiveRunOn } = await loader({ stubs: {
     "state/machines": { useMachines: () => machines, machinesDialog: { set: (value) => dialogs.push(value) } }, "ui/hooks/useNow": { useNow: () => 0 }, "lib/plane": { remoteLive: () => true },
-    "state/liveTrading": { useLiveTrading: () => ({ places: [{ machine: "tokyo", view: { availability, reason, runs: [] } }] }), liveMachine: { set: (name) => chosen.push(name) } }, "widgets/machines/RunOn": { gibFree: () => "" },
+    "state/liveTrading": { useLiveTrading: () => ({ places: ["tokyo", "osaka"].map((machine) => ({ machine, view: { availability, reason, runs: [] } })) }), liveMachine: { set: (name) => chosen.push(name) } }, "widgets/machines/RunOn": { gibFree: () => "" },
     "state/paper": { usePaperPanel: () => paper }, "widgets/machines/PlaceList": { PlaceList }, "ui/TextButton": { TextButton: "button" },
     "state/liveWorkspace": { useLiveDraft: () => null, useLivePlace: () => ({ machine: "tokyo" }) },
   } }).namespace("widgets/live/LiveRunOn.tsx");
@@ -250,7 +250,7 @@ test("Live's Register a machine is off with its form and needs a Paper daemon", 
   paper = false;
   assert.equal(register(false), undefined);
   // The machine's line says why it takes no run, as the page no longer does above it; being read is no warning.
-  const line = () => { const { why, text } = find(LiveRunOn({ disabled: false }), PlaceList).props.places[0]; return [why, text]; };
+  const line = (at = 0) => { const { why, text } = find(LiveRunOn({ disabled: false }), PlaceList).props.places[at]; return [why, text]; };
   machines = [{ name: "tokyo", live: { at: null, value: null, error: { code: reason } }, paper: {} }];
   assert.deepEqual(line(), ["This machine is not answering over SSH. Check that it is on, then refresh.", ""]);
   reason = "LIVE_READING"; machines[0].live.error = null;
@@ -258,6 +258,8 @@ test("Live's Register a machine is off with its form and needs a Paper daemon", 
   reason = "LIVE_RELEASE_UNAVAILABLE"; machines[0].live.value = {};
   availability = "ready"; machines[0].paper = { value: { start: { version: "0.9.11" } } };
   assert.deepEqual(line(), [null, "Version 0.9.11"], "a machine that was read: the page says what it waits for");
+  machines.push({ ...machines[0], name: "osaka" });
+  assert.match(line(1)[0], /switching to a new release/, "one not chosen says it here, where else would not");
   // The settings keep a notice the line does not say: another's words, or a code it has none for.
   const { toldByLine } = await loader().namespace("model/liveLaunchText.ts"), told = (availability, reason) => toldByLine({ availability, reason });
   assert.deepEqual([told("unavailable", "EXEC_REMOTE_UNAVAILABLE"), told("unavailable", null), told("unavailable", "LIVE_RECORD_UNAVAILABLE"), told("ready", "LIVE_RELEASE_UNAVAILABLE")], [true, true, false, false]);
