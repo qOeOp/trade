@@ -9,6 +9,15 @@ When the user ends a line:
    what is `not_run` neither passed nor failed, and its control was not checked. When the line has only
    one candidate, tell the user before that first run: the holdout's deflated Sharpe needs a second
    candidate's, so the test can falsify it but never pass it.
+   Before it, also tell the user how many entries of the recommended candidate (when the line has one),
+   and what share, would be too small to place at 500, 1,000, 2,000 and 5,000 USDT, and at their own
+   wallet if they name one. Read its latest passed research run with `replay_report` (`tables`,
+   `account` and the run's kept `directory`; if that is gone, say the figure is missing). Scale each
+   entry order's quantity (`is_reduce_only` false) by wallet / the account's `total` just before it and
+   round down to `size_increment`: too small is zero, under `min_quantity`, or under `min_notional` at
+   its limit or trigger price (`market_coverage`'s `terms` at the run's market day; count entries whose
+   terms give no minimum apart). This only informs: never choose, rank or drop a candidate by it, and
+   do not hold the test for it.
 2. Read `research_history` with `line` and `holdout`, and `research_state` with `line` and `full`.
 3. A candidate whose `control_reproduces` is false has no verdict (`next_actions` says why): stop,
    tell the user which one, why, and that a closing cannot be redone, and close only on their answer
