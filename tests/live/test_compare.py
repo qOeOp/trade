@@ -313,6 +313,35 @@ class Compare(unittest.TestCase):
         _, result = self.compared(pack, replay_events=replay)
         self.assertEqual((result["summary"]["same"], result["summary"]["groups"]), (2, 2))
 
+    def test_a_cut_keeps_what_the_journal_says_of_the_decisions_on_the_windows_last_bar(self):
+        """#7053: the day's last decision is journalled after the cut, and so is what the gate did with it."""
+        pack = Pack(self.root)
+        cut = START + 12 * MINUTE
+        directory = self.root / "runs" / pack.run_id / "out"
+        reports = directory / "evidence" / "reports-9" / "order_events.jsonl.gz"
+        journal = (directory / "events.jsonl").read_text().removesuffix('{"torn')
+        replay = [*trade("R", "R-1", "0.00004"), order("R2-E", "ENTRY", "BUY", cut - 10**6)]
+
+        def found(*rows):
+            entry = [order("L2-E", "ENTRY", "BUY", cut + second // 10), {"type": "OrderDenied", "client_order_id": "L2-E", "instrument_id": BTC, "ts_event": cut + second}]
+            with gzip.open(reports, "wt") as stream:
+                stream.writelines(json.dumps(event) + "\n" for event in [*pack.orders, *entry])
+            (directory / "events.jsonl").write_text(journal + "".join(json.dumps(row) + "\n" for row in rows))
+            shutil.rmtree(self.root / "out", ignore_errors=True)
+            group = self.compared(pack, replay_events=replay, until=cut)[1]["groups"][1]
+            return any(row.get("refused_alone") for row in group["orders"])
+
+        second = 10**9
+        denied = {"event": "entry_denied", "client_order_id": "L2-E", "ts_init": cut + second // 10, "observed_ns": cut + second}
+        self.assertEqual((found(), found(denied)), (True, False))
+        entry = order("L2-E", "ENTRY", "BUY", cut + second // 10)
+        withdrawn = {"event": "entry_cancel_requested", "client_order_id": "L2-E", "reason": "disconnected", "observed_ns": cut + 5 * second}
+        # Of the minute after the cut it takes nothing else: not what was done with an earlier entry, nor later.
+        whole = compare.read_pack(self.root / "runs" / pack.run_id)
+        rows = [withdrawn | {"client_order_id": "L-E"}, denied | {"observed_ns": cut + MINUTE},
+                {"event": "minute_result", "minute_ns": cut, "observed_ns": cut + second, "result": "9"}, withdrawn, denied]
+        self.assertEqual(compare.cut({**whole, "events": rows, "orders": [entry]}, cut)["events"], [withdrawn, denied])
+
     def test_binances_settlement_of_a_delisted_contract_is_named(self):
         delisted = close_of(5)  # the run's order comes minutes after it, the replay's then
         closed = {**order("77", "", "SELL", close_of(8), price="98.0"), "tags": None, "reduce_only": True}
