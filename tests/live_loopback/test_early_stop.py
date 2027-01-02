@@ -51,6 +51,7 @@ class EarlyStopTests(unittest.TestCase):
                     asked[symbol].release()
                     handled[symbol].acquire(timeout=limit(None, 150))
                 if method == "DELETE" and cancel and not run.named("stopping"):
+                    asked[symbol].release(PARTS[symbol])  # the stop stays: the parts left wait for no request
                     return cancel
             return answer(method, path, params)
 
@@ -105,8 +106,9 @@ class EarlyStopTests(unittest.TestCase):
         self.assertEqual((len(run.named("stop_cancel_held")), run.named("stop_denied")), (3, []))
 
     def test_a_cancel_binance_refuses_leaves_the_position_to_the_stop_check(self):
-        run = self.enter(("ETHUSDT",), True, (400, {"code": -2011, "msg": "Unknown order sent."}))
+        run = self.enter(("ETHUSDT",), False, (400, {"code": -2011, "msg": "Unknown order sent."}))
         self.assertEqual(run.wait_event("stopping", 150)["reason"], "protection_missing")
+        self.assertTrue(run.named("stop_denied"))
         self.assertEqual(run.wait_exit(180), 1)
         self.assertEqual(run.venue.position("ETHUSDT", "LONG"), 0)
 
