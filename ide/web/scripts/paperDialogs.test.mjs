@@ -93,7 +93,7 @@ import { loader, namespace } from "./load.mjs";
   test("Start waits while a start could only be refused, says why, and comes back by itself", async () => {
     const run = (paper_id, state, extra = {}) => ({ paper_id, candidate: "carry@39", symbols: ["BTCUSDT"], state, ...extra });
     const { render, seek, listing, stopping, start } = await dialog({ memory: { full: "running and paused runs reserve 900 of the 900 MiB paper budget; stop a run first" } });
-    const waits = (said) => { assert.equal(start().props.disabled, true); const on = render().find((node) => node.type?.name === "RunOn"); seek(200); assert.match(walk(on.type(on.props)).find((node) => node.type?.name === "PlaceList").props.places[0].text, said); };
+    const waits = (said) => { assert.equal(start().props.disabled, true); const on = render().find((node) => node.type?.name === "RunOn"); seek(200); assert.match(walk(on.type(on.props)).find((node) => node.type?.name === "PlaceList").props.places[0].why, said); };
     waits(/No room for another paper run: .*stop a run first/);
     listing.memory = null;
     listing.runs = [run(7, "stopping")];

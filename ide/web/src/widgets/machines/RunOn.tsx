@@ -25,9 +25,9 @@ export function RunOn({ candidate, value, onChange, disabled }: { candidate: str
   const register = <TextButton className="-mx-1" disabled={disabled} onClick={() => { startDialog.set(null); machinesDialog.set({ page: "register", back: candidate }); }}>Register a machine…</TextButton>;
   const state = (place: Place, machine?: Machine) => {
     const blocked = why(place), free = (machine ? machine.paper.value : here)?.memory?.free;
-    const version = machine?.paper.value?.start?.version, late = machine?.paper.error && machine.paper.at !== null ? ` · last answered ${ago(machine.paper.at * 1000, now)} ago` : "";
-    return blocked ? `${blocked}${late}` : [version && `Version ${version}`, free !== undefined && gibFree(free)].filter(Boolean).join(" · ") || "Ready";
+    const version = machine?.paper.value?.start?.version, late = machine?.paper.error && machine.paper.at !== null ? `· last answered ${ago(machine.paper.at * 1000, now)} ago` : "";
+    return { place, why: blocked, text: blocked ? late : [version && `Version ${version}`, free !== undefined && gibFree(free)].filter(Boolean).join(" · ") || "Ready" };
   };
-  return <PlaceList places={[null, ...all.map((m) => m.name)].map((place) => ({ place, text: state(place, all.find((m) => m.name === place)), blocked: why(place) !== null }))}
+  return <PlaceList places={[null, ...all.map((m) => m.name)].map((place) => state(place, all.find((m) => m.name === place)))}
     value={value} onChange={onChange} disabled={disabled} foot={register} />;
 }

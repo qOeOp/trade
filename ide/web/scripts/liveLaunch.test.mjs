@@ -413,9 +413,10 @@ test("the launch page has one scroll, and the check and start controls stand out
   assert.ok(inside.includes("LiveRunOn") && !inside.includes("LiveLaunchStart") && !inside.includes("FormButton"));
   assert.ok(foot.includes("LiveLaunchStart") && foot.includes("FormButton") && foot.includes("LiveEnvironmentSwitch"));
   // Why Live takes no run is said once: by the chosen machine's line, else above the form.
-  const said = (machine) => { state.machine = machine; return renderToStaticMarkup(createElement("div", null, walk(render({ version: "rsi@4", view: view({ availability: "unavailable", reason: "EXEC_REMOTE_UNAVAILABLE" }), actions: {} })).filter((node) => node.props?.role === "status"))); };
+  const said = (machine, over = { availability: "unavailable", reason: "EXEC_REMOTE_UNAVAILABLE" }) => { state.machine = machine; return renderToStaticMarkup(createElement("div", null, walk(render({ version: "rsi@4", view: view(over), actions: {} })).filter((node) => node.props?.role === "status"))); };
   assert.equal(said("tokyo"), "<div></div>");
   assert.match(said(null), /not answering over SSH/);
+  assert.match(said("tokyo", { reason: "LIVE_RELEASE_UNAVAILABLE" }), /switching to a new release/, "a machine that was read says its version there");
 });
 
 // The page with deterministic hooks: no effects, its own state slots, every element it returns inspected as props.

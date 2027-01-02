@@ -58,8 +58,8 @@ export function LiveLaunch({ version }: { version: string | null }) {
   const checking = useLiveAction(), starting = useLiveAction();
   const input = { view, source, edits, checked, checking: checking.busy, reading, environment, ...others, excused: trusted };
   const columns = launchColumns(input), values = launchValues(view, edits);
-  // Said once: a chosen machine's line in Run on says why it takes no run.
-  const closed = unavailableReason(view) !== null, above = machine === null ? unavailableReason(view) : null;
+  // Said once: a chosen machine that was not read says why in its line of Run on.
+  const closed = unavailableReason(view) !== null, above = machine === null || view.availability === "ready" ? unavailableReason(view) : null;
   const canStart = ready(columns) && Boolean(actions.prepare && actions.start);
   const unmet = (row: (typeof columns)[number]["rows"][number]) => row.required && !(row.value !== null && (row.mark === "pass" || row.mark === "shown"));
   const waiting = columns.filter((column) => column.rows.some(unmet)).map((column) => column.title);
