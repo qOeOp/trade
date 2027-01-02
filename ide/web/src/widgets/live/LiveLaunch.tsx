@@ -128,18 +128,19 @@ export function LiveLaunch({ version }: { version: string | null }) {
   const wallet = checked?.venue?.wallet ?? null;
   const busy = checking.busy || starting.busy;
   return <section aria-label="New live run" className="@container flex h-full min-h-0 flex-col text-dense">
-    {(above || unknown || checking.failed || starting.failed) && <div role="status" className="shrink-0 space-y-2 border-b border-line px-3 py-2">
-      {above && <p className="text-fg">{above} Each row below says what it needs.</p>}
+    {(unknown || checking.failed || starting.failed) && <div role="status" className="shrink-0 space-y-2 border-b border-line px-3 py-2">
       <LiveActionFailure failed={checking.failed || starting.failed} />
       {unknown && <LiveNoReply request={unknown} view={view} resend={actions.resend && sendAgain} />}
     </div>}
-    <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+    <div className="relative min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
       <LiveRunOn className="border-b border-line px-3 py-2" disabled={busy || running} />
+      {/* under the machines, so that they stay in place once one is chosen */}
+      {above && <p role="status" className="border-b border-line px-3 py-2 text-fg">{above} Each row below says what it needs.</p>}
       <div className="grid grid-cols-1 @3xl:grid-cols-3">
         <LiveLaunchColumn column={columns[0]!} index={0} closed={closed} edit={busy ? undefined : edit}
           actions={{ paper: <LivePaperAction candidate={source?.candidate ?? null} symbols={symbols} paper={paper} unsealed={unsealed ?? null} /> }} />
         <LiveLaunchColumn column={columns[1]!} index={1} closed={closed}
-          actions={{ near: wallet !== null && walletAction(source?.evidence ?? null, wallet) && <TextButton size="form" disabled={busy || running}
+          actions={{ near: wallet !== null && walletAction(source?.evidence ?? null, wallet) && <TextButton size="form" disabled={busy || running || evidence?.asking}
             onClick={() => setReplay({ wallet: replayBalance(wallet), n: (replay?.n ?? 0) + 1, asking })}>Replay from {replayBalance(wallet)} USDT</TextButton> }} />
         <LiveLaunchColumn column={columns[2]!} index={2} closed={closed} edit={busy ? undefined : edit}
           actions={{ alone: environment === "live" && unread.map((name) => <label key={name} className="flex items-center gap-2 text-small">

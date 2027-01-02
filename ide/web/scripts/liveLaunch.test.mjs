@@ -370,11 +370,11 @@ test("a row says what is asked for it: being read, no answer, or neither where i
     for (const id of ["history", "evidence", "paper"]) assert.equal(row(cols, id).reason, "Read after the candidate.");
   }
   const at = (state, asking) => columns(view(), null, { source: source({ ...found, state, asking }, { history: { ...passed, state: state === "found" ? "passed" : state, asking }, paper: { state: state === "found" ? "reconciled" : state, paperId: 7, reasons: [], asking } }) });
-  const three = (said) => ({ history: said, evidence: said, paper: said });
+  const three = (said, near = {}) => ({ history: said, evidence: said, paper: said, ...near }), walleted = { near: "reading" };
   assert.deepEqual(asked(at("checking")), three("reading"));
   assert.deepEqual(asked(at("unknown")), three("silent"));
-  assert.deepEqual(asked(at("unknown", true)), three("reading"), "asked again");
-  assert.deepEqual([asked(at("found", true)), row(at("found", true), "history").mark], [three("reading"), "pass"], "its last answer stays");
+  assert.deepEqual(asked(at("unknown", true)), three("reading", walleted), "asked again");
+  assert.deepEqual([asked(at("found", true)), row(at("found", true), "history").mark], [three("reading", walleted), "pass"], "its last answer stays");
   // The account check: every row it answers, from the click on, with the last check's answers kept.
   const rows = ["check", "hedge", "multi", "trading", "wallet", "withdraw"].map((id) => [id, "reading"]);
   assert.deepEqual(asked(columns(view(), null, { checking: true })), Object.fromEntries(rows));
@@ -386,6 +386,10 @@ test("a row says what is asked for it: being read, no answer, or neither where i
   for (const code of ["LIVE_UNAVAILABLE", "EXEC_REMOTE_UNAVAILABLE", null]) assert.deepEqual(held(code), ["silent", undefined, "silent"], String(code));
   assert.deepEqual(held("LIVE_NOT_CONFIGURED"), [undefined, undefined, undefined]);
   assert.equal(row(columns(view(), checked(), { awaited: ["osaka"] }), "alone").asked, "reading");
+  // A version not found either is held back by Live, not refused; and a replay asked from the wallet turns its row.
+  const both = columns(view({ availability: "unavailable", reason: "LIVE_READING" }), null, { source: { ...source(null), read: "reading", sourceHash: null } });
+  assert.deepEqual([row(both, "candidate").mark, row(both, "candidate").asked], ["wait", "reading"]);
+  assert.equal(row(columns(view(), checked(), { source: source({ ...found, asking: true }) }), "near").asked, "reading");
 });
 
 test("each of the three looks and reads differently, and an answer read again keeps its mark (#7132)", async () => {
@@ -395,7 +399,7 @@ test("each of the three looks and reads differently, and an answer read again ke
   assert.match(html({ asked: "reading" }), /title="being read">\[turning 16\].*Row: being read/);
   assert.match(html({ asked: "silent" }), /title="no answer">\[warning\].*Row: no answer/);
   assert.match(html({}), /title="waiting">\[untested\].*Row: waiting/);
-  assert.match(html({ mark: "pass", value: "On", asked: "reading" }), /title="met">\[passed\].*Being read again[^>]*>\[turning 12\]/);
+  assert.match(html({ mark: "pass", value: "On", asked: "reading" }), /title="met">\[passed\].*title="being read" class="flex">\[turning 12\]/);
   assert.doesNotMatch(html({ mark: "pass", value: "On" }), /turning/);
 });
 
@@ -403,6 +407,7 @@ test("the launch page has one scroll, and the check and start controls stand out
   const state = { draft: null, shown: [] }, render = await page(state), tree = render({ version: "rsi@4", view: view(), actions: {} });
   const scrolls = walk(tree).filter((node) => /overflow-y-auto/.test(node.props?.className ?? ""));
   assert.equal(scrolls.length, 1);
+  assert.match(scrolls[0].props.className, /\brelative\b/, "it holds the rows' hidden labels, which else stretch the page under it");
   const names = (node) => walk(node).map((n) => n.type?.name).filter(Boolean), inside = names(scrolls[0]), foot = names(walk(tree).find((node) => node.type === "footer"));
   assert.deepEqual(inside.filter((name) => name === "LiveLaunchColumn").length, 3);
   assert.ok(inside.includes("LiveRunOn") && !inside.includes("LiveLaunchStart") && !inside.includes("FormButton"));

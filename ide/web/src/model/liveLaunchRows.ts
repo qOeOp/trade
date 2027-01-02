@@ -117,7 +117,7 @@ export function walletRow(evidence: LiveEvidenceRead | null, wallet: string | nu
   const refused = evidence?.walletRefusal ? refusalText(evidence.walletRefusal) : null;
   const said = [last && !nearest?.near ? attempt(last) : null, refused].filter(Boolean).join(" ");
   return { id: "near", label: "Replay at wallet", source: "Replay evidence and the wallet", editable: false, required: Boolean(found) || attempts.length > 0,
-    value: nearest ? nearest.balance : null, unit: nearest ? "USDT" : null, asked: last?.state === "replaying" ? "reading" : undefined,
+    value: nearest ? nearest.balance : null, unit: nearest ? "USDT" : null, asked: last?.state === "replaying" || evidence?.asking ? "reading" : undefined,
     mark: !found && !attempts.length ? "shown" : wallet === null || last?.state === "replaying" ? "wait" : nearest?.near ? "pass" : "fail",
     reason: !found && !attempts.length ? closed ?? (evidence?.state === "missing" && wallet !== null
         ? `No replay of the candidate on these contracts. Live can replay its newest sealed run on them from the ${wallet} USDT wallet.`

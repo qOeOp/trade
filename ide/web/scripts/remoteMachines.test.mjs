@@ -2,6 +2,8 @@
 // that does not answer keeping its last ones, and a start on a machine sent once and looked up when its answer is lost.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { find, storage, walk } from "./harness.mjs";
 import { loader } from "./load.mjs";
 
@@ -255,4 +257,18 @@ test("Live's Register a machine is off with its form and needs a Paper daemon", 
   assert.deepEqual(line(), ["Reading Live.", false]);
   reason = "LIVE_RELEASE_UNAVAILABLE"; machines[0].live.value = {};
   assert.match(line()[0], /switching to a new release/);
+});
+
+test("one computer is a line with nothing to pick; several are a radio group with the chosen one checked (#7132)", async () => {
+  const { PlaceList } = await loader().namespace("widgets/machines/PlaceList.tsx");
+  const at = (place, blocked = false) => ({ place, text: blocked ? "Not answering" : "Ready", blocked });
+  const html = (places, value) => renderToStaticMarkup(createElement(PlaceList, { places, value, onChange() {}, disabled: false, foot: "Register" }));
+  const one = html([at("tokyo", true)], "tokyo");
+  assert.doesNotMatch(one, /radio|<input/);
+  assert.match(one, /Run on.*tokyo.*text-misses-fg">Not answering.*Register/);
+  const three = html([at(null), at("tokyo"), at("osaka", true)], "tokyo");
+  assert.equal(three.match(/type="radio"/g).length, 3);
+  assert.match(three, /role="radiogroup"/);
+  assert.match(three, /checked=""[^>]*\/><span[^>]*>tokyo/);
+  assert.equal(three.match(/checked=""/g).length, 1);
 });

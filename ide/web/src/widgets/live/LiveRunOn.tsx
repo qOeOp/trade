@@ -33,8 +33,8 @@ export function LiveRunOn({ disabled, className }: { disabled: boolean; classNam
   const paper = usePaperPanel();
   if (!remoteLive()) return null;
   const register = paper && <TextButton className="-mx-1" disabled={disabled} onClick={() => { liveMachine.set(machine); machinesDialog.set({ page: "register" }); }}>Register a machine…</TextButton>;
-  if (!all.length) return register && <div className={`text-dense ${className ?? ""}`}>{register}</div>;
-  return <div className={className}><PlaceList wide places={all.map((m): { place: Place; text: string; blocked: boolean } => {
+  if (!all.length) return register && <div className={`text-small ${className ?? ""}`}>{register}</div>;
+  return <div className={className}><PlaceList places={all.map((m): { place: Place; text: string; blocked: boolean } => {
       const view = places.find((p) => p.machine === m.name)?.view;
       return { place: m.name, ...state(m, view, slotHeld(view?.runs ?? [], prepared), now) };
     })} value={machine ?? undefined}

@@ -156,7 +156,7 @@ function limits(input: LaunchInput, closed: string | null): LaunchRow[] {
 const WAITS = "Waits for Live (see above).";
 export function launchColumns(input: LaunchInput): LaunchColumn[] {
   const closed = unavailableReason(input.view) === null ? null : WAITS;
-  const held = (rows: LaunchRow[]) => rows.map((row) => row.reason === WAITS && row.value === null ? { ...row, asked: heldBy(input.view), mark: row.mark === "fail" ? "wait" as const : row.mark } : row);
+  const held = (rows: LaunchRow[]) => rows.map((row) => row.reason === WAITS && (row.value === null || row.mark === "fail") ? { ...row, asked: heldBy(input.view), mark: row.mark === "fail" ? "wait" as const : row.mark } : row);
   return [
     { id: "strategy", title: "Strategy", rows: held(strategy(input, closed)) },
     { id: "account", title: "Account", rows: held(account(input, closed, selectedCredential(input.view, input.environment))) },

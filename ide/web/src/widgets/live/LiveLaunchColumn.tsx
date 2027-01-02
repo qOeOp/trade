@@ -38,8 +38,8 @@ function Row({ row, closed, edit, action }: { row: LaunchRow; closed: boolean; e
     <div className="min-w-0 flex-1 space-y-0.5">
       <div className="flex min-h-(--form-h) flex-wrap items-center justify-end gap-x-3">
         <span className={`mr-auto flex min-h-(--form-h) items-center gap-1.5 ${closed ? "text-fg-faint" : "text-fg"}`}>{row.label}
-          {/* its last answer stays while it is read again */}
-          {row.asked === "reading" && row.mark !== "wait" && row.value !== null && <span title="Being read again" className="flex"><Spinner className="text-icon" /></span>}</span>
+          {/* beside its last answer, or a value with no mark */}
+          {row.asked === "reading" && row.mark !== "wait" && <span title={ASKED.reading} className="flex"><Spinner className="text-icon" /></span>}</span>
         {open && row.span ? <LiveDurationField label={row.label} value={row.value ?? ""} invalid={invalid} onValue={(value) => edit(row.id, value)} />
           : row.contracts && (open || row.value) ? <Contracts symbols={listed} from={row.contracts.from} invalid={invalid} edit={open ? {
             offered: row.contracts.offered, onChange: (symbols) => edit(row.id, symbols.join(", ")),

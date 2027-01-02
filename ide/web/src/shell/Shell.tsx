@@ -39,7 +39,7 @@ export function Shell({ notices }: { notices: ReactNode }) {
   const paper = usePaperPanel();
   const overview = useOverviewService(), market = overview === "present" || overview === "offline";
   const { open, size, page } = useShell();
-  // Live's launch page has the whole height: it shows no run whose trades Trades could list, and Trades returns with one.
+  // Live's launch page has the whole height: Trades lists the run the stage shows, and returns with it.
   const { stage } = useShown(), launching = useLaunching() && page === "runs" && stage === "live";
   const windows = useMemo(() => toolWindows(view.widgets, market, page).filter((w) => !launching || w.side !== "bottom"), [view.widgets, market, page, launching]);
   const theme = useTheme();

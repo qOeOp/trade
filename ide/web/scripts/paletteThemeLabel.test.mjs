@@ -8,10 +8,10 @@ import { loader } from "./load.mjs";
 // One Shell instance: a memo keeps its value until one of its dependencies changes.
 const { react, render } = hooks();
 const box = (v) => { let x = v; return { get: () => x, set: (y) => { x = y; }, subscribe: () => () => {} }; };
-const theme = box("system");
+const theme = box("system"), island = box("editor");
 const shellState = { open: { left: null, right: null, bottom: null }, size: {}, page: "lineage" };
 let launching = false;
-const shown = { stage: null };
+const shown = { stage: null }, hidden = [];
 const Stripe = () => null, empty = () => null, CommandPalette = () => null, view = { widgets: [] };
 const { Shell } = await loader({ stubs: {
   react,
@@ -22,7 +22,7 @@ const { Shell } = await loader({ stubs: {
   "state/paper": { usePaperPanel: () => false },
   "widgets/paper/PaperDialogs": { PaperDialogs: empty }, "widgets/machines/MachinesDialog": { MachinesDialog: empty },
   "state/shell": { SIDES: ["left", "right", "bottom"], setSideSize() {}, useShell: () => shellState, shell: box(shellState),
-                   activeIsland: box("editor"), paletteOpen: box(false), hideSide() {}, showHistoryPage() {}, showLivePage() {},
+                   activeIsland: island, paletteOpen: box(false), hideSide: (side) => hidden.push(side), showHistoryPage() {}, showLivePage() {},
                    showMarketPage() {}, showRunsPage() {}, toggleSide() {}, toggleToolWindow() {} },
   "state/theme": { theme, THEME_LABEL: { system: "System", light: "Light", dark: "Dark" }, cycleTheme() {}, useTheme: () => theme.get() },
   "state/linking": { requestFocus() {} },
@@ -53,4 +53,10 @@ test("Live's launch page takes the height of Trades, which has no run to list, a
   assert.deepEqual(offered(), [["trades"], true]);
   shown.stage = "live"; launching = false;
   assert.deepEqual(offered(), [["trades"], true], "a run shown: its trades are listed again");
+  // ⇧Esc hides the window in sight only: Trades, held back, is still open when it returns.
+  const escape = () => find(render(Shell, {}), CommandPalette).props.actions.find((a) => a.id === "hide-active").run();
+  shellState.open.bottom = "trades"; island.set("bottom"); launching = true; escape();
+  assert.deepEqual(hidden, []);
+  launching = false; escape();
+  assert.deepEqual(hidden, ["bottom"]);
 });
