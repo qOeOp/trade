@@ -5,8 +5,9 @@ import { unavailableReason } from "../../model/liveLaunch";
 import type { LiveTradingView } from "../../model/liveTrading";
 import { slotHeld } from "../../model/liveLaunchRows";
 import { machinesDialog, useMachines, type Machine } from "../../state/machines";
-import { useLiveTrading } from "../../state/liveTrading";
-import { liveMachine, useLiveDraft, useLivePlace } from "../../state/liveWorkspace";
+import { liveMachine, useLiveTrading } from "../../state/liveTrading";
+import { useLiveDraft, useLivePlace } from "../../state/liveWorkspace";
+import { usePaperPanel } from "../../state/paper";
 import { useNow } from "../../ui/hooks/useNow";
 import { TextButton } from "../../ui/TextButton";
 import { gibFree } from "../machines/RunOn";
@@ -24,12 +25,15 @@ function state({ live, paper }: Machine, view: LiveTradingView | undefined, held
 }
 
 /** Where a Live run starts, and whose keys and notifications the settings show, on a page whose Live is on remote
- *  machines: one of the registered ones, each with its state. Nothing where this page's own server runs Live. */
+ *  machines: one of the registered ones, each with its state. Nothing where this page's own server runs Live. Registering
+ *  another is the Paper daemon's (paper/machines.py), so only a page with one offers it; its dialog opens over the settings,
+ *  which keep what is typed in them: the machine shown stays the chosen one once there are two. */
 export function LiveRunOn({ disabled, className }: { disabled: boolean; className?: string }) {
   const all = useMachines(), { machine } = useLivePlace(), { places } = useLiveTrading(), prepared = useLiveDraft()?.preparedId ?? null, now = useNow(5000);
+  const paper = usePaperPanel();
   if (!remoteLive()) return null;
-  const register = <TextButton className="-mx-1" onClick={() => machinesDialog.set({ page: "register" })}>Register a machine…</TextButton>;
-  if (!all.length) return <div className={`text-dense ${className ?? ""}`}>{register}</div>;
+  const register = paper && <TextButton className="-mx-1" disabled={disabled} onClick={() => { liveMachine.set(machine); machinesDialog.set({ page: "register" }); }}>Register a machine…</TextButton>;
+  if (!all.length) return register && <div className={`text-dense ${className ?? ""}`}>{register}</div>;
   return <div className={className}><PlaceList wide places={all.map((m): { place: Place; text: string; blocked: boolean } => {
       const view = places.find((p) => p.machine === m.name)?.view;
       return { place: m.name, ...state(m, view, slotHeld(view?.runs ?? [], prepared), now) };

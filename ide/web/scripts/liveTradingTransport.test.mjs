@@ -335,12 +335,16 @@ test("remote Live: a page whose server never answered says so, not that it is re
   assert.deepEqual([read, view.reason], [true, "EXEC_PAGE_UNAVAILABLE"]);
 });
 
-test("remote Live: a machine registered again under its name does not inherit the old one's runs", async () => {
+test("remote Live: a machine registered again under its name does not inherit the old one's runs, nor its being chosen", async () => {
   let fleet = [machine("osaka", says([liveRun("web-1")]))];
   const h = await remote(() => fleet);
+  h.state.liveMachine.set("osaka");
+  await h.state.refreshLiveTrading();
+  assert.equal(h.state.liveMachine.get(), "osaka");
   fleet = [{ ...machine("osaka", down()), fingerprint: "SHA256:another" }];
   await h.state.refreshLiveTrading();
   assert.equal(h.state.liveTrading.get().view.runs.length, 0);
+  assert.equal(h.state.liveMachine.get(), null);
 });
 
 test("a machine that runs Paper only is no place to ask about the account", async () => {
