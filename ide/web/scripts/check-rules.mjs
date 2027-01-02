@@ -77,9 +77,13 @@ const SIZED_BY_VIEWPORT = /(?<![\w-])(?:[\w-]+:)*(?:max-)?(?:sm|md|lg|xl|2xl|min
 // the opening tag is read, so a class built in a ternary or a helper call counts too.
 const CONTROL = /<(FormButton|IconButton|TextButton)\b((?:=>|[^>])*?)\/?>/g;
 const STRETCHED = /(?<![\w-])(?:[\w-]+:)*(min-h|h|size)-/;
+// A `bg-` class that sets no theme colour: a keyword, or the background's image, size, place, repeat, clip or blend.
+const NO_COLOUR = /^(?:current|inherit|transparent|none|auto|cover|contain|fixed|local|scroll|center|(?:top|bottom|left|right|repeat|no-repeat|clip|origin|blend|gradient|linear|radial|conic|size|position)(?:-.*)?)$/;
 for (const f of code) {
   const text = uncommented(f.text);
   for (const m of text.matchAll(SPACE)) if (!STEPS.has(m[3]) && !freeSpace(m[3])) fail(f, `spacing ${m[0].trim()} off the design steps`, lineOf(text, m.index));
+  // tokens.css drops Tailwind's own colours, so a class of a name it does not declare paints nothing (#7074).
+  for (const m of text.matchAll(/(?<![\w-])bg-([a-z][\w-]*)/g)) if (!NO_COLOUR.test(m[1]) && !TOKENS.includes(`--color-${m[1]}:`)) fail(f, `bg-${m[1]} names no colour of theme/tokens.css`, lineOf(text, m.index));
   text.split("\n").forEach((l, i) => {
     if (SIZED_BY_VIEWPORT.test(l)) fail(f, "a viewport breakpoint sizing a control, text or spacing (use :root[data-phone] tokens)", i + 1);
     if (/\[&_(button|input|select)\]:(min-h|h|size)-/.test(l)) fail(f, "a descendant selector stretching controls", i + 1);
