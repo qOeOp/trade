@@ -353,7 +353,7 @@ def edits(case, found, paths, window):
     params, hold, last = case["params"], 31 * MIN, window[2] - 2 * HOUR
     kind = case["generator"]
     if kind == "denied":
-        return {}, lambda paths, rng: None
+        return {}, lambda paths: None
     starts = sorted({(opened // MIN + 61) * MIN for _, _, opened, _ in found["positions"]})
     starts = [at for at in starts if window[1] < at < last]
     if kind == "gap":
@@ -364,7 +364,7 @@ def edits(case, found, paths, window):
                 move = factor(leg["side"], leg["distance"], params["k"])
                 return ({"at": utc(at), "instrument": leg["instrument"], "side": leg["side"],
                          "stop_distance": round(leg["distance"], 5), "k": round(abs(move - 1) / leg["distance"], 2)},
-                        lambda paths, rng, symbol=leg["symbol"], at=at, move=move: gap(paths[symbol], at, move))
+                        lambda paths, symbol=leg["symbol"], at=at, move=move: gap(paths[symbol], at, move))
         return None, "no position held with a working stop from an hour before to 31 minutes after a minute"
     if kind == "simultaneous":
         best = max(((at, legs(found, paths, at, hold)) for at in starts), key=lambda item: len(item[1]), default=None)
@@ -373,7 +373,7 @@ def edits(case, found, paths, window):
         at, chosen = best[0], best[1][:params["max_legs"]]
         moves = [(leg["symbol"], factor(leg["side"], leg["distance"], params["k"])) for leg in chosen]
         return ({"at": utc(at), "instruments": [leg["instrument"] for leg in chosen]},
-                lambda paths, rng: [gap(paths[symbol], at, move) for symbol, move in moves])
+                lambda paths: [gap(paths[symbol], at, move) for symbol, move in moves])
     raise ValueError(f"unknown generator {kind!r}")
 
 
@@ -448,7 +448,7 @@ def scan(source: Path, entry: str, chosen: list[dict], work: Path, symbols=SYMBO
         if anchor is None:
             entry_report.update(status="not_exercised", reason=edit)
             continue
-        edit(paths, np.random.default_rng(seed + 1000))
+        edit(paths)
         root = work / case["id"]
         write_market(root, paths, window, tracks, seed)
         result = replay(root, source, entry, sha, window, case["generator"] == "denied", timeout, tracks)
