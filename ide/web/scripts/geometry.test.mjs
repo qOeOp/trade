@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { namespace } from "./load.mjs";
 
-const { bounds, centredOn, elbowPath, home, MARK_CENTRE, NODE_HALF, panMs, positions: place, ROW, unitFor } = await namespace(
+const { bounds, centredOn, elbowPath, home, MARK_CENTRE, NODE_HALF, panMs, positions: place, rescaled, ROW, unitFor } = await namespace(
   "widgets/lineage/geometry.ts", { sources: [], packages: [] });
 
 const UNIT = 32, frame = (inset = UNIT / 2, head = 0) => ({ unit: UNIT, inset, head }), positions = (widget) => place(widget, UNIT);
@@ -140,4 +140,13 @@ test("the scale lets every name end inside the canvas while its trials have room
   assert.equal(unitFor(widget, [], 56, 400), 12, "too narrow: it pans");
   assert.equal(unitFor(widget, [], 56, 4000), 32);
   assert.equal(unitFor({ ...widget, nodes: [] }, [], 56, 900), 32, "nothing drawn");
+});
+
+test("a new scale keeps the rows and the trial at the left, and shows nothing beyond the content", () => {
+  const nodes = Array.from({ length: 30 }, (_, i) => ({ id: `a@${i + 1}`, x: 100 + i * 4, row: i }));
+  const widget = { axis: { max: 220 }, rows: nodes, nodes, trials: [] }, wide = { unit: 32, inset: 96, head: 0 }, close = { unit: 24, inset: 92, head: 0 };
+  const pan = { x: wide.inset - 130 * wide.unit, y: -200 };
+  assert.deepEqual(rescaled(widget, [], pan, wide, 800, 400, close), { x: close.inset - 130 * close.unit, y: -200 });
+  assert.deepEqual(rescaled(widget, [], home(widget, [], wide), wide, 800, 400, close), home(widget, [], close));
+  assert.equal(unitFor(widget, [], 80, 0), 32, "hidden before it ever showed");
 });

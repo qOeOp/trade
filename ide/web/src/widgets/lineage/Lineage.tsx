@@ -42,7 +42,7 @@ export function Lineage({ widget }: { widget: LineageWidget }) {
   // Hidden behind another page the canvas has no width; it keeps the last one, and with it its scale and view.
   const width = useRef(0);
   if (size.width) width.current = size.width;
-  const unit = unitFor(shown, foldBars, gutter, width.current);
+  const unit = unitFor(shown, foldBars, gutter, width.current), measured = width.current > 0;
   // The fold summary floats over the canvas's top edge on one line (its count truncates in a narrow canvas);
   // a row kept free above row 0 keeps it off that row.
   const summary = counts.all > counts.core || retired.length > 0;
@@ -102,7 +102,8 @@ export function Lineage({ widget }: { widget: LineageWidget }) {
                setPointer({ y: e.clientY - r.top, onVersion: !!(e.target as Element).closest(".react-flow__node") });
              }}
              onMouseLeave={() => { crosshair.set(null); setPointer(null); }}>
-          {width.current > 0 && <ReactFlow nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} edgeTypes={EDGE_TYPES} colorMode={colorMode} onNodesChange={onNodesChange}
+          {/* Started again at its first width, so it opens at its scale; before that it still keeps the charts' axis. */}
+          <ReactFlow key={String(measured)} nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} edgeTypes={EDGE_TYPES} colorMode={colorMode} onNodesChange={onNodesChange}
                      minZoom={1} maxZoom={1} zoomOnScroll={false} zoomOnPinch={false} zoomOnDoubleClick={false}
                      panOnScroll panOnDrag translateExtent={extent} nodesDraggable={false} nodesConnectable={false}
                      proOptions={{ hideAttribution: true }}
@@ -111,7 +112,7 @@ export function Lineage({ widget }: { widget: LineageWidget }) {
             <Backdrop widget={shown} folds={foldBars} frame={frame} />
             <AxisDriver widget={shown} folds={foldBars} positions={positions} frame={frame} />
             {at != null && <Crosshair x={x0 + at * unit} y={pointer?.y ?? null} width={size.width} height={size.height} reticle={!pointer?.onVersion} />}
-          </ReactFlow>}
+          </ReactFlow>
           {summary && (
             <div className="absolute right-3 top-2 z-10 flex max-w-[calc(100%-24px)] items-center gap-1.5 whitespace-nowrap rounded-control border border-line bg-island/90 px-2 py-0.5 text-small text-fg-faint shadow-popup backdrop-blur-xs">
               <span className="min-w-0 truncate">{shown.nodes.length} of {counts.all} shown{hiddenCount > 0 ? ` (${hiddenCount} folded)` : ""}</span>

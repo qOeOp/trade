@@ -26,6 +26,7 @@ export type Frame = { unit: number; inset: number; head: number };
 export function unitFor(widget: LineageWidget, folds: readonly FoldBar[], gutter: number, width: number): number {
   const ends = [...widget.nodes.flatMap((n) => n.x == null ? [] : [{ x: n.x, room: lineWidth(n.id) }]), ...folds.map((f) => ({ x: f.x, room: foldWidth(f) }))];
   const first = Math.min(...ends.map((e) => e.x));
+  if (width <= 0) return UNIT.max;
   return Math.max(UNIT.min, Math.min(UNIT.max, ...ends.map((e) => Math.floor((width - gutter - e.room) / (e.x - first + 1.5)))));
 }
 
@@ -56,10 +57,19 @@ export function home(widget: LineageWidget, folds: readonly FoldBar[], frame: Fr
 /** The pan that centres a version's mark and the name to its right in a canvas of `width` × `height`,
  *  clamped so nothing beyond the content shows: content smaller than the canvas stays at its top-left. */
 export function centredOn(widget: LineageWidget, folds: readonly FoldBar[], mark: { x: number; y: number }, width: number, height: number, frame: Frame) {
+  return clamped(widget, folds, { x: Math.max(frame.inset, width / 2 - 200) - mark.x, y: height / 2 - mark.y }, width, height, frame);
+}
+
+/** The pan nearest `pan` that shows nothing beyond the content. */
+function clamped(widget: LineageWidget, folds: readonly FoldBar[], pan: { x: number; y: number }, width: number, height: number, frame: Frame) {
   const { left, top, right, bottom } = bounds(widget, folds, frame);
   const clamp = (v: number, low: number, high: number) => Math.min(high, Math.max(Math.min(low, high), v));
-  return { x: clamp(Math.max(frame.inset, width / 2 - 200) - mark.x, width - right, -left), y: clamp(height / 2 - mark.y, height - bottom, -top) };
+  return { x: clamp(pan.x, width - right, -left), y: clamp(pan.y, height - bottom, -top) };
 }
+
+/** `pan` at the scale `was`, taken to the scale of `frame`: the same rows, from the same trial at the left. */
+export const rescaled = (widget: LineageWidget, folds: readonly FoldBar[], pan: { x: number; y: number }, was: Frame, width: number, height: number, frame: Frame) =>
+  clamped(widget, folds, { x: frame.inset - ((was.inset - pan.x) / was.unit) * frame.unit, y: pan.y }, width, height, frame);
 
 /** Canvas position of each placed version's mark. */
 export function positions(widget: LineageWidget, unit: number): Map<string, { x: number; y: number }> {
