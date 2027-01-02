@@ -802,6 +802,14 @@ class Attribution(unittest.TestCase):
             later = compared([*bracket("p", close_of(10), close_of(10), "P", qty="16.727"), *part("q", size, 10**7)], [*replay, *part("s", "16.727", 0)], unbooked=cost, terms=LOT)
             self.assertEqual([(len(group["orders"]), group["cause"]) for group in later["groups"][1:]],
                              [(1, judged), *([(1, "consequence")] * 2)], size)
+        # Two stops of one moment pair by price, and where they agree, having closed nothing, the next size still follows.
+        def stopped(name, qty, prices, late):
+            return [order(f"{name}-{trigger}", "STOP_LOSS", "SELL", close_of(20) + late + i, qty="50", kind="STOP_MARKET", price=None, trigger=trigger)
+                    for i, trigger in enumerate(prices)] + bracket(name, close_of(30), close_of(30), name.upper(), qty=qty)
+        for qty, judged in (("16.8", "consequence"), ("30.0", "unexplained")):
+            later = compared([*bracket("p", close_of(10), close_of(10), "P", qty="16.727"), *stopped("q", qty, ("95.0", "95.1"), 1)],
+                             [*replay, *stopped("s", "16.727", ("95.0", "95.1"), 0)], unbooked=cost, terms=LOT)
+            self.assertEqual([(group["class"], group.get("cause")) for group in later["groups"][1:]], [("same", None)] * 2 + [("differs", judged)], qty)
         # So is one whose stop came in two parts on the run's side, which no money brings about.
         parts = [*bracket("p", close_of(10), close_of(10), "P", qty="16.727"), order("p-S2", "STOP_LOSS", "SELL", close_of(11), qty="0.027", kind="STOP_MARKET", price=None, trigger="95.0")]
         self.assertEqual(compared(parts, replay, unbooked=cost, terms=LOT)["groups"][0]["cause"], "unbooked_funding")
