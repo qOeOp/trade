@@ -8,7 +8,7 @@ from engine.order_rules import native_cache
 
 
 def loaded(session, symbols: list[str]) -> dict[str, dict]:
-    """The terms this start trades each contract on: of the instrument Nautilus loaded, which it never loads again, or the
+    """The terms this start trades each contract on: of the instrument Nautilus loaded, which engine.live_node has it never load again, or the
     market's for one it loaded none of."""
     cache, market = native_cache(session.any_source()), session.manifest["market"]["terms"]
     found = {symbol: cache.instrument(contract_id(symbol)) for symbol in symbols}

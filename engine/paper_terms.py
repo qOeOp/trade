@@ -1,8 +1,7 @@
 """Paper's TERMS_CHANGED: the contract's terms (engine.contract_terms.TERMS_COMPARED) against the market's at the run's market
 day, on the instrument the loader gave at start and on Binance's terms read for each entry, as Live admits each entry
-(engine.live_venue.require_admission): rc7 does not reload a loaded instrument mid-run (C-172). The same read admits an
-entry only on an active USDT-margined perpetual (engine.contract_terms.venue_inactive): on another the entry is not sent and
-the run goes on (PAPER_INSTRUMENT), as Live denies an entry on a contract that is not TRADING and goes on (Live's
+(engine.live_venue.require_admission): in between, rc7 reads the terms only each hour. The same read admits an entry only on an active
+USDT-margined perpetual (engine.contract_terms.venue_inactive): on another the entry is not sent and the run goes on (PAPER_INSTRUMENT), as Live denies an entry on a contract that is not TRADING and goes on (Live's
 LIVE_INSTRUMENT for another type or margin asset ends its run); Binance keeps sending bars of a SETTLING contract. A read that
 shows the contract's delisting scheduled sends none either (PAPER_NOT_A_MEMBER), before the runner's own read ends its
 membership (engine.delisting.listed) or a resumed run has made one.
