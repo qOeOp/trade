@@ -216,7 +216,7 @@ class GenerationTests(unittest.TestCase):
         self.live = Live()
         paper_release = SimpleNamespace(host=self.paper)
         self.release = SimpleNamespace(host=self.host, waits={}, github=Mock(), live=self.live,
-                                       paper=lambda: paper_release)
+                                       paper=lambda: paper_release, unpause=self.paper.normalize)
         self.release.github.approved.return_value = TARGET
         self.generation = Generation(self.release)
         self.published = ("data", "2", "v0.6")  # what the repository's main holds

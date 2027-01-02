@@ -88,7 +88,8 @@ def report_failure(phase: str, error: Exception) -> None:
     labels = {"primary": "Primary release failure", "recovery": "Release recovery failure",
               "routed": "Committed release unhealthy", "control": "Previous Live control left running",
               "cleanup": "Release cleanup skipped", "release": "Release tick failed",
-              "services": "Compose service move failed", "settled": "Settled check skipped"}
+              "services": "Compose service move failed", "settled": "Settled check skipped",
+              "paused": "Paper's writes not checked for a pause left behind"}
     with contextlib.suppress(OSError, ValueError):  # A closed diagnostic stream must not prevent transaction recovery.
         print(f"{labels.get(phase, 'Release failure')}: {failure_summary(error)}",
               file=sys.stderr, flush=True)
@@ -184,6 +185,15 @@ class Release:
             self.clear()
             self.stop_controls(previous)  # the candidate's control admitted no effect while the journal was open
         print(f"Restored previous Web release {previous}", flush=True)
+
+    def unpause(self) -> None:
+        """Open Paper's writes again where a tick killed inside a pause (Follow.hold, Generation.resume) left them
+        refused. Ticks hold one lock, so a pause found between steps is nobody's. A router that cannot be read, or that
+        an operator changed, is left as it is and does not fail the tick."""
+        try:
+            self.paper().host.normalize()
+        except (RuntimeError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
+            report_failure("paused", error)
 
     def retire_webs(self, routed: str) -> None:
         """Stop every Web but the routed one: nothing reads a Web the router left."""
@@ -471,6 +481,7 @@ class Release:
         active = self.host.disk_route()
         self.host.checked(active)
         self.live.restore(active)
+        self.unpause()
         self.generation().finish(revision(active))
         target = self.github.choose(revision(active), self.failed)
         if target:

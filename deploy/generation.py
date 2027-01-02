@@ -603,7 +603,7 @@ class Generation:
             finally:
                 paper.normalize()
         else:
-            self.release.paper().host.normalize()  # a tick killed in the step before left Paper's writes paused
+            self.release.unpause()  # before the step, which may take half an hour
             self.step(journal, lambda: None)
         return True
 

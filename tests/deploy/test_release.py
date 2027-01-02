@@ -379,6 +379,17 @@ class GenerationTests(unittest.TestCase):
                 patch.object(Release, "follow"), patch.object(Release, "prune"), patch.object(Release, "settle"):
             fresh.tick()
 
+    def test_a_pause_of_paper_that_a_killed_tick_left_ends_on_the_next_one_whatever_that_does(self):
+        """#7068: nothing that pauses them again, and so opens them after, need run: a release may wait on Live."""
+        controller = self.release.paper().host
+        controller.switch(PAPER + A, "all")
+        self.settled_tick()
+        self.assertEqual((controller.disk, controller.live), (paper_route(PAPER + A),) * 2)
+        errors = io.StringIO()
+        with patch.object(controller, "normalize", side_effect=RuntimeError("independent change")), redirect_stderr(errors):
+            self.settled_tick()  # an operator's own route: said, and the tick goes on
+        self.assertIn("Paper's writes not checked", errors.getvalue())
+
     def test_a_host_of_the_earlier_names_is_refused_before_anything_changes(self):
         """#5928: its ledger is in a volume this control would not find, so it would start an empty one beside it."""
         self.host.docker.side_effect = lambda *args, **_: "c1" if args[:2] == ("ps", "-aq") else ""
@@ -1260,14 +1271,6 @@ class FollowTests(unittest.TestCase):
         self.host.recreated.clear()
         self.release.follow(WEB + A)
         self.assertEqual(self.host.recreated, [], "nothing moves twice")
-
-    def test_a_pause_of_paper_that_a_killed_move_left_ends_on_the_next_tick(self):
-        """#7068: every service had moved, so nothing would hold, and then release, Paper's writes again."""
-        self.host.services = {release_host.PAPER_ROUTER: running("caddy", BEFORE, "paper-router")}
-        self.controller.switch(PAPER + A, "all")
-        self.release.follow(WEB + A)
-        self.assertEqual(self.host.recreated, [])
-        self.unfrozen()
 
     def test_without_the_execution_interface_nothing_moves_and_paper_is_never_paused(self):
         """E1: Paper's listing is read through the compose service exec; until the owner starts it the services wait,
