@@ -235,10 +235,22 @@ def in_window(orders: list[dict], end: int) -> list[dict]:
     return [event for event in orders if before(event, end + shared.MINUTE_NS if event.get("client_order_id") in last else end)]
 
 
+GATE_EVENTS = frozenset({"entry_held", "entry_released", "entry_cancel_requested", "entry_denied", "entry_refused"})  # gate() reads them
+
+
 def cut(pack: Mapping, until: int) -> dict:
     """The pack as it stood at `until`: journal lines observed, minutes and evidence rows (by event time when they have
-    one). Its orders are those of its window (in_window)."""
-    events = [row for row in pack["events"] if _before(row, until, "minute_ns", "observed_ns")]
+    one). Its orders are those of its window (in_window), so of the minute after `until` it keeps what the entry gate did with
+    the entries decided on the window's last bar (#7053)."""
+    last = {event["client_order_id"] for event in pack["orders"] if event.get("type") == "OrderInitialized"
+            and not _before(event, until, "ts_event", "ts_init")}
+
+    def kept(row: Mapping) -> bool:
+        if _before(row, until, "minute_ns", "observed_ns"):
+            return True
+        return (row.get("event") in GATE_EVENTS and row.get("client_order_id") in last
+                and _before(row, until + shared.MINUTE_NS, "observed_ns"))
+    events = [row for row in pack["events"] if kept(row)]
     return {**pack, "events": events, "market": pack["market"].where(lambda row: _before(row, until, "ts_event", "wall_ns"))}
 
 

@@ -1,0 +1,1 @@
+- Fixed — Live's daily comparison keeps what the entry gate did with entries decided on the day's last bar, which the run's journal says in the minute after midnight. An entry denied then read as refused on one side alone (#7053).
