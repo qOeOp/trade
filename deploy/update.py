@@ -338,9 +338,8 @@ def left(data: Path) -> dict | None:
     if not journal.exists():
         return None
     value = json.loads(journal.read_text())
-    keys = {"revision", "line", "archive", "phase", "market"}
-    if (not isinstance(value, dict)
-            or not keys <= set(value) <= keys | {"origin", "looks"}  # looks: a later line's (#7090)
+    keys, may = {"revision", "line", "archive", "phase", "market"}, {"origin", "looks"}  # looks: a later line's (#7090)
+    if (not isinstance(value, dict) or not keys <= set(value) <= keys | may
             or value["phase"] not in generation.PHASES[:2] or not generation.ARCHIVE_NAME.fullmatch(value["archive"])
             or not isinstance(value["line"], str) or not generation.LINE.fullmatch(value["line"])
             or not isinstance(value["market"], (str, type(None))) or not isinstance(value.get("origin", ""), str)):  # market.json's text, put back as it was
@@ -727,8 +726,7 @@ class Cutover:
 
     def run(self, journal: dict, base: list[str], before: list[str], stand: Callable[[], None]) -> None:
         """The cutover from the journal's step; every step can run again after an interruption. `base` is the version's
-        compose command, `before` the earlier line's own. Until the archive is made nothing names the version: the
-        earlier line goes on as it stood if the cutover is dropped; then `stand` names it."""
+        compose command, `before` the earlier line's own; `stand` names the version, only once the archive is made."""
         archive = self.data / generation.ARCHIVE / journal["archive"]
         # A ledger kept here publishes nothing, and its archives are the only copy of its earlier lines. The journal
         # names its origin (pending() refused an env file that changed since); an older journal's is the env file's.
