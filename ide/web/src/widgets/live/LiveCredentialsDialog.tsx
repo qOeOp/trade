@@ -15,8 +15,6 @@ import { dateTime, nsMilliseconds } from "../../lib/time";
 import { useTimeZone } from "../../state/timeZone";
 import { KeyValues } from "../../ui/KeyValues";
 
-/** A key or secret Live saves: nonempty, with no space or line break at either end (live/credentials.py). */
-const typed = (value: string) => value !== "" && value === value.trim();
 /** Live's refusal of a key request, as it said it; null for any other answer. */
 const refusalOf = (request: LiveRequest) => request.outcome === "refused" ? `${request.code ?? "Refused"} · ${request.message ?? ""}` : null;
 /** Why a key cannot be saved or removed now: the runs that hold `environment`'s keys, as Live refuses with
@@ -43,7 +41,8 @@ export function LiveCredentialsDialog({ view, actions, close }: {
   // drops it (one with no reply keeps its body in memory only, for Send again).
   const save = () => {
     if (!actions.saveCredentials) return;
-    const input = { environment, api_key: key, api_secret: secret };
+    // A copied key often brings a space or line break around it, which Live refuses (live/credentials.py).
+    const input = { environment, api_key: key.trim(), api_secret: secret.trim() };
     setRefused(null);
     void action.submit(async () => {
       const answered = await actions.saveCredentials!(input), refusal = refusalOf(answered);
@@ -53,7 +52,7 @@ export function LiveCredentialsDialog({ view, actions, close }: {
   };
   return <LiveDialogFrame notice={view.notice} open close={close} narrow title="Live settings" description="Exchange API keys for your Live runs, and where Live sends its notifications."
     footer={editing && !view.keysOnHost ? <><FormButton onClick={() => { clear(); edit(false); }}>Cancel editing</FormButton>
-      <FormButton primary type="submit" form={form} disabled={!actions.saveCredentials || action.busy || inUse.length > 0 || !typed(key) || !typed(secret)}>{action.busy ? "Submitting…" : "Save credentials"}</FormButton></>
+      <FormButton primary type="submit" form={form} disabled={!actions.saveCredentials || action.busy || inUse.length > 0 || !key.trim() || !secret.trim()}>{action.busy ? "Submitting…" : "Save credentials"}</FormButton></>
       : <FormButton onClick={close}>Done</FormButton>}>
     <div className="space-y-4">
       <LiveRunOn disabled={action.busy} />

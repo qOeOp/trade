@@ -38,15 +38,15 @@ export function refusalText(code: string | undefined, message?: string): string 
   return code ? `${message || "Live refused this step."} (${code})` : "Live refused this step without a reason.";
 }
 
-/** A contract as the market holds it, Paper and Live take it: letters and digits of any script, a non-ASCII coin
- *  included (market/sources.py SYMBOL). */
-export const CONTRACT = /^[\p{L}\p{N}]+$/u;
+/** A contract Paper and Live take, one quoted in USDT: letters and digits of any script, a non-ASCII coin included
+ *  (market/sources.py SYMBOL). */
+export const CONTRACT = /^[\p{L}\p{N}]+USDT$/u;
 
 /** Contracts typed as words ("btcusdt, ETHUSDT"): distinct Binance USDT perpetuals in the order typed, upper-cased; null
  *  when the text names none, repeats one or names something else (live/configuration.py symbols). */
 export function contractsOf(text: string | null): string[] | null {
   const symbols = (text ?? "").toUpperCase().split(/[\s,]+/).filter(Boolean);
-  return symbols.length && new Set(symbols).size === symbols.length && symbols.every((symbol) => CONTRACT.test(symbol) && symbol.endsWith("USDT") && symbol !== "USDT") ? symbols : null;
+  return symbols.length && new Set(symbols).size === symbols.length && symbols.every((symbol) => CONTRACT.test(symbol)) ? symbols : null;
 }
 
 /** The units a duration is typed in, largest first: a month is 30 days and a year 365; `max` is the largest the part
