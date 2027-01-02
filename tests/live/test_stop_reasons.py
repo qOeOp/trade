@@ -12,8 +12,8 @@ from engine.live_refused import LOST_ALONE
 from engine.live_stop import UNFAILED
 
 ROOT = Path(__file__).resolve().parents[2]
-STOPS, DENIALS = {"begin_stop": 0, "lose_connection": 0}, {"deny": 2, "deny_staged": 1, "deny_first": 1, "deny_taken": 1, "record_denial": 2}  # and where the reason stands
-PASSED_ON = {"self.begun_stop", "reason", "detail", "past", "NEVER_ARRIVED"}  # an argument handed on, the journal's own reason, or a named one
+STOPS, DENIALS = {"begin_stop": 0, "lose_connection": 0}, {"deny": 2, "deny_staged": 1, "deny_first": 1, "deny_taken": 1, "record_denial": 2, "EntryRefusal": 1}  # and where the reason stands
+PASSED_ON = {"self.begun_stop", "reason", "detail", "past", "small.detail", "NEVER_ARRIVED"}  # an argument handed on, the journal's own reason, or a named one
 
 
 def literals(calls: dict[str, int]) -> tuple[set[str], set[str]]:
