@@ -83,7 +83,7 @@ export function LiveCredentialsDialog({ view, actions, close }: {
 function LiveCredentialVersions({ demo, credentials, inUse, onHost, remove }: {
   demo: boolean; onHost: LiveEnvironment | null; credentials: readonly LiveCredential[]; inUse: readonly LiveRun[]; remove?: (ref: string) => Promise<LiveRequest>;
 }) {
-  const zone = useTimeZone();
+  const zone = useTimeZone(), using = (credential: LiveCredential) => inUse.filter((run) => credential.runIds.includes(run.id));
   return <div className="space-y-3">
     {credentials.length === 0 ? <p className="text-fg-muted">No {demo ? "demo" : "live"} credential version is available.</p> : credentials.map((credential) => {
       const saved = dateTime(nsMilliseconds(credential.savedAt), zone, "millisecond");
@@ -95,8 +95,8 @@ function LiveCredentialVersions({ demo, credentials, inUse, onHost, remove }: {
         <details className="text-small text-fg-faint"><summary className="cursor-pointer">Version details</summary>
           <div className="mt-2 space-y-1 break-all font-mono"><p>{credential.ref}</p>{credential.runIds.map((id) => <p key={id}>{id}</p>)}</div>
         </details>
-        {credential.removed ? <p className="text-small text-fg-faint">Local copy removed · history retained</p> : onHost ? <p className="text-small text-fg-muted">{keyOnHost(onHost, credential.ref)}</p> : <LiveCredentialRemove credentialRef={credential.ref} remove={remove}
-          inUse={inUse.filter((run) => credential.runIds.includes(run.id))} />}
+        {credential.removed ? <p className="text-small text-fg-faint">Local copy removed · history retained</p> : onHost ? <p className="text-small text-fg-muted">{busyText(using(credential))} {keyOnHost(onHost, credential.ref)}</p> : <LiveCredentialRemove credentialRef={credential.ref} remove={remove}
+          inUse={using(credential)} />}
       </div>;
     })}
   </div>;
