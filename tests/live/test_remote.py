@@ -54,6 +54,7 @@ class RemoteTests(unittest.TestCase):
         self.enterContext(mock.patch.dict(os.environ))  # daily.working makes its directory the process's TMPDIR
         self.enterContext(mock.patch.object(tempfile, "tempdir", tempfile.gettempdir()))
         for target, name, value in (
+                (remote, "SPARE", 0),  # the disk of a CI runner has less free
                 (remote.exec_ssh, "send", send), (remote.admission, "market", lambda root: {}), (remote.daily, "clean", lambda prefix: None),
                 (remote.runs, "observe", lambda root, run_id: dict(self.status)),
                 (remote.runs, "identified", lambda root, run_id: (state.directory(root, run_id), {})),

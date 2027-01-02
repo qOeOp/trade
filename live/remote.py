@@ -57,21 +57,25 @@ def _served(name: str) -> bool:
 
 # On the host
 
+def _files(directory: Path) -> dict[str, Path]:
+    """The run's files that are served, by name: a request chooses among them and never makes a path."""
+    found = [*(directory / name for name in (*WHOLE, *GROWING)), *directory.glob("out/*.json"), *directory.glob("out/evidence/reports-*/*.gz")]
+    own = directory.resolve()
+    return {name: path for path in found if _served(name := str(path.relative_to(directory))) and path.is_file()
+            and path.resolve() == own / name}  # no link, nor below one
+
+
 def listing(root: Path, run_id: str) -> dict:
     """{state, mode, files: {name: size}}: the run as its host sees it, and what a comparison reads of it."""
     status = runs.observe(root, run_id)
-    directory = state.directory(root, run_id)
-    found = [*WHOLE, *GROWING, *(str(path.relative_to(directory)) for pattern in ("out/*.json", "out/evidence/reports-*/*.gz")
-                                 for path in directory.glob(pattern))]
     return {"state": status["state"], "mode": status["mode"],
-            "files": {name: (directory / name).stat().st_size for name in found if _served(name)
-                      and (directory / name).is_file() and not (directory / name).is_symlink()}}
+            "files": {name: path.stat().st_size for name, path in _files(state.directory(root, run_id)).items()}}
 
 
 def part(root: Path, run_id: str, name: str, offset: int) -> dict:
     """{offset, size, data}: the file's bytes from `offset`, as many as fit, and the size of them unpacked."""
-    path = runs.identified(root, run_id)[0] / name
-    if not _served(name) or path.parent.resolve() != path.parent:
+    path = _files(runs.identified(root, run_id)[0]).get(name)
+    if path is None:
         raise state.fail("LIVE_RECORD_UNAVAILABLE", "a comparison reads no such file of the run")
     if name == WHOLE[0] or OBSERVATION.fullmatch(name):  # every other file as it is: the manifest holds their digests
         value = state.read(path)
