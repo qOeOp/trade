@@ -35,7 +35,7 @@ test("the comparison stays on from version to version until it is turned off or 
 test("a run of a version the drawn line does not hold opens no source: the page has none, and selecting it would lose the run", async () => {
   const known = (id) => id === "rsi@3", item = ({ label, disabled }) => React.createElement("i", null, `${label}${disabled ? " off" : ""}`);
   const { RunMenu } = await loader({ stubs: {
-    "state/selection": { isKnown: known }, "state/editors": { locate() {}, openSource() {} }, "state/phone": { usePhone: () => false },
+    "state/selection": { isKnown: known }, "state/editors": { locate() {}, openSource() {} },
     "state/paperRunActions": { resumePaper() {} },
     "state/paper": Object.fromEntries(["activeRun", "deleteDialog", "deleting", "startDialog", "startPaper", "stopDialog", "resuming", "useLifecycleBusy", "useListingAt",
       "useStartBlocked", "useStartClosed", "useStarting", "useStopping"].map((name) => [name, () => null])),

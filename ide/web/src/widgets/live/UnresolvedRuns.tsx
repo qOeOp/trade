@@ -7,9 +7,8 @@ import { useShown } from "../../state/shown";
 import { Notice } from "../../ui/Notice";
 import { TextButton } from "../../ui/TextButton";
 
-/** On the desktop, where the user arrives: each Live run left unresolved (what it left open), with the way to its
- *  Recovery, as the phone's Runs tab says it (shell/phone/RunCards.tsx UnresolvedNotice) and sends the owner here;
- *  not over the run itself while the Runs page shows it. */
+/** Where the user arrives: each Live run left unresolved (what it left open), with the way to its
+ *  Recovery; not over the run itself while the Runs page shows it. */
 export function UnresolvedRuns() {
   const { view } = useLiveTrading(), [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const { stage, liveRun } = useShown(), shown = useOnRunsPage() && stage === "live" ? liveRun?.id : undefined;

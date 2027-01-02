@@ -80,22 +80,9 @@ MACHINE = re.compile(rf"{PREFIX}/machines/([a-z0-9-]+)/(confirm|remove)\Z")
 RECORDS = re.compile(rf"{PREFIX}/runs/(\d+)/records(?:/(\d+)/(\d+))?\Z")
 
 
-OUTLINE = 120  # points of a listed run's equity: a phone's run page draws them, the stream has every minute
-
-
-def outline(path: list[list]) -> list[list]:
-    """At most OUTLINE points of `path`, evenly spaced over it, its first and last kept."""
-    if len(path) <= OUTLINE:
-        return path
-    step = (len(path) - 1) / (OUTLINE - 1)
-    return [path[round(index * step)] for index in range(OUTLINE)]
-
-
 def listing(found: dict) -> dict:
-    """The runs as the page polls them: a run's equity path, which only grows, is left to its stream; the
-    listing has its outline."""
-    return found | {"runs": [run | {"readings": {key: value for key, value in run["readings"].items() if key != "equity"}
-                                        | {"outline": outline(run["readings"]["equity"])}}
+    """The runs as the page polls them: a run's equity path, which only grows, is left to its stream."""
+    return found | {"runs": [run | {"readings": {key: value for key, value in run["readings"].items() if key != "equity"}}
                              if "readings" in run else run for run in found["runs"]]}
 
 

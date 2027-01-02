@@ -1,10 +1,11 @@
-// A run as the desktop and the phone show it (model/runSnapshot.ts): what Live's native events and the paper listing say is
-// held, working and used of the loss threshold. A wrong row here is a wrong position on a phone holding real money.
+// A run as the pages show it (model/runSnapshot.ts): what Live's native events and the paper listing say is
+// held and working. A wrong row here is a wrong position on a page that stops real money.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loader } from "./load.mjs";
 
-const { liveHeld, liveWorking, liveSnapshot, lastFill, liveMoney, liveStatus, paperHeld, paperIssues, paperEquity, marked, protects, away, runsDot } = await loader().namespace("model/runSnapshot.ts");
+const { liveHeld, liveSnapshot, liveStatus, paperHeld, runsDot } = await loader().namespace("model/runSnapshot.ts");
+const liveWorking = (run) => { const { stops, entries } = liveSnapshot(run); return [...stops, ...entries]; };
 
 const T = Date.UTC(2026, 10, 11, 0, 10), ns = (ms) => String(BigInt(ms) * 1_000_000n);
 const row = (type, ms, extra = {}) => ({ event_type: type, ts_event: ns(ms), observed_ns: ns(ms), event_ref: { source: "native", cursor: `${type}:${ms}` },
@@ -44,7 +45,6 @@ test("a Live run holds what its positions' latest native events leave open, and 
   assert.deepEqual(liveWorking(rest), [], "filled whole in two fills");
   const late = (orders) => liveWorking(run({ orders: [...orders, row("OrderCancelRejected", T + 3000, { client_order_id: "S" })] })).map((o) => o.key);
   assert.deepEqual([late(rest.orders), late(said().orders)], [[], ["S"]], "a cancel refused after the last fill opens nothing again");
-  assert.deepEqual(lastFill(run()), { ms: T + 1000, symbol: "BTCUSDT", buy: false, qty: 0.002, px: 74652.3 });
 });
 
 test("a Live run holds each position its latest event leaves open, beside another closed on the same contract, and nothing once ended", () => {
@@ -56,13 +56,7 @@ test("a Live run holds each position its latest event leaves open, beside anothe
   // Every ended state is flat at Binance, and one ended by venue_flat may lack the close in its records.
   assert.deepEqual(liveHeld(run({ running: false, ended: true })), [], "an ended run holds nothing, whatever its last position event left");
   const ended = liveSnapshot(run({ running: false, ended: true }));
-  assert.deepEqual([ended.held, ended.working, ended.stops, ended.entries], [[], [], [], []], "nor any order: a stop it last saw accepted is not an open order");
-});
-
-test("the drawdown is from the highest equity; the deepest stays; the run stops the brake below the highest", () => {
-  assert.deepEqual(liveMoney(run()), { start: 90, equity: 91.84, result: 91.84 - 90, peak: 100, drawdown: 100 - 91.84, deepest: 1.5,
-    room: 15, stopsAt: 85 });
-  assert.equal(liveMoney(run({ equity: null, brake: { ratio: null, start: null, peak: null } })), null, "no start, no figures");
+  assert.deepEqual([ended.held, ended.stops, ended.entries], [[], [], []], "nor any order: a stop it last saw accepted is not an open order");
 });
 
 test("a Live run's state reads as one word: unresolved before anything else, a requested stop while it runs", () => {
@@ -78,7 +72,7 @@ test("a Live run's state reads as one word: unresolved before anything else, a r
   assert.equal(liveStatus(run({ running: false, ended: true, hostState: "clean_stopped" })).word, "Ended");
 });
 
-test("the Runs dot, desktop and phone alike: red for an unresolved Live run or a silent paper daemon, green while either runs", () => {
+test("the Runs dot: red for an unresolved Live run or a silent paper daemon, green while either runs", () => {
   const idle = { runs: [], running: 0 };
   assert.equal(runsDot([run({ running: false, hostState: "unresolved" })], idle, "present"), "fail");
   assert.equal(runsDot([], idle, "offline"), "fail");
@@ -90,37 +84,29 @@ test("the Runs dot, desktop and phone alike: red for an unresolved Live run or a
   assert.equal(runsDot([run({ running: false, ended: true })], null, "absent"), undefined);
 });
 
-test("a paper run's card reads the listing: its held positions, its issues and its outline in seconds", () => {
+test("a paper run holds what its listing says, and nothing before the runner's first state", () => {
   const paper = { paper_id: 8, symbols: ["BTCUSDT"], total_return: null, readings: {
     starting_balance_usdt: "100000", final_equity_usdt: "100390.18", total_return: 0.0039, missing_bars: 58, late_bars: 0, exceptions: 1, protection_gaps: 0,
     outline: [[1_700_000_000_000_000_000, 100000], [1_700_000_060_000_000_000, 100390.18]],
     held: { minute_ns: 1, orders: [], positions: [{ position_id: "P", instrument_id: "BTCUSDT-PERP.BINANCE", signed_qty: "-0.400", avg_px_open: "74652.30", mark: "73657.7", unrealized_pnl: "397.84", realized_pnl: "0" }] } } };
   assert.deepEqual(paperHeld(paper).map((h) => [h.long, h.qty, h.pnl, h.mark]), [[false, 0.4, 397.84, 73657.7]]);
-  assert.deepEqual(paperIssues(paper).map((i) => i.text), ["58 missing bars", "1 exception"]);
-  assert.deepEqual(paperEquity(paper), { starting: 100000, equity: 100390.18, ret: 0.0039, points: [[1_700_000_000, 100000], [1_700_000_060, 100390.18]] });
   assert.deepEqual(paperHeld({ ...paper, readings: { ...paper.readings, held: null } }), [], "before the runner's first state");
-  const sealed = { paper_id: 9, total_return: -0.05, seal: { starting_balance_usdt: "10000", final_equity_usdt: "9500" } };
-  assert.deepEqual(paperEquity(sealed), { starting: 10000, equity: 9500, ret: -0.05, points: [] }, "a sealed run's listing has no readings: its seal's start");
 });
 
-test("a Live position is marked at its venue's mark price, its stop found on the other side and its distance from the mark", () => {
-  const short = { key: "P", symbol: "BTCUSDT", long: false, qty: 0.002, entry: 74652.3, mark: null, pnl: null };
-  const [m] = marked([short], { ETHUSDT: 2000, BTCUSDT: 73652.3 });
+test("a Live position is marked at its venue's mark price, and only a stop on its other side protects it", () => {
+  const at = (marks, order_side = "BUY") => liveSnapshot(run({ marks, orders: [row("OrderAccepted", T, { client_order_id: "S-1", order_side, order_type: "STOP_MARKET", trigger_price: "75880", quantity: "0.002" })] }));
+  const [m] = at({ ETHUSDT: 2000, BTCUSDT: 73652.3 }).held;
   assert.equal(m.mark, 73652.3);
   assert.ok(Math.abs(m.pnl - 2) < 1e-9, "a short gains as the price falls");
-  assert.deepEqual(marked([short], undefined).map((h) => [h.mark, h.pnl]), [[null, null]], "no mark, no estimate");
-  const stop = { key: "S", symbol: "BTCUSDT", buy: true, qty: 0.002, type: "stop market", trigger: 75880, price: null, reduceOnly: true };
-  assert.equal(protects({ ...stop, buy: false }, [short]), false, "a sell stop does not protect a short");
-  assert.equal(protects(stop, [short]), true);
-  assert.ok(Math.abs(away(75880, 73652.3) - 0.030245) < 1e-5);
+  assert.deepEqual(at(undefined).held.map((h) => [h.mark, h.pnl]), [[null, null]], "no mark, no estimate");
+  assert.deepEqual([at().stops.length, at(undefined, "SELL").stops.length], [1, 0], "a sell stop does not protect a short");
 });
 
 test("a Live run's snapshot gives each position the stop protecting it and keeps entries apart from stops", () => {
   const open = run({ orders: [...run().orders, row("OrderAccepted", T + 5000, { client_order_id: "E-3", order_side: "SELL", order_type: "LIMIT", price: "80000", quantity: "0.002" })] });
   const s = liveSnapshot({ ...open, marks: { BTCUSDT: 73652.3 } });
   assert.deepEqual(s.held.map((h) => [h.symbol, h.stops, h.mark]), [["BTCUSDT", [75880], 73652.3]]);
-  assert.deepEqual([s.stops.map((o) => o.key), s.entries.map((o) => o.key), s.fills], [["S-1"], ["E-3"], 1]);
-  assert.equal(s.money.stopsAt, 85, "the brake is the run's number, not a figure read back from its facts");
+  assert.deepEqual([s.stops.map((o) => o.key), s.entries.map((o) => o.key)], [["S-1"], ["E-3"]]);
 });
 
 test("a position protected by two working stops keeps both triggers, nearest the mark first", () => {

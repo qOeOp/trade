@@ -29,7 +29,7 @@ async function page(server, disk = new Map()) {
     return new Response(JSON.stringify(status === 200 ? answer : wrapped), { status });
   };
   const graph = loader({ stubs: {
-    "state/phone": { phoneNow: () => false, openRun() {} }, "state/shell": { showRunsPage() {} },
+    "state/shell": { showRunsPage() {} },
     "state/stage": { chooseRun: (r) => stages.push(r), pickWanted: (runs, listed) => { links.push([null, "box", "gone"].map(listed)); return false; } },
   } });
   const paper = await graph.namespace("state/paper.ts"), fleet = await graph.namespace("state/machines.ts");

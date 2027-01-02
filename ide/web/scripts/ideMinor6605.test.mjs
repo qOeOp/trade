@@ -1,47 +1,12 @@
-// #6605, the IDE's items: a paper run's fall from its peak and an unknown equity on the phone, the repository a first
-// start takes, the versions the release host's palette offers, and a sector tile's foot.
+// #6605, the IDE's items: the repository a first start takes, a sector tile's foot, and the notices' own row.
 import assert from "node:assert/strict";
-import * as React from "react";
 import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { find, hooks, runServices, walk } from "./harness.mjs";
+import { find, hooks, walk } from "./harness.mjs";
 import { loader } from "./load.mjs";
 
 const none = () => null, flat = (html) => html.split(/<[^>]+>/).join("");
-
-async function phonePage(stream) {
-  let facts;
-  const run = { paper_id: 1, symbols: ["BTCUSDT"], state: "running", candidate: null, config: {}, seal: null,
-    readings: { starting_balance_usdt: "10000", final_equity_usdt: "9900", total_return: -0.01, max_drawdown: 0.1, started_ns: 0, outline: [[0, 10000], [2e9, 9900]] } };
-  const { namespace } = loader({ stubs: {
-    "state/paper": { useListingAt: () => ({ runs: [run] }), usePaperService: () => "present", ...runServices(() => "present") },
-    "state/machines": { machines: null, awayText: none }, "state/atom": { useAtom: none }, "state/researchLines": { useResearchLines: () => ({ lines: [] }) },
-    "state/timeZone": { useTimeZone: () => "UTC" }, "state/paperStream": { follow() {}, useStream: () => stream }, "state/phone": { closeRun() {}, usePhone: () => true },
-    "ui/hooks/useNow": { useNow: () => 3000 }, "shell/phone/PhoneTop": { PhoneTop: none }, "icons/Icon": { Icon: none },
-    "ui/PhoneBar": { PhonePage: ({ children }) => createElement("div", null, children) }, "widgets/runs/RunTile": { health: () => ({ text: "", tone: "pass" }) },
-    "widgets/detail/ReadingsBoard": { Board: ({ f }) => { facts = f; return null; } }, "widgets/phone/EquityLine": { EquityLine: none },
-    "shell/phone/RunCards": { clock: () => "", keep: (t) => t, since: () => "", Version: none },
-  } });
-  const { PaperPage } = await namespace("shell/phone/PaperPage.tsx");
-  renderToStaticMarkup(createElement(PaperPage, { id: "1" }));
-  return facts.account;
-}
-
-test("the phone measures the fall from the peak on the run's whole path, not on its outline", async () => {
-  const stream = { key: "1", lines: [], readings: { equity: [[0, 10000], [1e9, 11000], [2e9, 9900]] }, seal: null, loaded: true };
-  assert.ok(Math.abs((await phonePage(stream)).dd - 0.1) < 1e-9);
-  const unread = await phonePage({ ...stream, readings: null, loaded: false });
-  assert.deepEqual([unread.dd, unread.stale], [null, true], "being read, not a figure from the outline");
-});
-
-test("an unknown amount has no unit", async () => {
-  const { namespace } = loader({ stubs: { "icons/Icon": { Icon: none } } });
-  const { Amount } = await namespace("ui/PhoneParts.tsx"), { MISSING } = await namespace("lib/format.ts");
-  const shown = (value) => flat(renderToStaticMarkup(createElement(Amount, { value })));
-  assert.equal(shown(null), MISSING);
-  assert.equal(shown(9986.91), "9,986.91USDT");
-});
 
 test("a first start takes the repositories the service takes (ledger/first_run.py origin_of)", async () => {
   const { namespace } = loader({ stubs: {} });
@@ -51,7 +16,7 @@ test("a first start takes the repositories the service takes (ledger/first_run.p
 });
 
 test("a sector tile's foot shows only what fits whole", async () => {
-  const { namespace } = loader({ stubs: { "icons/Icon": { Icon: none }, "state/phone": { usePhone: () => false } } });
+  const { namespace } = loader({ stubs: { "icons/Icon": { Icon: none } } });
   const { HeatTile } = await namespace("ui/HeatTile.tsx");
   const data = { kind: "sector", name: "Layer 1", coins: [], cap: 1.234e12, value: 1, median: -0.0123, up: 112, down: 134 };
   let longest = 0;
@@ -80,19 +45,13 @@ test("a first start whose request is refused does not say that the key was added
   assert.equal(answers.props.keyAdded, false);
 });
 
-test("the desktop's notices take a row of its layout, all of them, so none covers a control; the phone's lie over it", async () => {
-  const names = ["UnresolvedRuns", "MissingVersion", "PaperRefusal"], marks = Object.fromEntries(names.map((n) => [n, () => n]));
-  const page = async (phone) => {
-    const Shell = () => null, { namespace } = loader({ stubs: {
-      "radix-ui": { Tooltip: { Provider: none } }, "widgets/FirstRun": { FirstRun: none }, "model/view": { NO_VIEW: {}, ViewProvider: none },
-      "state/atom": { useAtom: none }, "state/firstRun": { firstRun: {} }, "state/phone": { usePhone: () => phone }, "shell/phone/PhoneShell": { PhoneShell: none },
-      "shell/Shell": { Shell }, "widgets/MissingVersion": marks, "widgets/paper/PaperRefusal": marks,
-      "widgets/live/LiveDialogs": { LiveDialogs: none }, "widgets/ledger/LedgerPages": { LedgerPages: none }, "widgets/live/UnresolvedRuns": marks } });
-    const tree = (await namespace("App.tsx")).App({ view: null });
-    return { over: walk(tree).find((el) => /\bfixed\b/.test(el.props?.className ?? "")), row: phone ? null : find(tree, Shell).props.notices };
-  };
-  const shown = (node) => walk(node).map((el) => names.find((n) => marks[n] === el.type)).filter(Boolean);
-  const desktop = await page(false);
-  assert.deepEqual([desktop.over, shown(desktop.row)], [undefined, names]);
-  assert.deepEqual(shown((await page(true)).over), ["PaperRefusal"]);
+test("the page's notices take a row of its layout, all of them, so none covers a control", async () => {
+  const names = ["UnresolvedRuns", "MissingVersion", "PaperRefusal"], marks = Object.fromEntries(names.map((n) => [n, () => n])), Shell = () => null;
+  const { namespace } = loader({ stubs: {
+    "radix-ui": { Tooltip: { Provider: none } }, "widgets/FirstRun": { FirstRun: none }, "model/view": { NO_VIEW: {}, ViewProvider: none },
+    "state/atom": { useAtom: none }, "state/firstRun": { firstRun: {} }, "shell/Shell": { Shell }, "widgets/MissingVersion": marks, "widgets/paper/PaperRefusal": marks,
+    "widgets/live/LiveDialogs": { LiveDialogs: none }, "widgets/ledger/LedgerPages": { LedgerPages: none }, "widgets/live/UnresolvedRuns": marks } });
+  const tree = (await namespace("App.tsx")).App({ view: null });
+  assert.equal(walk(tree).find((el) => /\bfixed\b/.test(el.props?.className ?? "")), undefined);
+  assert.deepEqual(walk(find(tree, Shell).props.notices).map((el) => names.find((n) => marks[n] === el.type)).filter(Boolean), names);
 });

@@ -1635,7 +1635,6 @@ class StreamTests(unittest.TestCase):
         live = listed["runs"][0]["readings"]
         self.assertNotIn("equity", live)
         self.assertEqual(live["fills"], 1)
-        self.assertEqual(len(live["outline"]), 3)
         self.assertIsNone(live["held"], "no state.json yet")
         self.assertEqual(len(self.daemon.runs()["runs"][0]["readings"]["equity"]), 3, "the stream still reads it")
 
@@ -1649,12 +1648,6 @@ class StreamTests(unittest.TestCase):
         (self.out / "state.json").write_text(json.dumps(held), encoding="utf-8")
         _, listed = request(self.port, "GET", "/api/paper/runs")
         self.assertEqual(listed["runs"][0]["readings"]["held"], held)
-
-    def test_an_outline_keeps_the_ends_and_at_most_its_points(self):
-        path = [[minute, float(minute)] for minute in range(1000)]
-        found = serve.outline(path)
-        self.assertEqual((len(found), found[0], found[-1]), (serve.OUTLINE, path[0], path[-1]))
-        self.assertEqual(serve.outline(path[:5]), path[:5])
 
     def test_the_strategys_exceptions_stream_while_it_runs_and_from_the_seal(self):
         write(self.out / "events.jsonl", journal())

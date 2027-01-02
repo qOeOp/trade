@@ -1,4 +1,4 @@
-// The page's polls. A hidden page (a tab in the background, a locked phone) reads nothing and reads at once on
+// The page's polls. A hidden page (a tab in the background) reads nothing and reads at once on
 // showing again when a read came due.
 import { pageFetch } from "./transport";
 

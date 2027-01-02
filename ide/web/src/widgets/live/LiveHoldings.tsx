@@ -6,7 +6,7 @@ import type { LiveRun } from "../../model/liveTrading";
 import { liveSnapshot } from "../../model/runSnapshot";
 import { pnlClass, textClass } from "../../theme/roles";
 
-const NOTE = "As the run's native events last say (the phone's run page reads the same). P&L is estimated at the "
+const NOTE = "As the run's native events last say. P&L is estimated at the "
   + "overview's Binance price. Binance is the account of record.";
 
 /** What a live run holds and its working orders, one readout line each, as the identity line above them: each

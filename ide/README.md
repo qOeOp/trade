@@ -21,7 +21,7 @@ checks of each request.
   several open the page lists them. An explicit `at` always reads exactly that snapshot.
 - **Following the head.** While a page without `at` is open the head is read every 5 s. When it moves, the page replaces its view in place and keeps
   the selected version. A failed refresh is told over the view the page holds, and the status bar names the update's target
-  apart from the snapshot shown. A hidden page closes its stream and stops its polls. A phone draws no graph and reads neither.
+  apart from the snapshot shown. A hidden page closes its stream and stops its polls.
 - **The Research line menu** lists every line, closed ones too (`/api/lines`), and the open line's gates before the next
   registration (`/api/state`). Switching changes `?line=`; it writes no selection to the ledger. A failure of `/api/lines` does
   not block a valid graph.

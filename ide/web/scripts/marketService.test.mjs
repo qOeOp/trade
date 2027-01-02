@@ -7,14 +7,14 @@ const atom = (value) => { const ls = new Set(); return { get: () => value, set: 
 
 /** state/market.ts with the page's requests answered by `answer(path)` (a Response, or a throw for no answer). */
 async function market(answer) {
-  const poller = { next: null };
+  const poller = { next: null }, shell = atom({ page: "runs" });
   const graph = loader({ sources: ["state/market", "lib/presence"], packages: [], stubs: {
     "lib/shared": { shared: (_, next) => next }, "lib/transport": { pageFetch: async (path) => answer(path) },
     "lib/polled": { polled: (read) => { poller.next = read; const first = read(); return { read: () => first, stop() {} }; } },
-    "state/atom": { atom, useAtom: (a) => a.get() }, "state/shell": { shell: atom({ page: "runs" }) },
+    "state/atom": { atom, useAtom: (a) => a.get() }, "state/shell": { shell },
   } });
   const m = await graph.namespace("state/market.ts");
-  return { m, service: () => m.useOverviewService(), poll: () => poller.next() };
+  return { m, shell, service: () => m.useOverviewService(), poll: () => poller.next() };
 }
 const noAnswer = () => { throw new TypeError("Failed to fetch"); };
 
@@ -46,17 +46,17 @@ test("a Market service seen before is offline once the page's own server stops a
   assert.equal(service(), "offline");
 });
 
-test("the phone opening while the first health read is out reads the snapshot at once, not a poll later (#4850)", async () => {
+test("the Market page opening while the first health read is out reads the snapshot at once, not a poll later (#4850)", async () => {
   let release, asked = [];
   const out = new Promise((r) => { release = r; });
-  const { m } = await market(async (path) => {
+  const { m, shell } = await market(async (path) => {
     asked.push(path);
     if (path === "/api/overview/health") await out;
     return new Response(path === "/api/overview/snapshot" ? JSON.stringify({ coins: [], global: {}, sources: {} }) : "{}", { status: 200 });
   });
   const detecting = m.detectOverview();
   await Promise.resolve();
-  m.marketTabShown.set(true);
+  shell.set({ page: "market" });
   release();
   await detecting;
   assert.ok(asked.includes("/api/overview/snapshot"), asked.join(", "));

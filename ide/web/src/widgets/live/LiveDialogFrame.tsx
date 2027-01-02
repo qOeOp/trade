@@ -4,7 +4,7 @@ import { FormButton } from "../../ui/Field";
 import { SCRIM } from "../../ui/primitives";
 
 /** One scroll body, opening with the Live service's `notice` when it has one; the same dialog becomes a
- *  full-screen form on a phone. */
+ *  full-screen form in a narrow window. */
 export function LiveDialogFrame({ open, close, title, description, notice, children, footer, narrow = false }: {
   open: boolean; close: () => void; title: string; description: string; notice?: string | null; children: ReactNode; footer: ReactNode; narrow?: boolean;
 }) {

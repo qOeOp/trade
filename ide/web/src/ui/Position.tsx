@@ -1,4 +1,4 @@
-// A held position's parts the phone's pages and the desktop's Paper and Live widgets share: its side in its colour
+// A held position's parts the Paper and Live widgets share: its side in its colour
 // and its one-line row.
 import { fixed, signed, MISSING } from "../lib/format";
 import { pnlClass } from "../theme/roles";

@@ -15,7 +15,6 @@ const button = ({ children }) => createElement("button", null, children);
 const action = (name) => ({ run, candidate }) => createElement("button", { "data-action": name, "data-run": run?.paper_id, "data-candidate": candidate }, name);
 const fixtures = {
   "model/view": { useWidget: () => null },
-  "state/phone": { desktopLayout: { set: empty }, useNarrow: () => false },
   "state/shell": { paletteOpen: { set: empty }, useOnMarketPage: () => false, useOnRunsPage: () => runsPage },
   "ui/SearchTrigger": { SearchTrigger: empty },
   "icons/Icon": { Icon: () => createElement("svg") },

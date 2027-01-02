@@ -49,12 +49,6 @@ export type ResearchLine = {
   name: string; start: string; dev_start: string; dev_end: string; closed: boolean; candidates: string[]; summary?: string | null;
 };
 
-/** A line's versions in the order a phone's Run paper offers them: its recommended one first, then the newest first. */
-export const offered = (line: ResearchLine, recommended: string | null | undefined) => {
-  const newest = [...line.candidates].reverse();
-  return recommended && newest.includes(recommended) ? [recommended, ...newest.filter((c) => c !== recommended)] : newest;
-};
-
 /** The line whose graph draws `version`: the newest open one, else the newest. */
 export function lineOf(lines: readonly ResearchLine[], version: string): ResearchLine | null {
   const holding = lines.filter((l) => l.candidates.includes(version));

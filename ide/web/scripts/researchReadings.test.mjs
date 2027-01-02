@@ -297,7 +297,7 @@ test("backtest market_exposure and period slices parse and render Alpha vs Beta 
     "|Periods and regimes|by market state and date|", "what the report does not give takes no heading and no row");
 });
 
-test("the readings' head moves the line index there, which is how a phone (no graph stream) keeps it current", async () => {
+test("the readings' head moves the line index there, so a line is listed as soon as its reading is", async () => {
   const { createContext } = await import("node:vm");
   for (const [search, wanted] of [["", ["h2"]], ["?at=old", []]]) {
     const read = [];
@@ -321,10 +321,10 @@ test("the readings poll stops only when its last follower leaves (#4985)", async
     "state/atom": { atom: (value) => ({ get: () => value, set: (next) => { value = next; } }), useAtom: empty },
     "state/researchLines": { readResearchLines: () => Promise.resolve() },
   } }).namespace("state/researchReadings.ts");
-  followReadings(true);   // the phone's shell
-  followReadings(true);   // its Run paper sheet opens
-  followReadings(false);  // and closes
-  assert.deepEqual(calls, ["start", "read"], "the shell still follows");
+  followReadings(true);
+  followReadings(true);
+  followReadings(false);
+  assert.deepEqual(calls, ["start", "read"], "one still follows");
   followReadings(false);
   followReadings(false);  // a stray stop never goes below none
   followReadings(true);

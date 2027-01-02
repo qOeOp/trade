@@ -177,7 +177,7 @@ export function EquityChart({ line, remembers, replay = null, closes = [], held 
   const onKey = (e: KeyboardEvent) => { if (stretchKey(e.key, placed, shown, fit, whole)) e.preventDefault(); };
   return (
     <div className="flex h-full min-h-0 w-full flex-col gap-3 pb-1">
-      {/* On a phone's width under the chart, so the chart opens the page and a finger on it leaves its readout in view. */}
+      {/* On a narrow window under the chart, so the chart opens the page and a finger on it leaves its readout in view. */}
       <div className="@max-md/page:order-last"><EquityLegend name={placed.length === 1 ? placed[0]!.label : null} point={p} stretch={p ? placed[p.stretch ?? -1] ?? null : null} named={named === null ? null : placed[named] ?? null} minutes={minutes} offline={off}
                     reading={p ? readings.get(p.minute ?? p.time) ?? null : null} hold={holdable ? hold : null} onHold={() => holdShown.set({ ...holds, [kind]: !hold })}
                     basket={basketable ? basket : null} onBasket={() => basketShown.set(!basket)} basketNote={basketNote} holdNote={holdNote}

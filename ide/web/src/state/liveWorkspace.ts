@@ -3,7 +3,6 @@ import { atom, useAtom } from "./atom";
 import type { LiveEnvironment } from "../model/liveTrading";
 import { liveAt, type LivePlace } from "../model/livePlaces";
 import { liveMachine, liveTrading, useLiveTrading } from "./liveTrading";
-import { phoneTab } from "./phone";
 import { showRunsPage } from "./shell";
 import { selection } from "./selection";
 import { chooseLiveRun, chooseStage } from "./stage";
@@ -41,7 +40,6 @@ export function showLiveRun(runId: string): void {
   const run = liveTrading.get().view.runs.find((item) => item.id === runId);
   chooseLiveRun(runId, run?.candidate ?? null);
   showRunsPage();
-  phoneTab.set("runs");
 }
 
 /** Runs → Live with the launch page in its canvas, over the version's own runs, keeping a draft begun on this

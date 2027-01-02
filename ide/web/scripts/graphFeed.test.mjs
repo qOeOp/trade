@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { createContext } from "node:vm";
 import { namespace } from "./load.mjs";
 
-async function page(stored = null, views = [], { search = "?line=line-a", lines = [], phone = null } = {}) {
+async function page(stored = null, views = [], { search = "?line=line-a", lines = [] } = {}) {
   const read = [], requests = [], shown = [], notices = [], nexts = [], offered = [], updates = [], timers = [], urls = [], kept = [], forgotten = [], later = [];
   let events, streams = 0, visibility;
   const document = { hidden: false, addEventListener: (type, listener) => { assert.equal(type, "visibilitychange"); visibility = listener; } };
@@ -17,7 +17,6 @@ async function page(stored = null, views = [], { search = "?line=line-a", lines 
   });
   const feed = await namespace("graphFeed.ts", { context, sources: ["lib/lines", "lib/transport"], packages: [], stubs: {
     "state/researchLines": { readResearchLines: (at) => { read.push(at); return Promise.resolve(); }, researchLines: { get: () => ({ lines }) } },
-    "state/phone": { phoneNow: () => phone?.now ?? false, onPhoneChange: (listener) => { phone.changed = listener; return () => { phone.changed = null; }; } },
     "lib/storage": {
       keep: (kind, key, value) => { kept.push([kind, key, value.scope.ledger_commit, value.scope.drawn_commit]); return Promise.resolve(); },
       readKept: () => Promise.resolve(stored),
@@ -25,7 +24,7 @@ async function page(stored = null, views = [], { search = "?line=line-a", lines 
     },
     "state/update": { update: { set: (value) => updates.push(value) } },
   } });
-  (phone ? feed.followGraph : feed.follow)((view) => { shown.push(view?.scope.ledger_commit ?? null); views.push(view); }, (text, busy, choices, next) => { notices.push(text); nexts.push(next); offered.push(choices); });
+  feed.follow((view) => { shown.push(view?.scope.ledger_commit ?? null); views.push(view); }, (text, busy, choices, next) => { notices.push(text); nexts.push(next); offered.push(choices); });
   const flush = async () => {
     for (let i = 0; i < 12; i++) {
       await Promise.resolve();
@@ -110,18 +109,6 @@ test("a failed refresh keeps the displayed snapshot", async () => {
   p.event({ state: "error", ledger_commit: "b", available_commit: "a", error: { code: "LEDGER_UNAVAILABLE" } });
   assert.equal(p.updates.at(-1).stage, "failed");
   assert.deepEqual(p.shown, ["a"]);
-});
-
-test("a phone holds no graph stream and reads no graph until it draws the desktop", async () => {
-  const phone = { now: true };
-  const p = await page(null, [], { phone });
-  assert.deepEqual([p.requests.length, p.urls.length, p.read], [0, 0, [null]], "the line index only");
-  phone.now = false;
-  phone.changed();
-  await p.flush();
-  assert.equal(p.requests[0].url, "/api/view?line=line-a");
-  assert.equal(p.urls.length, 1, "the desktop follows the graph");
-  assert.equal(phone.changed, null, "once");
 });
 
 test("a refusal before any view brings the product's next actions", async () => {

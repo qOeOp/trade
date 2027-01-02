@@ -7,7 +7,6 @@ import { readMachine, useMachines } from "../../state/machines";
 import { RunOn, useRunOn } from "../machines/RunOn";
 import { paperHeld, paperUnknown } from "../../model/runSnapshot";
 import { useAtom } from "../../state/atom";
-import { phoneNow } from "../../state/phone";
 import { deleteDialog, refusal, startDialog, startPaper, stopDialog, useLifecycleBusy, usePaperRuns, useStarting } from "../../state/paper";
 import { deletePaper, stopPaper } from "../../state/paperRunActions";
 import { Contracts } from "../../ui/Contracts";
@@ -19,8 +18,7 @@ import { HeldLine } from "../../ui/Position";
 
 /** "Run paper", asked before every new start: the contracts (the last research replay's to start with) or
  *  the whole universe, to start with when that replay ran on it, both chosen in the contracts' panel; execution is bars and the account the replay default the controller names, so neither is a choice.
- *  A phone focuses nothing as it opens, so its keyboard comes up only for a tap on the contracts. Start waits while
- *  a start could only be refused (machines/RunOn.tsx useRunOn), and a paper refusal is said here, where the modal lets
+ *  Start waits while a start could only be refused (machines/RunOn.tsx useRunOn), and a paper refusal is said here, where the modal lets
  *  it be read, not over the page. */
 function StartDialog({ candidate }: { candidate: string }) {
   // The last research replay's contracts, those chosen here, and whether the run takes the month's universe whole:
@@ -62,7 +60,7 @@ function StartDialog({ candidate }: { candidate: string }) {
     if (started) startDialog.set(null);
   };
   return (
-    <Dialog.Content className={PANEL} onOpenAutoFocus={(e) => { if (phoneNow()) e.preventDefault(); }} onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && ready && !busy) void start(); }}>
+    <Dialog.Content className={PANEL} onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && ready && !busy) void start(); }}>
       <Dialog.Title className="text-ui font-semibold">Run paper</Dialog.Title>
       <Dialog.Description className="font-mono text-fg-muted">{candidate}</Dialog.Description>
       <RunOn candidate={candidate} value={place} onChange={pick} disabled={busy} />

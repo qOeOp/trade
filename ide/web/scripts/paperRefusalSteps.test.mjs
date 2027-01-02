@@ -21,7 +21,7 @@ async function refusedStop(steps) {
   const { namespace } = loader({ stubs: {
     // A server render reads each atom as it stands.
     "state/atom": { atom: (initial) => { let value = initial; return { get: () => value, set: (next) => { value = next; }, subscribe() {} }; }, useAtom: (a) => a.get() },
-    "state/phone": { phoneNow: () => false, openRun() {} }, "state/stage": { chooseRun() {}, pickWanted() {} },
+    "state/stage": { chooseRun() {}, pickWanted() {} },
     "state/shell": { showRunsPage() {} }, "icons/Icon": { Icon: () => null },
   } });
   const paper = await namespace("state/paper.ts"), actions = await namespace("state/paperRunActions.ts");

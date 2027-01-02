@@ -1,0 +1,1 @@
+- Removed — IDE: the phone's pages are gone, with the phone layout that a window narrower than 768 px drew and the `Desktop layout` button. A window of any width draws the one layout; a Live run is stopped there, or on its host with `live-stop` (#6965).

@@ -13,9 +13,8 @@ const CONFIRM_MS = 10_000;
 /** A Confirm stop click this soon after arming is the rest of a double click on Request stop…, not a decision. */
 const SETTLE_MS = 500;
 
-/** What a stop does to a run as its working orders and positions stand now (live/README.md, the STOP path). The
- *  phone's sheet also says where a new run starts; the desktop is where it starts, so it does not. */
-export function StopEffects({ snap: { held, entries, stops, heldUnknown, ordersUnknown, holds, interrupted }, phone = false }: { snap: LiveSnapshot; phone?: boolean }) {
+/** What a stop does to a run as its working orders and positions stand now (live/README.md, the STOP path). */
+export function StopEffects({ snap: { held, entries, stops, heldUnknown, ordersUnknown, holds, interrupted } }: { snap: LiveSnapshot }) {
   // A run that holds after a restart ends without an order, and an interrupted one does not start again (live/README.md, Restarts).
   if (holds || interrupted) return (
     <ul className="list-disc space-y-2 pl-6 text-dense">
@@ -35,7 +34,7 @@ export function StopEffects({ snap: { held, entries, stops, heldUnknown, ordersU
       {heldUnknown && <li>Closes any position it holds at market, one attempt. What it holds now is unknown: check Binance.</li>}
       {held.map((h) => <li key={h.key}>Closes {h.symbol} <Side long={h.long} word={h.long ? "long" : "short"} /> {fixed(h.qty)} at market{h.mark !== null ? ` (now ≈ ${fixed(h.mark)})` : ""}, one attempt.</li>)}
       {stops.map((o) => <li key={o.key}>Keeps the protective stop at {fixed(o.trigger)} until the position is flat.</li>)}
-      <li>The run ends once Binance shows the account flat. It cannot be resumed{phone ? "; a new run starts from the desktop" : ""}.
+      <li>The run ends once Binance shows the account flat. It cannot be resumed.
         If the close is refused, the run is left unresolved and Telegram tells you.</li>
     </ul>
   );

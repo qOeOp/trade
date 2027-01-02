@@ -17,17 +17,6 @@ test("pnlClass rounds to the digits given, and leaves a figure unrounded below z
   assert.equal(pnlClass(-0.001, -1), "text-pnl-down", "no rounding, no RangeError");
 });
 
-test("the phone's change capsule: an amount or ratio that reads as zero is untinted", async () => {
-  const { Change } = await namespace("ui/PhoneParts.tsx", { stubs: { "icons/Icon": { Icon: () => null } } });
-  const capsule = (props) => html(createElement(Change, props));
-  for (const props of [{ amount: -0.001 }, { ratio: -0.0000001 }, { amount: 0.001, ratio: 0.00000004 }]) {
-    const out = capsule(props);
-    assert.match(out, /text-fg-muted/, JSON.stringify(props)); assert.doesNotMatch(out, /background/, JSON.stringify(props));
-  }
-  assert.match(capsule({ amount: -0.01 }), /text-pnl-down/);
-  assert.match(capsule({ amount: -0.25, ratio: -0.000025 }), /text-pnl-down/, "the amount, printed first, decides: −0.25 · 0.00% is a loss");
-});
-
 test("the profit and loss card's return reads 0.00% with no arrow or colour", async () => {
   const { PnlBridge } = await namespace("widgets/analytics/Bridge.tsx");
   const card = (ret, net) => html(createElement(PnlBridge, { a: { starting: 10000, equity: 10000 + net, net, ret, gross: 0, fees: 0, funding: 0, open: 0, drawdown: null, maxDrawdown: null, path: [] },

@@ -56,7 +56,7 @@
 - [IDE 设计语言：间距、尺寸与对齐](ide-design-language.zh.md)
 - [首次启动页](ide-first-run.zh.md)
 - [市场页：全币圈热力图与板块、币种下钻](ide-market-overview.zh.md)
-- [手机端：只留关键数字和一个紧急操作（已实施）](ide-phone-scope-20261111.zh.md)
+- [手机端：只留关键数字和一个紧急操作（已撤掉）](ide-phone-scope-20261111.zh.md)
 - [ide/README.md 移出的设计理由](ide-readme-rationale-20261214.zh.md)
 - [IDE 直接读 compose 里的 ledger 服务（2026-10-30）](ide-reads-ledger-service.zh.md)
 - [IDE 拒绝的下一步在分发安装上的措辞(#5885)](ide-refusal-steps-20261221.zh.md)

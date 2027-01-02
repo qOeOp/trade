@@ -71,7 +71,7 @@ const freeSpace = (v) => (v.startsWith("(--") && TOKENS.includes(`${v.slice(1, -
   || (/^\[.*env\(safe-area-inset-\w+\).*\]$/.test(v) && [...v.matchAll(/([\d.]+)(px|rem)/g)].every(([, n, u]) => PX_STEPS.includes(pxOf(n, u))));
 // Comments say what classes do; only code is checked. Blanked in place, so line numbers hold.
 const uncommented = (t) => t.replace(/\/\*[\s\S]*?\*\/|(?<![:"'`\w])\/\/[^\n]*/g, (c) => c.replace(/[^\n]/g, " "));
-// Breakpoints switch layout only: sizes for a thumb come from :root[data-phone], never the viewport width.
+// Breakpoints switch layout only: sizes are theme/tokens.css's, never the viewport width's.
 const SIZED_BY_VIEWPORT = /(?<![\w-])(?:[\w-]+:)*(?:max-)?(?:sm|md|lg|xl|2xl|min-\[[^\]]+\]|max-\[[^\]]+\]):(?:[\w-]+:)*-?(?:(?:h|min-h|size)-(?:[\d.]+|\(|\[)|(?:p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|gap|gap-x|gap-y|space-x|space-y)-|text-(?:value|h1|h2|ui|dense|small|badge)\b)/;
 // A control's height is the control's own (20, 24, 28 or 32px): a caller never stretches it. Every string in
 // the opening tag is read, so a class built in a ternary or a helper call counts too.
@@ -85,7 +85,7 @@ for (const f of code) {
   // tokens.css drops Tailwind's own colours, so a class of a name it does not declare paints nothing (#7074).
   for (const m of text.matchAll(/(?<![\w-])bg-([a-z][\w-]*)/g)) if (!NO_COLOUR.test(m[1]) && !TOKENS.includes(`--color-${m[1]}:`)) fail(f, `bg-${m[1]} names no colour of theme/tokens.css`, lineOf(text, m.index));
   text.split("\n").forEach((l, i) => {
-    if (SIZED_BY_VIEWPORT.test(l)) fail(f, "a viewport breakpoint sizing a control, text or spacing (use :root[data-phone] tokens)", i + 1);
+    if (SIZED_BY_VIEWPORT.test(l)) fail(f, "a viewport breakpoint sizing a control, text or spacing (use the size tokens)", i + 1);
     if (/\[&_(button|input|select)\]:(min-h|h|size)-/.test(l)) fail(f, "a descendant selector stretching controls", i + 1);
     // --primary is a fill under white text (3.05:1 on the dark popup as text); a text action takes --link (#4849).
     if (/(?<![\w-])text-(?:primary(?:-hover|-pressed)?(?![\w-])|\(--primary(?:-hover|-pressed)?\))/.test(l)) fail(f, "text-primary (a fill, under 4.5:1 as text; use text-link)", i + 1);

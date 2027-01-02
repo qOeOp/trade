@@ -431,7 +431,6 @@ test("the launch page has one scroll, and the check and start controls stand out
 async function page(state) {
   const { react, render } = hooks();
   const exports = await namespace("widgets/live/LiveLaunch.tsx", { stubs: {
-    "state/phone": { usePhone: () => false },
     react, "icons/Icon": { Icon: () => null }, "ui/IconButton": { IconButton: () => null },
     "widgets/live/LiveNoReply": { LiveNoReply: () => null },
     "state/paper": { usePaperRuns: () => null, useListingAt: () => null, activeRun: () => undefined, startPaper() {}, usePaperService: () => "absent", useStarting: () => false, useStartBlocked: () => null },

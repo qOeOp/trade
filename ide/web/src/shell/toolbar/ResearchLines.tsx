@@ -23,7 +23,7 @@ function Value({ value, name }: { value: number | null; name: string }) {
   return <span className={NUMBER} title={`${name} ${pct(value)}`}>{pct(value)}</span>;
 }
 
-/** The recommendation's cells: version, annual return, max drawdown; the wording of the phone's Research tab. */
+/** The recommendation's cells: version, annual return, max drawdown. */
 function Recommendation({ r, reading, closed }: { r: LineReading | null | undefined; reading: boolean; closed: boolean }) {
   if (r === undefined) {
     const cell = reading ? <Skeleton /> : <Missing />;

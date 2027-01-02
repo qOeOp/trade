@@ -38,9 +38,6 @@ export type HeldAlert = { word: string; tone: "fail" | "misses"; body: string; g
 export const heldGap = (alert: HeldAlert | null | undefined, symbol: string, long: boolean): HeldGap | null =>
   alert?.gaps.find((g) => g.symbol.toUpperCase() === symbol.toUpperCase() && g.side.toUpperCase() === (long ? "LONG" : "SHORT")) ?? null;
 
-/** A position's line when the check found it short of stops: the sizes compared at Binance. */
-export const heldGapLine = (g: HeldGap) => `No stop at Binance · position ${g.position}, stops ${g.stops}`;
-
 /** The gap as one short phrase: BTCUSDT LONG 0.002 · stops 0. */
 export const heldGapText = (g: HeldGap) => `${g.symbol} ${g.side} ${g.position} · stops ${g.stops}`;
 

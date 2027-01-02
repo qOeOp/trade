@@ -71,7 +71,7 @@ running, cut short and at a limit.
   draw the first page with status 200, so check which page was drawn; judge at realistic density.
 - **usability** [any]: keyboard, contrast, narrow screens, and a reader without context deciding
   from what is shown.
-- **journey** [desktop phone]: on its own server as in **pages**, each task the user's words or `docs/plans/`
+- **journey** [desktop]: on its own server as in **pages**, each task the user's words or `docs/plans/`
   name, walked from where the user arrives as a tree of steps: clicks and waits to what decides it (a number
   or an action); the page's gates against every refusal the server applies; whether what decides it is the most
   prominent thing on its page; what the task draws twice (unless a `docs/plans/` decision keeps it) or never uses. A shorter path over data the product already has is a finding. A stand-in

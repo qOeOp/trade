@@ -11,7 +11,6 @@ import { locate, openSource } from "../../state/editors";
 import { isKnown } from "../../state/selection";
 import { activeRun, deleteDialog, deleting, startDialog, startPaper, stopDialog, resuming, useLifecycleBusy, useListingAt, useStartBlocked, useStartClosed, useStarting, useStopping } from "../../state/paper";
 import { resumePaper } from "../../state/paperRunActions";
-import { usePhone } from "../../state/phone";
 import { useAtom } from "../../state/atom";
 import type { DataRole } from "../../theme/roles";
 import { ActionButton } from "../../ui/ActionGroup";
@@ -114,7 +113,6 @@ export function DeleteButton({ run }: { run: PaperRun }) {
  *  hold the version, whose source the page then lacks. */
 export function RunMenu({ run, children }: { run: PaperRun; children: ReactNode }) {
   const id = run.candidate ?? "", halting = useStopping(run), held = useLifecycleBusy("Resume", { run: runKey(run) }) !== null;
-  if (usePhone()) return children;  // a phone reads: starting, stopping and deleting wait for Desktop layout
   return (
     <Menu title={`${id} · ${runName(run)}`} items={<>
       {ACTIVE.has(run.state) && <MenuItem icon="stop" label={halting ? "Stopping…" : "Stop and seal…"} disabled={halting} run={() => stopDialog.set(run)} />}

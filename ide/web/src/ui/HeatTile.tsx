@@ -5,7 +5,6 @@ import { Icon } from "../icons/Icon";
 import { capOf, isChange, valueOf, weighted, type Color, type Node } from "../model/market";
 import type { Coin } from "../../../overview/src/contract";
 import { corners, tileStyle } from "../model/ripple/layout";
-import { usePhone } from "../state/phone";
 import type { Tile } from "../model/ripple/split";
 import { v } from "../theme/roles";
 
@@ -62,35 +61,28 @@ const groupStats = (n: Node, color: Color) => (
  *  group's market cap, median and up and down counts at the foot. A group opens a level, a coin selects. `local`
  *  counts the tile's coins the market directory holds bars of (null: unknown): a held coin's name carries a small
  *  database mark, a group's foot the count. */
-export function HeatTile({ tile, frame, color, hovered, selected, onPick, opens = true, local = null }: {
+export function HeatTile({ tile, frame, color, hovered, selected, onPick, local = null }: {
   tile: Tile<Node>; frame: TileFrame; color: Color; hovered: boolean; selected: boolean; onPick: () => void;
-  /** Whether a group opens its level (a phone's one-level map: no). */
-  opens?: boolean;
   local?: number | null;
 }) {
-  const n = tile.data, { width: w, height: h } = tile, k = step(n.value, color), phone = usePhone();
+  const n = tile.data, { width: w, height: h } = tile, k = step(n.value, color);
   const style0 = tileStyle(w, h, n.name, frame.maxArea, frame.minArea), [ink, badge, edge] = inkRoles(k);
   // "+N more" is a folder, not a coin: its name never outgrows a mid-sized tile's.
   const st = n.kind === "more" ? { ...style0, nameSize: Math.min(style0.nameSize, 17) } : style0;
-  // A phone's tiles are narrow for their names: where a name and its badge do not fit side by side, one over the
-  // other, the name whole; on a tile too low for that the name alone, its colour still the metric. The face is
-  // monospace, so its width is a count of characters.
-  const badgeSize = w < 60 && phone ? 10 : Math.max(11, st.nameSize * 0.62);
-  const crowded = phone && n.name.length * st.nameSize * 0.62 + 16 + 4.7 * badgeSize + 2 * st.pad > w;
-  const stack = crowded && h >= st.nameSize * 1.25 + 4 + badgeSize * 1.4 + 2 * st.pad + 2;
+  const badgeSize = Math.max(11, st.nameSize * 0.62);
   const valueSize = clamp(st.nameSize * 0.55, 10, 13), lineSize = clamp(valueSize, 10.5, 12.5);
   const rows = Math.floor((h - 2 * st.pad - st.nameSize * 1.3 - 44) / 19);
   let mid: ReactNode = null, sub: ReactNode = null, foot: ReactNode = null;
   if (n.kind === "coin") {
     const c = n.coins[0]!;
     if (rows >= 2 && w > 150) mid = coinRows(c, color, rows);
-    if (h > (stack ? 90 : 70) && w > 90) sub = <div className="mt-0.5 truncate">{price(c.price)}{!mid && ` · ${usd(n.cap)}`}{w > 200 && ` · ${c.name}`}</div>;
+    if (h > 70 && w > 90) sub = <div className="mt-0.5 truncate">{price(c.price)}{!mid && ` · ${usd(n.cap)}`}{w > 200 && ` · ${c.name}`}</div>;
   } else {
     if (rows >= 1 && w > 130) {
       const withStats = w > 240 && (rows >= 10 || rows - Math.min(n.coins.length, 8) >= 3);
       mid = <>{leaders(n, color, Math.min(withStats ? rows - 4 : rows, 8), w)}{withStats && groupStats(n, color)}</>;
     }
-    if (w > 90 && h > (stack ? 80 : 60)) {
+    if (w > 90 && h > 60) {
       const cap = usd(n.cap, 1), median = ` · median ${shown(n.median, color, 1)}`, held = local ? ` · ${local} local` : "";
       const counts = ` · ${n.up}↑ ${n.down}↓${isChange(color) ? "" : " 24h"}`;
       // The most of it that fits whole, never cut.
@@ -106,19 +98,17 @@ export function HeatTile({ tile, frame, color, hovered, selected, onPick, opens 
   return (
     <button type="button" aria-label={`${n.name} ${shown(n.value, color)}${local ? n.kind === "coin" ? ", bars held locally" : `, ${local} held locally` : ""}`} onClick={onPick} style={style}
             className={`absolute flex flex-col overflow-hidden border text-left transition-[left,top,width,height] duration-300 ease-out ${ring}`}>
-      <div className={`flex min-w-0 justify-between ${stack ? "flex-col items-start gap-1" : st.vertical ? "flex-col items-start gap-2" : "items-baseline gap-2"}`}>
+      <div className={`flex min-w-0 justify-between ${st.vertical ? "flex-col items-start gap-2" : "items-baseline gap-2"}`}>
         <span className="min-w-0 max-w-full truncate leading-tight" style={{ fontSize: st.nameSize, fontWeight: st.nameWeight }}>
-          {n.name}{n.kind !== "coin" && opens && w > 90 && <span className="ml-1 font-normal opacity-60">›</span>}
+          {n.name}{n.kind !== "coin" && w > 90 && <span className="ml-1 font-normal opacity-60">›</span>}
           {n.kind === "coin" && local === 1 && w > 70 && <Icon name="local-data" size={12} className="ml-[0.3em] size-[0.6em] align-baseline opacity-70" />}
         </span>
         {/* Slim and long (padding in em, so it keeps its shape at every size), raised by a hairline, a lit top
             edge and a short shadow, as vibe-trading's badge is. */}
-        {(!crowded || stack) && (
-          <span className={`ml-auto shrink-0 whitespace-nowrap rounded-control border py-[0.1em] ${w < 60 && phone ? "px-[0.15em]" : "px-[0.5em]"} font-semibold leading-[1.15] tabular-nums shadow-badge`}
-                style={{ background: v(badge), borderColor: v(edge), fontSize: badgeSize }}>
-            {shown(n.value, color, w > 80 ? 2 : 1)}
-          </span>
-        )}
+        <span className={`ml-auto shrink-0 whitespace-nowrap rounded-control border py-[0.1em] px-[0.5em] font-semibold leading-[1.15] tabular-nums shadow-badge`}
+              style={{ background: v(badge), borderColor: v(edge), fontSize: badgeSize }}>
+          {shown(n.value, color, w > 80 ? 2 : 1)}
+        </span>
       </div>
       {sub}
       <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-hidden pt-2 pb-1.5" style={{ fontSize: lineSize }}>{mid}</div>

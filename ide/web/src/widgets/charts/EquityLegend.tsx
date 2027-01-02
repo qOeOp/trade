@@ -49,7 +49,7 @@ function About({ s, minutes }: { s: Placed; minutes: readonly EquityPoint[] }) {
  *  no contract's closes), and so does a backtest's basket (`basket`, null without its returns; `basketNote` what it is);
  *  one that is not to be had keeps its name, off, with why (`holdNote`, `basketNote`). One line on a wide page, so the pointer never moves the chart below: a value that
  *  does not fit is left out whole, the least needed first (each its `data-rank`, useOmitByRank), never cut;
- *  on a phone's width the row wraps instead. `aside` (what is not drawn, how fresh the data is) ends the row on the right. */
+ *  in a narrow window the row wraps instead. `aside` (what is not drawn, how fresh the data is) ends the row on the right. */
 export function EquityLegend({ name, point, stretch, named, minutes, offline, reading, hold, onHold, basket = null, onBasket = () => {}, basketNote = null, holdNote = null, starting, replayed, step, many, ret, aside }: {
   name: string | null; point: EquityPoint | null; stretch: Placed | null; named: Placed | null; minutes: readonly EquityPoint[]; offline: Down | null; reading: Reading | null;
   hold: boolean | null; onHold: () => void; basket?: boolean | null; onBasket?: () => void; basketNote?: string | null; holdNote?: string | null; starting: number; replayed: ReadonlyMap<number, number>; step: number; many: boolean; ret: number | undefined;

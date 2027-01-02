@@ -37,9 +37,9 @@ test("coins are named without USDT only where every contract is quoted in it", (
 });
 
 const none = () => null;
-async function component(phone = false) {
+async function component() {
   const { react, render, mount } = hooks(), part = ({ children }) => children ?? null;
-  const exports = await namespace("ui/Contracts.tsx", { stubs: { react: { ...react, useId: () => "about" }, "state/phone": { usePhone: () => phone }, "icons/Icon": { Icon: none }, "ui/Sheet": { Sheet: none },
+  const exports = await namespace("ui/Contracts.tsx", { stubs: { react: { ...react, useId: () => "about" }, "icons/Icon": { Icon: none },
     "radix-ui": { Popover: { Root: part, Trigger: part, Portal: part, Content: part } } } });
   return { Contracts: exports.Contracts, render, mount };
 }
@@ -68,8 +68,6 @@ test("the panel's boxes, Enter, Clear and lists send the changed list", async ()
   const find = () => draw().find((el) => el.type === "input").props;
   find().onChange({ target: { value: "ada" } });
   assert.equal(sent.length, 0, "typing sends nothing");
-  const held = [0, 600].map((scrollTop) => { let stopped = false; draw().find((el) => el.props?.role === "group").props.onTouchStart({ currentTarget: { scrollTop }, stopPropagation: () => { stopped = true; } }); return stopped; });
-  assert.deepEqual(held, [false, true], "a list scrolled down keeps the drag from closing the sheet");
   let bubbled = 1;
   const enter = (more = {}) => draw()[0].props.onKeyDown({ key: "Enter", target: { type: "text" }, nativeEvent: { isComposing: false }, preventDefault() {}, stopPropagation: () => { bubbled = 0; }, ...more });
   enter({ nativeEvent: { isComposing: true } });

@@ -2,7 +2,7 @@
 
 > 2026-12-26 精简；原文：[ide-phone-scope-20261111.zh.md](https://github.com/qOeOp/trade/blob/2a8f7422fa0365cd864108eaab6127e0655e7088/docs/plans/ide-phone-scope-20261111.zh.md)
 
-状态：已实施（`ide/web/src/shell/phone/`）。用户 2026-11-11：「都按推荐的来吧」。
+状态：已撤掉（2027-01-02，#6965；[撤掉远程 Web](remote-execution-removal-20261220.zh.md) E2）：页面只在工作站上打开，窄窗口也画同一套布局。下面是当时的方案。用户 2026-11-11：「都按推荐的来吧」。
 设计稿：[Trade 手机端方案](https://claude.ai/artifact/DqVQMmxrhQU3sLk2urzuDa)（私有，第 3 版）。
 
 ## 用户的话

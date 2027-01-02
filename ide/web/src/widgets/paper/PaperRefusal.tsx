@@ -3,7 +3,7 @@ import { refusal } from "../../state/paper";
 import { NextSteps } from "../../ui/NextSteps";
 import { Notice } from "../../ui/Notice";
 
-/** The last refused paper action over the page, on desktop and phone alike, until it is closed: what was not
+/** The last refused paper action over the page until it is closed: what was not
  *  done, the server's reason, what it says to do next and its code. */
 export function PaperRefusal() {
   const refused = useAtom(refusal);

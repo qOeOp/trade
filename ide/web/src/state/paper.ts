@@ -12,12 +12,11 @@ import { ACTIVE } from "../model/chain";
 import { isStopping as stops, lifecycleBusy, startBlocked as blocked, type InFlight } from "../model/paperLifecycle";
 import { atom, useAtom } from "./atom";
 import { awayText, machineOf, machineRuns, machines, readMachine, useMachines, type Machine } from "./machines";
-import { openRun, phoneNow } from "./phone";
 import { showRunsPage } from "./shell";
 import { chooseRun, pickWanted } from "./stage";
 import { confirmStart, pendingStart, unconfirmedStarts, unsettled, type PendingStart, type Scope } from "../lib/pendingStarts";
 
-const POLL_MS = 3000, PHONE_POLL_MS = 15_000;
+const POLL_MS = 3000;
 // A failure stays longer: a start can fail minutes after its click, when nobody watches the bar.
 const NOTICE_MS = 6000, FAILED_MS = 30_000;
 
@@ -43,7 +42,7 @@ export const stopDialog = atom<PaperRun | null>(null);
 export const deleteDialog = atom<PaperRun | null>(null);
 export const notice = atom<{ text: string; failed: boolean; n: number } | null>(null);
 /** The last refused start, stop, resume or delete, shown over the page until it is closed or another
- *  replaces it: a refusal can come seconds after its click, and the phone has no status bar. */
+ *  replaces it: a refusal can come seconds after its click. */
 export const refusal = atom<{ title: string; code: string; message: string; next: string[] } | null>(null);
 
 export const usePaperService = () => useAtom(paperService);
@@ -74,7 +73,7 @@ function merge(): void {
     running: (own?.running ?? 0) + answering.reduce((n, m) => n + m.paper.value!.running, 0),
     starting: [...own?.starting ?? [], ...(own?.sending ?? []).map((s) => s.candidate), ...answering.flatMap((m) => m.paper.value!.starting)],
   }));
-  if (!phoneNow()) openLinked();
+  openLinked();
 }
 /** Opens the run the address names, once the computer it is on has listed its runs, or did not answer; whether it did. */
 export function openLinked(): boolean {
@@ -150,7 +149,7 @@ async function poll(): Promise<void> {
 
 /** With a daemon behind the page's server, follows it: its runs while it answers, its health while not. */
 export async function detectPaperService(): Promise<void> {
-  await polled(poll, () => paperService.get() === "absent" ? null : phoneNow() ? PHONE_POLL_MS : POLL_MS).read();
+  await polled(poll, () => paperService.get() === "absent" ? null : POLL_MS).read();
 }
 
 type Started = { paper_id: number; symbols: string[] };
@@ -229,7 +228,7 @@ export function useStartClosed(candidate: string): string | null {
 export const refresh = async (place: Place | undefined) => { if (place) await readMachine(place).catch(() => null); else await refreshRuns(); };
 
 /** Starts a run of `candidate` at `place`: with the contracts of its last research replay, or the ones given; the
- *  Runs page then shows it, or on a phone the run's page. */
+ *  Runs page then shows it. */
 export async function startPaper(candidate: string, scope: Scope = {}, place: Place = null): Promise<boolean> {
   const at = placed(place, candidate), where = place ? ` on ${place}` : "", title = `Paper run not started · ${candidate}${where}`;
   if (starting.get().has(at)) return false;
@@ -261,12 +260,9 @@ export async function startPaper(candidate: string, scope: Scope = {}, place: Pl
     say(`Paper start accepted · ${candidate}${where} · ${someOf(run.symbols)} · checking server status`);
     await refresh(place);
     const key = placed(place, run.paper_id);
-    if (phoneNow()) openRun({ kind: "paper", id: key });
-    else {
-      const started = paperRuns.get()?.runs.find((r) => runKey(r) === key);
-      if (started) chooseRun(started);
-      showRunsPage();
-    }
+    const started = paperRuns.get()?.runs.find((r) => runKey(r) === key);
+    if (started) chooseRun(started);
+    showRunsPage();
     return true;
   } catch (error) {
     // Its refusal settles a start sent now. One not sent leaves nothing to look up, except of a start sent before that

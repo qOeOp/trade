@@ -1,41 +1,9 @@
-// #3879: a Market page drawing a held snapshot says it is offline and how old its prices are; before its first read of
-// Live the phone's Runs tab says it is reading, not "Not connected · No Live run", which is what a failed read says.
+// #3879: a Market page drawing a held snapshot says it is offline and how old its prices are.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { loader } from "./load.mjs";
-
-async function home(read, availability) {
-  const view = { runs: [], availability, notify: null };
-  const { namespace } = loader({ stubs: {
-    "state/liveTrading": { useLiveTrading: () => ({ view, actions: {}, read, places: [{ machine: null, view, actions: {}, read }] }) },
-    "state/paper": { usePaperRuns: () => ({ runs: [] }), useListingAt: () => ({ runs: [] }), usePaperService: () => "present" },
-    "state/machines": { useMachines: () => [], awayText: () => "" },
-    "state/phone": { usePhoneRun: () => null },
-    "state/timeZone": { useTimeZone: () => "UTC" },
-    "ui/hooks/useNow": { useNow: () => 0 },
-    "icons/Icon": { Icon: () => null },
-    "shell/phone/RunCards": { clock: () => "", LiveCard: () => null, PaperCard: () => null, UnresolvedNotice: () => null },
-    "shell/phone/RunPaperSheet": { RunPaperSheet: () => null },
-    "shell/phone/PhoneTop": { PhoneTop: () => null },
-    "shell/phone/LivePage": { LivePage: () => null },
-    "shell/phone/PaperPage": { PaperPage: () => null },
-    "ui/PhoneBar": { PhonePage: ({ children }) => createElement("div", null, children) },
-  } });
-  const { RunsTab } = await namespace("shell/phone/RunsTab.tsx");
-  return renderToStaticMarkup(createElement(RunsTab));
-}
-
-test("an unread Live is reading, a failed read is not connected", async () => {
-  const unread = await home(false, "unavailable");
-  assert.match(unread, /Reading/);
-  assert.doesNotMatch(unread, /Not connected|No Live run/);
-  const failed = await home(true, "unavailable");
-  assert.match(failed, /Not connected/);
-  assert.doesNotMatch(failed, /No Live run/, "it may have one");
-  assert.match(await home(true, "ready"), /No Live run/);
-});
 
 // #3885: the desktop launch page says why Live takes no run from the atom's view; before the first read it is reading.
 test("the desktop launch page reads Live before its first read, not that it is not answering", async () => {

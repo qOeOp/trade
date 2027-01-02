@@ -16,7 +16,6 @@ import { detectLiveTrading, liveTrading } from "./state/liveTrading";
 import { liveRunOf } from "./model/liveTrading";
 import { detectPaperService, openLinked } from "./state/paper";
 import { showLiveRun } from "./state/liveWorkspace";
-import { phoneNow } from "./state/phone";
 import { initSelection, missing, selection } from "./state/selection";
 import { choiceOf, choices as runChoices, restoreLiveRun, restoreStage } from "./state/stage";
 import { readMachines } from "./state/machines";
@@ -48,7 +47,7 @@ function show(next: View | null): void {
     else restoreStage("live");
   }
   root.render(<StrictMode><Crashed reset={view}><App view={view} /></Crashed></StrictMode>);
-  if (!phoneNow()) openLinked();
+  openLinked();
 }
 
 // Before a view: what the shell's editor says instead of the graph.
@@ -88,10 +87,9 @@ detectStatus();
 void detectOverview();
 void detectLiveTrading();
 
-// A link to a Live run (a Telegram message's, or a phone's Copy link for the desktop): the desktop opens it once
-// Live lists it; a phone opens its own page (state/phone.ts). Only selection: nothing is sent to Live.
+// An address that names a Live run (?live=): opened once Live lists it. Only selection: nothing is sent to Live.
 const linkedLive = new URLSearchParams(window.location.search).get("live");
-if (linkedLive && !phoneNow()) {
+if (linkedLive) {
   const stop = liveTrading.subscribe(() => {
     const run = liveRunOf(liveTrading.get().view.runs, linkedLive);
     if (!run) return;
