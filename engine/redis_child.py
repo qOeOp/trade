@@ -107,12 +107,16 @@ def start(directory: Path, options: list[str], stdout: IO) -> tuple[subprocess.P
 
 
 def ready(process: subprocess.Popen, port: int) -> bool:
-    """Whether the child answers PING within READY_SECONDS; False once it exited or the time ran out."""
+    """Whether the child answers PING within READY_SECONDS; False once it exited or the time ran out. Another Redis that took the
+    port answers too, while the child is still to find it taken: the answer counts only from the child's own process (#7211)."""
+    own = f"process_id:{process.pid}".encode()
     deadline = time.monotonic() + READY_SECONDS
     while process.poll() is None and time.monotonic() < deadline:
         try:
             if command(port, "PING") == b"PONG":
-                return True
+                info = command(port, "INFO", "server")
+                if isinstance(info, bytes) and own in info.splitlines():
+                    return True
         except OSError:
             pass
         time.sleep(0.02)
