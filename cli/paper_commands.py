@@ -225,7 +225,7 @@ COMMANDS = [
         "under the temporary directory",
         "path, data_source (archive, or rest: preliminary), until (null, or the moment a running run was cut at), summary {run_orders, run_fills, replay_orders, replay_fills, groups, same, differs, run_only, "
         "replay_only, consequences, look_ahead_suspects, trail_unknown, missing_bars, late_bars, late_aggregate_bars, unknown_bars, side_down_bars, published_late_bars, early_bars, differing_bars, "
-        "warmup_differs, terms_differ, equity_max_difference, equity_unexplained_minutes}, replay {status, problems, path}"), PAPER, MARKET, MARKET_DAY, PAPER_ID,
+        "missing_, late_ and differing_ each of metrics, premium_index and index_price, warmup_differs, terms_differ, equity_max_difference, equity_unexplained_minutes}, replay {status, problems, path}"), PAPER, MARKET, MARKET_DAY, PAPER_ID,
          OUTPUT,
          option("--timeout-seconds", type=float, help="stop the replay after this long"),
          option("--preliminary", action="store_true",
@@ -235,8 +235,8 @@ COMMANDS = [
                      "preliminary result (data_source rest) before the day's archive; the comparison on the archive "
                      "is the one that counts"),
          option("--until", help="compare a running run (with --preliminary) on its journal written before this UTC "
-                                "moment, YYYY-MM-DDTHH:MM:SSZ, not later than now; its window ends there (paper serve "
-                                "does this after each UTC day boundary); never for a sealed run"),
+                                "moment, YYYY-MM-DDTHH:MM:SSZ, not later than now; its window ends a minute before the "
+                                "minute of it (paper serve does this after each UTC day boundary); never for a sealed run"),
          option("--remote", help="a remote machine's registration directory (<root>/<name>, paper.machines): "
                                  "--paper-id is a sealed run there, its records read back over SSH and compared "
                                  "here (paper.remote); nothing of it is kept"),

@@ -1,0 +1,1 @@
+- Fixed — `paper compare --help` and `live compare --help` say where a running run's window ends (a minute before the minute of `--until`) and name every summary count they print (#7059).
