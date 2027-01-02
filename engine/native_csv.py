@@ -108,7 +108,8 @@ class Replayed:
             elif self.status not in TERMINAL:  # a fill that comes after the end leaves the rest ended
                 self.status = "PARTIALLY_FILLED"
         elif kind in STATUS_EVENTS:
-            if self.status != "FILLED":  # final: natively an expiry that follows leaves it filled
+            # As the native order: an expiry leaves a filled one filled, and a second submission leaves a request pending.
+            if self.status != "FILLED" and not (self.pending and kind == "OrderSubmitted"):
                 self.status, self.pending = STATUS_EVENTS[kind], None
         else:
             raise EventPayloadInvalid(f"unknown native order event type {kind}")

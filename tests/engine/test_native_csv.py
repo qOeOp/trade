@@ -114,6 +114,7 @@ class ReplayedOrderTests(unittest.TestCase):
         named, late = (trader, strategy, contract, identity), (False, venue, account)
         quantity, price, usdt = model.Quantity.from_str, model.Price.from_str, model.Currency.from_str("USDT")
         make = {
+            "OrderSubmitted": lambda at, _: model.OrderSubmitted(*named, account, UUID4(), at, at),
             "OrderAccepted": lambda at, _: model.OrderAccepted(*named, venue, account, UUID4(), at, at, False),
             "OrderTriggered": lambda at, _: model.OrderTriggered(*named, UUID4(), at, at, *late),
             "OrderPendingUpdate": lambda at, _: model.OrderPendingUpdate(*named, account, UUID4(), at, at, False, venue),
@@ -152,4 +153,4 @@ class ReplayedOrderTests(unittest.TestCase):
                 reached.add((path[-2].split()[0], kind))
         for late_fill in ("OrderCanceled", "OrderExpired", "OrderPendingCancel"):  # the walks reach what they are for
             self.assertIn((late_fill, "OrderFilled"), reached)
-        self.assertIn(("OrderPendingCancel", "OrderPendingCancel"), reached)
+        self.assertLessEqual({("OrderPendingCancel", "OrderPendingCancel"), ("OrderPendingUpdate", "OrderSubmitted")}, reached)
