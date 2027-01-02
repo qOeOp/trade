@@ -1,7 +1,6 @@
 """An entry Binance refuses for a cause of its own, and one the account is too small for, are lost alone, while another contract's
 position keeps its stop; an unknown refusal still ends the run, on the loopback venue (#6933; the owner, 2027-01-02)."""
 
-from decimal import Decimal
 import unittest
 
 from tests.live_loopback.harness import TERMS, Loopback
@@ -43,7 +42,7 @@ class LostAloneTests(unittest.TestCase):
                 self.assertEqual([algo.algo_id for algo in run.venue.open_algos()], [stop.algo_id])
                 self.assertEqual([symbol for symbol in SYMBOLS if run.venue.position(symbol, "LONG")], [SYMBOLS[0]])
                 return row.get("reason")
-            for symbol, (code, detail) in zip(SYMBOLS[1:], REFUSED.items()):
+            for symbol, (code, detail) in zip(SYMBOLS[1:5], REFUSED.items(), strict=True):
                 codes[symbol] = code
                 self.assertIn(str(code), lost(symbol, detail))
             for cause, symbol, detail in (("wallet", SYMBOLS[5], "entry_wallet_low"), ("minimum", SYMBOLS[6], "entry_minimum_too_large")):
