@@ -578,7 +578,8 @@ def _restarts(native, lifecycle):
              **({"finding": True} if index in reported else {}),
              **(_held_verdict(row) if row["event"] in ("held_covered", "held_uncovered") else
                 {"text": UNCONNECTED_TEXT} if row["event"] == "interrupted" and next(
-                    (earlier["event"] for earlier in reversed(native[:index]) if earlier.get("event") in ("connecting", "started", "held")), None) == "connecting" else
+                    ((earlier["event"], earlier.get("mode")) for earlier in reversed(native[:index]) if earlier.get("event") in ("connecting", "started", "held")),
+                    None) == ("connecting", "run") else
                 {"text": HELD_TEXT} if row["event"] == "resuming" and row.get("held") is True and index not in finishing else {})}
             for index, row in enumerate(native) if row.get("event") in RESTART_EVENTS and type(row.get("observed_ns")) is int]
     rows += [{"event": "restart_limited", "observed_ns": str(row["observed_ns"]), "held": None, "retry": False}

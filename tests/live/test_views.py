@@ -430,8 +430,11 @@ class LiveViewTests(LiveViewFixture):
             if verified:
                 self.native(verified, mode="run")
             self.native("interrupted")
+        self.native("connecting", mode="reconcile")
+        self.native("reconciled", mode="reconcile")
+        self.native("interrupted")
         rows = [row for row in views.run_view(self.root, self.run_id)["restarts"] if row["event"] == "interrupted"]
-        self.assertEqual([row.get("text") for row in rows], [views.UNCONNECTED_TEXT, None] * 2)
+        self.assertEqual([row.get("text") for row in rows], [views.UNCONNECTED_TEXT, None] * 2 + [None])
 
     def test_an_interruption_says_whether_its_own_start_reported_a_finding(self):
         for end, found, gated in (("interrupted", 1, 0), ("interrupted", None, None), ("interrupted", 1, 1), ("rewarming", 2, 1),
