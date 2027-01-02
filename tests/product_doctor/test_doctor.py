@@ -763,7 +763,7 @@ class DoctorTests(RepositoryCase):
         # The product's --runtime takes only a registry digest, which an image built here never has: no
         # pull means no runtime, at once, not after an hour's build that cannot yield one.
         digest = f"{doctor.RUNTIME}@sha256:" + "0" * 64
-        workflow = b"on:\n  push:\n    paths:\n      - engine/**\n"
+        workflow = b"on:\n  push:\n    paths:\n      - engine/**\n      # why\n      - '!engine/README.md'\n      - uv.lock  # pins\n"
         for pulled in (True, False):
             calls: list[tuple[str, ...]] = []
 
@@ -775,7 +775,7 @@ class DoctorTests(RepositoryCase):
                     return json.dumps([digest])
                 raise AssertionError(argv)
 
-            with mock.patch.object(doctor, "git", side_effect=[workflow, b"abc\n"]), \
+            with mock.patch.object(doctor, "git", side_effect=[workflow, b"abc\n"]) as git, \
                     mock.patch.object(doctor, "docker", side_effect=docker), self.subTest(pulled=pulled):
                 if pulled:
                     self.assertEqual(doctor.image_of("HEAD"), digest)
@@ -783,6 +783,8 @@ class DoctorTests(RepositoryCase):
                     with self.assertRaisesRegex(SystemExit, "exec-sha-abc"):
                         doctor.image_of("HEAD")
                     self.assertEqual([argv[0] for argv in calls], ["pull"])
+                self.assertEqual(git.call_args.args[-3:], (":(top,glob)engine/**", ":(top,glob,exclude)engine/README.md",
+                                                           ":(top,glob)uv.lock"))
 
     @unittest.skipUnless(shutil.which("docker"), "needs Docker")
     @unittest.skipUnless(BINARY, SKIP)
