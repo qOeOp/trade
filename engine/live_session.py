@@ -149,6 +149,7 @@ class Session:
     closed_at_venue: set[str] = field(default_factory=set)
     unsettled: list[str] = field(default_factory=list)  # the entries still without an end when the stop's time ran out
     submitted: dict[str, list[float]] = field(default_factory=dict)  # SUBMITTED order -> [since, last query]
+    begun: tuple[int, int] | None = None  # T, and when the latest source started after its warm-up (live_bars.first_data)
     marks: dict[str, tuple[float, Any]] = field(default_factory=dict)  # contract -> when its latest mark arrived, its value
     exposed_since: dict[str, float] = field(default_factory=dict)  # contract -> since when the run holds a position on it
     warmup_catalog: Path | None = None  # the run's temporary Catalog of warm-up bars (engine.history)

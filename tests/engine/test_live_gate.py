@@ -1007,6 +1007,84 @@ class GateTests(unittest.TestCase):
         self.assertTrue(live_connection.entries_open(self.session))
         live_bars.bar(self.session, SimpleNamespace(bar_type=BAR, ts_event=4 * minute), SYMBOL)
 
+    def first(self, seconds: int, *minutes: str) -> set[str]:
+        """Why entries on BTC are closed `seconds` after T, with the first minute of `minutes` in the cache."""
+        found = {f"{symbol}-PERP.BINANCE-1-MINUTE-LAST-EXTERNAL": SimpleNamespace(ts_event=119_999_000_000) for symbol in minutes}
+        live_bars.first_data(self.session, SimpleNamespace(bar=lambda kind: found.get(str(kind))), (60 + seconds) * 10**9)
+        return live_connection.reasons(self.session, SYMBOL)
+
+    def awaits(self, *symbols: str) -> None:
+        self.session.cancel_entries = mock.Mock()
+        self.session.connection.awaited, self.session.connection.awaiting = dict.fromkeys(symbols, 0), True
+
+    def test_entries_wait_for_each_contracts_first_mark_price_and_minute(self):
+        self.awaits(SYMBOL, "ETHUSDT")
+        self.assertEqual(self.first(1, SYMBOL, "ETHUSDT"), {"first_data"})  # no source has warmed up
+        self.session.begun = 60 * 10**9, 75 * 10**9
+        self.session.marks = {SYMBOL: (1.0, None)}
+        self.assertEqual(self.first(61, SYMBOL, "ETHUSDT"), {"first_data"})
+        self.session.marks["ETHUSDT"] = (1.0, None)
+        self.assertEqual(self.first(62, SYMBOL), {"first_data"})
+        self.assertTrue(live_connection.holdable(self.session))
+        self.assertEqual(self.first(63, SYMBOL, "ETHUSDT"), set())
+        self.assertEqual(self.first(10_000), set())  # asked once a start
+        self.session.cancel_entries.assert_not_called()
+
+    def test_the_minute_that_closed_at_T_is_not_the_first(self):
+        self.awaits(SYMBOL)
+        self.session.begun, self.session.marks = (120 * 10**9, 120 * 10**9), {SYMBOL: (1.0, None)}
+        self.assertEqual(self.first(61, SYMBOL), {"first_data"})
+
+    def test_first_data_that_never_comes_is_a_missing_bar_and_names_the_contracts(self):
+        self.awaits(SYMBOL, "ETHUSDT", "ADAUSDT")
+        self.session.begun, self.session.marks = (60 * 10**9, 75 * 10**9), {SYMBOL: (1.0, None), "ADAUSDT": (1.0, None)}
+        limit = 15 + live_bars.FIRST_DATA_NS // 10**9  # from the latest source's start
+        self.assertEqual(self.first(limit - 1, SYMBOL, "ETHUSDT"), {"first_data"})
+        self.assertEqual(self.first(limit, SYMBOL, "ETHUSDT"), {"bars_missing"})
+        self.assertEqual([(row["reason"], row["bar_type"]) for row in self.events()],
+                         [("bars_missing", "ADAUSDT-PERP.BINANCE-1-MINUTE-LAST-EXTERNAL")])
+
+    def test_a_contract_that_does_not_trade_is_not_waited_for_and_stays_closed_until_its_data_came(self):
+        for how in ("halted", "ended", "unlisted"):
+            with self.subTest(how):
+                self.setUp()
+                self.awaits(SYMBOL, "ETHUSDT")
+                self.session.begun, self.session.marks = (60 * 10**9, 75 * 10**9), {"ETHUSDT": (1.0, None)}
+                self.assertEqual(self.first(61, "ETHUSDT"), {"first_data"})
+                state = self.session.connection  # its status changes while it is waited for
+                if how == "halted":
+                    state.halted[SYMBOL] = 0.0
+                elif how == "ended":
+                    self.session.settlement.ended.add(SYMBOL)
+                else:
+                    state.trading = frozenset({"ETHUSDT"})
+                self.assertNotIn("first_data", self.first(62, "ETHUSDT"))
+                self.assertIn("contract_status", live_connection.reasons(self.session, SYMBOL))
+
+    def test_a_contract_that_trades_again_is_entered_once_its_data_came_and_is_a_missing_bar_if_it_never_does(self):
+        limit = live_bars.FIRST_DATA_NS // 10**9
+        for comes in (True, False):
+            with self.subTest(comes=comes):
+                self.setUp()
+                self.awaits(SYMBOL, "ETHUSDT")
+                self.session.begun, self.session.marks = (60 * 10**9, 75 * 10**9), {"ETHUSDT": (1.0, None)}
+                state = self.session.connection
+                state.halted[SYMBOL] = 0.0
+                with mock.patch.object(live_connection, "deny_staged") as denied:
+                    self.first(1000, "ETHUSDT")
+                denied.assert_called_once_with(self.session, "contract_status", SYMBOL)
+                live_connection.contract(self.session, self.snapshot)  # TRADING again
+                self.assertEqual(state.halted, {})
+                self.assertEqual(self.first(999 + limit, "ETHUSDT"), {"unverified", "contract_status"})
+                self.assertTrue(live_connection.deniable(self.session, SYMBOL))
+                self.assertEqual(live_connection.reasons(self.session, "ETHUSDT"), {"unverified"})
+                if comes:
+                    self.session.marks[SYMBOL] = (2.0, None)
+                    self.assertEqual(self.first(1000 + limit, SYMBOL), {"unverified"})
+                else:
+                    self.assertEqual(self.first(1000 + limit), {"unverified", "bars_missing"})
+                    self.assertTrue(live_connection.rewarm_due(self.session))
+
     def agree_twice(self, cache, found=None):
         with mock.patch.object(live_connection, "compare", return_value=found or {}):
             for observed in (10**12, 10**12 + 31 * 10**9):

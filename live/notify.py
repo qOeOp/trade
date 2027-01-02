@@ -435,7 +435,8 @@ def _gate_messages(run: dict, name: str) -> list[tuple[str, str]]:
                                 "do not agree yet."))
         elif event == "entries_closed" and reasons and reasons[0] == "bars_missing":
             noticed = True
-            result.append((key, f"{name}: a bar is missing from the feed, so entries are closed. Positions keep their "
+            on = f" ({row['symbol']}, perhaps others too)" if row.get("symbol") else ""
+            result.append((key, f"{name}: a bar is missing from the feed{on}, so entries are closed. Positions keep their "
                                 "exits; once the run holds nothing and no contract is paused, it starts again and "
                                 "warms up on Binance's complete bars (a minute or two), then trades."))
         elif event == "entries_closed" and row.get("status") == "TERMS_CHANGED" and row.get("detail"):

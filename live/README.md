@@ -179,6 +179,11 @@ reduce-only orders left at Binance, the run waits with entries closed and cancel
 (`orphan_orders`). A bar pushed again is journalled as `bar_repeated` and never reaches the source; a longer kline received
 more than 60 seconds after its close is a `late_aggregate` row.
 
+**After a start** nothing is entered until every contract that Binance lists as trading has delivered its first mark price and its
+first minute: Nautilus asks for a stream once, so one whose connection failed never comes. An entry decided on a bar is held meanwhile, as above
+(reason `first_data`); one decided on no bar, as in `on_start`, is denied natively (`entry_before_first_data`). Data still missing 90 seconds after the sources started is a missing bar; `entries_closed` and the notice
+name one such contract, and the run starts again.
+
 **A contract not trading** (`contract_status`) closes entries on that contract alone: they are denied natively, positions and
 their exchange stops stay, and the others trade on. Its status is read every minute, and entries reopen as after a reconnect.
 A start again to warm up waits for it, unless Binance has delisted it for good: then the start leaves it out, and when no

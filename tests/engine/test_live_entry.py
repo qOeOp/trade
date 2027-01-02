@@ -842,6 +842,25 @@ class NativeEntryTests(unittest.TestCase):
             self.source.submit_order(last := self.limit(price="95.00"))  # nothing waits: a new decision goes on
             self.assertEqual([pending.order for pending in self.session.pending_entries], [last])
 
+    def test_until_the_first_data_is_complete_an_entry_decided_on_no_bar_is_denied_and_one_on_a_bar_waits(self):
+        # Held through the start's first minute, its source would see a flat cache at the next mark price and enter twice.
+        self.reader.release.clear()
+        self.session.connection.awaiting = True
+        self.session.deciding = SimpleNamespace(bar_type="1m", ts_event=1)
+        self.source.submit_order(held := self.limit(price="95.00"))
+        self.session.deciding = None
+        self.source.submit_order(denied := self.limit(price="94.00"))
+        self.advance("99.00", "100.00")
+        self.assertEqual([pending.order for pending in self.session.pending_entries], [held])
+        self.assertEqual(self.engine.cache.order(denied.client_order_id).status, OrderStatus.DENIED)
+        self.assertEqual([(row["client_order_id"], row["detail"]) for row in self.read_events("entry_denied")],
+                         [(str(denied.client_order_id), "entry_before_first_data")])
+        self.assertFalse(self.session.stopping or self.session.failed or self.session.native_order_failure)
+        self.session.connection.awaiting = False
+        self.source.cancel_order(held.client_order_id)
+        self.source.submit_order(last := self.limit(price="95.00"))
+        self.assertEqual([pending.order for pending in self.session.pending_entries], [last])
+
     def test_an_entry_is_not_sent_while_binances_positions_differ_from_the_cache(self):
         """20261114-25: the position was closed at Binance and the cache never heard. A stop is still there, so the
         account is not flat: the entry reads once more, is refused, and the run takes the STOP path."""
