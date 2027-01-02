@@ -62,7 +62,7 @@ def read_record(directory: Path) -> dict | None:
     return value if isinstance(value, dict) and value.get("format") == FORMAT else None
 
 
-def _write(root: Path, run_id: str, value: dict) -> None:
+def write_record(root: Path, run_id: str, value: dict) -> None:
     """Replace the run's record (a temporary file renamed), under a brief shared hold of the account lock so a
     command that removes the run's directory is not raced."""
     with state.existing(root) as root:
@@ -122,21 +122,22 @@ def _target(pack: Mapping, status: dict, today: int) -> int | None:
     return None if ended is None else min(ended // DAY_NS * DAY_NS, yesterday)
 
 
-def _comparable(status: dict) -> bool:
+def comparable(status: dict) -> bool:
     """Whether a run's latest launch leaves it to be compared: a trading one, or a reconciliation that is over."""
     return status.get("mode") == "run" or status.get("mode") == "reconcile" and status.get("state") != "running"
 
 
 def _week(root: Path, market: dict, run_id: str, pack: dict, since: int, bound: int, fresh: int,
-          output: Path) -> tuple[list[dict], list[dict], str | None, int]:
+          output: Path, stages: str | None = None) -> tuple[list[dict], list[dict], str | None, int]:
     """Replay every trading start that reaches into [since, bound), cut at `bound`: (segments, decisions not explained
     since `fresh`, market day, decisions not explained in the week)."""
     from live import compare
     from replay import held
     segments, unexplained, market_day, week = [], [], None, 0
-    (root / HELD).mkdir(mode=0o700, exist_ok=True)
-    kept = root / HELD / run_id
-    kept.mkdir(mode=0o700, exist_ok=True)
+    kept = None if stages else root / HELD / run_id  # no replay of another host's run stays up between days: this computer's memory is its user's
+    if kept is not None:
+        (root / HELD).mkdir(mode=0o700, exist_ok=True)
+        kept.mkdir(mode=0o700, exist_ok=True)
     replayed: set[str] = set()
     for number, item in enumerate(compare.segments(pack), 1):
         if item["start"] >= bound or (item["until"] is not None and item["until"] <= since):
@@ -144,7 +145,7 @@ def _week(root: Path, market: dict, run_id: str, pack: dict, since: int, bound: 
         replayed.add(str(number))
         try:
             result = compare.compare(root, run_id, market, None, output / f"{run_id}-{number}", SEGMENT_SECONDS,
-                                     number, since, bound, kept / str(number))
+                                     number, since, bound, kept and kept / str(number), stages)
         except Refusal as exc:
             if exc.code == "LIVE_COMPARE_EMPTY":
                 continue  # no whole minute before the cut
@@ -155,11 +156,12 @@ def _week(root: Path, market: dict, run_id: str, pack: dict, since: int, bound: 
                          "measures": result["measures"]})
         week += sum(since <= row["at_ns"] < bound for row in result["unexplained"])
         unexplained += [row for row in result["unexplained"] if fresh <= row["at_ns"] < bound]
-    held.release(kept, lambda name: name.split("-")[0] in replayed)  # its replay with an asked flag too (crosscheck.rerun.replay)
+    if kept is not None:
+        held.release(kept, lambda name: name.split("-")[0] in replayed)  # its replay with an asked flag too (crosscheck.rerun.replay)
     return segments, unexplained, market_day, week
 
 
-def _pending(directory: Path, pack: Mapping, status: dict, today: int) -> tuple[int, dict] | None:
+def pending(directory: Path, pack: Mapping, status: dict, today: int) -> tuple[int, dict] | None:
     """(Y as its day's start, the run's record) when a run has a day to compare; None when it has nothing new."""
     from live import compare
     if not compare.segments(pack):
@@ -176,17 +178,18 @@ def _pending(directory: Path, pack: Mapping, status: dict, today: int) -> tuple[
     return target, previous
 
 
-def compare_run(root: Path, market: dict, run_id: str, today: int, output: Path,
-                blocked: str | None = None) -> dict | None:
+def compare_run(root: Path, market: dict, run_id: str, today: int, output: Path, blocked: str | None = None, *,
+                observed: dict | None = None, stages: str | None = None) -> dict | None:
     """Compare one run's day Y and return its new record, or None when it has nothing new to compare; `blocked`: the
-    code the day fails with instead."""
+    code the day fails with instead. Of another host's run (live.remote): `observed`, its status there, and `stages`,
+    what its replays' containers are named."""
     from live import compare
     try:
         runs.read_manifest(root, run_id)  # a run with damaged inputs is not compared
-        status = runs.observe(root, run_id)
+        status = observed or runs.observe(root, run_id)
     except LiveRefusal:
         return None
-    if not _comparable(status):
+    if not comparable(status):
         return None
     directory = state.directory(root, run_id)
     try:
@@ -197,7 +200,7 @@ def compare_run(root: Path, market: dict, run_id: str, today: int, output: Path,
             raise
         # A damaged line refuses the comparison, not the day: the rows around it say which day failed.
         pack, blocked = {"events": compare._lines(directory / "out" / "events.jsonl")}, exc.code
-    found = _pending(directory, pack, status, today)
+    found = pending(directory, pack, status, today)
     if found is None:
         return None
     target, previous = found
@@ -215,9 +218,9 @@ def compare_run(root: Path, market: dict, run_id: str, today: int, output: Path,
             "window": {"from": utc_text(since), "to": utc_text(bound)}}
     if blocked is not None:
         return {**base, "state": "failed", "code": blocked, "failures": streak + 1}
-    _write(root, run_id, {**base, "state": "running", "failures": streak})
+    write_record(root, run_id, {**base, "state": "running", "failures": streak})
     try:
-        segments, unexplained, market_day, week = _week(root, market, run_id, pack, since, bound, fresh, output)
+        segments, unexplained, market_day, week = _week(root, market, run_id, pack, since, bound, fresh, output, stages)
     except Refusal as exc:
         code = exc.code
         if code == "COMPARE_UNCOVERED":
@@ -239,10 +242,8 @@ def compare_run(root: Path, market: dict, run_id: str, today: int, output: Path,
 
 # The comparison container
 
-def _clean(root: Path) -> None:
-    """Under the lock: the stage containers a stopped comparison of this root left."""
-    from live import compare
-    prefix = compare.stage_prefix(root)
+def clean(prefix: str) -> None:
+    """Under the lock: the stage containers named `prefix`... that a stopped comparison left."""
     try:
         names = subprocess.run(["docker", "ps", "--all", "--filter", f"name=^{prefix}", "--filter",
                                 "status=exited", "--filter", "status=created", "--format", "{{.Names}}"],
@@ -305,12 +306,12 @@ def needed(root: Path, today: int) -> dict[str, int | None]:
                 status = runs.observe(root, run_id)
             except LiveRefusal:
                 continue  # compare_run leaves it alone
-            if not _comparable(status):
+            if not comparable(status):
                 continue
             events = compare.starts(directory / "out" / "events.jsonl")
-            pending = _pending(directory, {"events": events}, status, today)
-            if pending is not None:
-                found[run_id] = compare.replayed_from(events, pending[0] - (WEEK - 1) * DAY_NS, pending[0] + DAY_NS)
+            waiting = pending(directory, {"events": events}, status, today)
+            if waiting is not None:
+                found[run_id] = compare.replayed_from(events, waiting[0] - (WEEK - 1) * DAY_NS, waiting[0] + DAY_NS)
         except Exception:
             found[run_id] = None
     return found
@@ -335,6 +336,7 @@ def room_mib() -> int | None:
 def run(root: Path, market_root: Path, today: str, blocked: str | None = None) -> dict:
     """live compare-daily: one pass over the account's runs; {state, runs: {run_id: record state}}. `blocked`: the
     code each run's day fails with instead, compared by no replay and with no working directory (`launch`)."""
+    from live import compare
     root = Path(root).expanduser().absolute()
     with state.existing(root) as root:
         listed = state.listed(root)
@@ -346,7 +348,7 @@ def run(root: Path, market_root: Path, today: str, blocked: str | None = None) -
             try:
                 record = compare_run(root, market, run_id, clock.day_ns(date.fromisoformat(today)), output, blocked)
                 if record is not None:
-                    _write(root, run_id, record)
+                    write_record(root, run_id, record)
                     found[run_id] = record["state"]
             except Exception:
                 found[run_id] = "unreadable"  # never a reason to skip the others
@@ -356,7 +358,7 @@ def run(root: Path, market_root: Path, today: str, blocked: str | None = None) -
         if blocked is not None:
             each(root / TMP)  # never written: a blocked day replays nothing
         else:
-            _clean(root)
+            clean(compare.stage_prefix(root))
             with working(root, TMP, "day-") as attempt:
                 each(attempt)
             _release(root, listed)

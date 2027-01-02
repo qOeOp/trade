@@ -9,7 +9,7 @@ import { Tip } from "../../ui/Tip";
 import { fold, unfold } from "../useFolded";
 import { crosshair, useAxisView, useCrosshair, useExpandedBranches, useLineageMode } from "../../state/linking";
 import { openSource } from "../../state/editors";
-import { select, useSelection } from "../../state/selection";
+import { select, selection, useSelection } from "../../state/selection";
 import { walk } from "./walk";
 import { ancestors, compactLineage, lineageTree } from "../../model/lineageTree";
 import { useResolvedTheme } from "../../state/theme";
@@ -48,6 +48,8 @@ export function Lineage({ widget }: { widget: LineageWidget }) {
   const summary = counts.all > counts.core || retired.length > 0;
   const frame = useMemo<Frame>(() => ({ unit, inset: gutter + unit / 2, head: summary ? ROW : 0 }), [unit, gutter, summary]);
   const handled = useRef<Handled>({ done: null, asked: null });
+  /** The reader's own pan; the page's has no event. A click starts a move too, and a wheel's first step is only a start. */
+  const moved = (by: MouseEvent | TouchEvent | null) => { if (by) handled.current.on = undefined; };
   const sizes = useRef(new Map<string, { width: number; height: number }>());
   const onNodesChange = (changes: NodeChange<AnyLineageNode>[]) => {
     for (const c of changes) if (c.type === "dimensions" && c.dimensions) sizes.current.set(c.id, c.dimensions);
@@ -96,6 +98,10 @@ export function Lineage({ widget }: { widget: LineageWidget }) {
         <div className="shrink-0 border-b border-line"><Ruler lineage={shown} gutter={gutter} /></div>
         <div ref={box} data-crosshair={pointer && !pointer.onVersion ? "" : undefined} tabIndex={-1} className="relative min-h-0 flex-1 outline-none"
              onKeyDown={(e) => walk(e, shown.nodes, selected)}
+             onFocus={(e) => {  // Tab to a version out of view pans there, with no event of its own
+               const id = e.target.closest<HTMLElement>(".react-flow__node")?.dataset.id;
+               if (id && id !== selection.get()) handled.current.on = undefined;
+             }}
              onMouseMove={(e) => {
                const r = box.current?.getBoundingClientRect();
                if (!r) return;
@@ -106,12 +112,12 @@ export function Lineage({ widget }: { widget: LineageWidget }) {
           {/* Started again at its first width, so it opens at its scale; before that it still keeps the charts' axis. */}
           <ReactFlow key={String(measured)} nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} edgeTypes={EDGE_TYPES} colorMode={colorMode} onNodesChange={onNodesChange}
                      minZoom={1} maxZoom={1} zoomOnScroll={false} zoomOnPinch={false} zoomOnDoubleClick={false}
-                     panOnScroll panOnDrag translateExtent={extent} nodesDraggable={false} nodesConnectable={false}
+                     panOnScroll panOnDrag onMove={moved} onMoveStart={(by) => { if (by?.type === "wheel") moved(by); }} translateExtent={extent} nodesDraggable={false} nodesConnectable={false}
                      proOptions={{ hideAttribution: true }}
                      onNodeClick={(_, node) => { if (node.type === "version") select(node.id); }}
                      onNodeDoubleClick={(_, node) => { if (node.type === "version") openSource(node.id); }}>
             <Backdrop widget={shown} folds={foldBars} frame={frame} />
-            <AxisDriver widget={shown} folds={foldBars} positions={positions} frame={frame} handled={handled.current} />
+            <AxisDriver widget={shown} folds={foldBars} positions={positions} frame={frame} size={size} handled={handled.current} />
             {at != null && <Crosshair x={x0 + at * unit} y={pointer?.y ?? null} width={size.width} height={size.height} reticle={!pointer?.onVersion} />}
           </ReactFlow>
           {summary && (

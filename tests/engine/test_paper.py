@@ -972,10 +972,17 @@ class PauseTests(unittest.TestCase):
         cases = (("an order cannot wait for T", None, None, ["refusal", "entry_not_sent", "stop_requested"]),
                  (None, CacheUnavailable("gone"), None, ["refusal"]),
                  (None, None, ("TRADES_NOT_SERVED", ["R1"]), ["refusal"]),
+                 (None, None, "on_bar", []),
+                 (None, None, "fill_model", []),
                  (None, None, None, []))
+        self.addCleanup(strategy_runtime.clear_failures)
         for why, dead, breach, journalled in cases:
             with self.subTest(why or dead or breach):
                 paper_journal.STOP.clear()
+                paper_journal.STOP_REASON.clear()
+                strategy_runtime.clear_failures()
+                if raised := breach in ("on_bar", "fill_model"):
+                    strategy_runtime.execution_failure(breach, RuntimeError("boom"), self.source)
                 session = SimpleNamespace(backend=mock.Mock(**{"health.side_effect": dead}), ready=not why, refused=why,
                                           held=False, supported=True, holding=False, saved={"sources": {}},
                                           callback=nullcontext, try_cut=mock.Mock())
@@ -986,9 +993,12 @@ class PauseTests(unittest.TestCase):
                 with mock.patch.object(paper_journal, "SESSION", session), \
                         mock.patch.object(paper_journal, "journal") as journal, \
                         mock.patch.object(paper.paper_terms, "QUEUE", [entry]), \
-                        mock.patch.object(paper.strategy_runtime, "breaches", return_value=breach), \
+                        mock.patch.object(paper.strategy_runtime, "breaches", return_value=None if raised else breach), \
                         mock.patch.object(paper.checkpoint, "dirty"):
                     self.recorder.on_stop_timer(None)
+                if raised:
+                    self.assertEqual(paper_journal.STOP_REASON, [
+                        "PAPER_RECORDER_FAILED" if breach == "fill_model" else "PAPER_STRATEGY_FAILED"])
                 self.assertEqual([call.args[0] for call in journal.call_args_list], journalled)
                 self.assertEqual(send.call_count, 0 if why or dead or breach else 1)
 

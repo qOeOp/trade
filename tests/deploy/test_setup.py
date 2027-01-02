@@ -81,7 +81,8 @@ class Engine:
                  "Config": {"Labels": {"com.docker.compose.project": self.project,
                                        "com.docker.compose.service": name,
                                        "com.docker.compose.config-hash": item["hash"],
-                                       "com.docker.compose.project.environment_file": item["env"]}}}
+                                       "com.docker.compose.project.environment_file": item["env"],
+                                       "com.docker.compose.project.config_files": item.get("file", "")}}}
                 for name, item in self.containers.items() if name in ids]
 
     def result(self, *args: str) -> SimpleNamespace:
@@ -142,7 +143,8 @@ class Engine:
             return "".join(f"{name} {self.hash}\n" for name in (*setup.FIRST, setup.MARKET_IMPORT))
         if args[0] == "compose" and "up" in args:
             for name in (arg for arg in args[args.index("up") + 1:] if not arg.startswith("-") and arg != "1800"):
-                self.containers[name] = {"state": "running", "env": str(self.env.resolve()), "hash": self.hash}
+                self.containers[name] = {"state": "running", "env": str(self.env.resolve()), "hash": self.hash,
+                                         "file": args[args.index("-f") + 1]}
             if self.broken and any(self.broken in arg for arg in args) and "ledger" in args:
                 self.containers["ledger"]["state"] = "exited"
                 if check:  # `up --wait` exits 1 for it
@@ -969,10 +971,43 @@ class SetupTests(unittest.TestCase):
 
     def test_the_same_release_never_moves_services_an_unfinished_newer_update_left(self):
         self.prepare()
-        self.docker.containers["paper"]["hash"] = "newer"  # a newer session's update stopped partway
-        _, state = self.prepare(task="t2")
+        newer = self.data / "deploy" / NEWER
+        newer.mkdir()
+        (newer / setup.RELEASE).write_text(json.dumps(release("0.8.6", NEWER)))
+        for file in (str(newer / "compose.yaml"), str(self.data / "deploy" / ("9" * 40) / "compose.yaml"), ""):
+            with self.subTest(file):  # a newer session's update stopped partway, its release written here or not
+                self.docker.containers["paper"].update(hash="newer", file=file)
+                with patch.object(setup, "standing", return_value=release()):  # the env file put back by hand
+                    _, state = self.prepare(task="t2")
+                self.assertEqual(state["code"], "UPDATE_UNFINISHED")
+        self.docker.containers["paper"]["file"] = str(self.data / "deploy" / REVISION / "compose.yaml")
+        self.docker.project = setup.EARLIER  # a command for today's project would start a second set beside these
+        with patch.object(setup, "standing", return_value=release()):
+            _, state = self.prepare(task="t3")
         self.assertEqual(state["code"], "UPDATE_UNFINISHED")
         self.assertEqual(len(self.ups()), 1, "nothing moved back")
+
+    def test_an_edit_of_the_env_file_is_named_as_one_with_the_command_that_applies_it(self):
+        """#7091: a memory limit the user raised, as a refusal asks. Services an earlier release made are known too."""
+        self.prepare()
+        with patch.object(setup.Cutover, "assess", return_value=({}, "same")):
+            self.assertEqual(self.prepare(release("0.8.6", NEWER), task="t2")[1]["message"], "update")
+        earlier = self.data / "deploy" / REVISION / "compose.yaml"
+        self.docker.containers["mcp"].update(hash="before", file=str(earlier))
+        self.docker.containers["ide"].update(hash="before", file=str(self.data / "deploy" / "current" / "compose.yaml"))
+        write_env(self.env, {"TRADE_MCP_MEMORY": "8g"})
+        calls = len(self.ups(every=True))
+        for check in (True, False):
+            _, state = self.prepare(release("0.8.6", NEWER), check=check, task="t3")
+            self.assertEqual(state["code"], "SETTINGS_CHANGED")
+            self.assertIn(f"{NEWER}/compose.yaml --profile mcp up -d --no-deps ide mcp", state["message"])
+        for edit in ({"TRADE_DATA": "/elsewhere"}, {"TRADE_DATA": str(self.data), "TRADE_UID": "4242"}):
+            with self.subTest(edit):
+                write_env(self.env, edit)
+                _, state = self.prepare(release("0.8.6", NEWER), task="t4")
+                self.assertEqual(state["code"], "SETTINGS_CHANGED")
+                self.assertNotIn("docker compose", state["message"], "it would start them on other data, or as another user")
+        self.assertEqual(len(self.ups(every=True)), calls, "nothing started")
 
     def test_the_same_release_never_moves_back_an_unfinished_update_of_the_same_definition(self):
         """A patch release often keeps compose.yaml: only the env file's images tell the two apart."""
