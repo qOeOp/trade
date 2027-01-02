@@ -12,7 +12,7 @@ globalThis.window ??= { setTimeout: () => 0 };
 async function load(refused = null) {
   const asked = [];
   let listing = { runs: [], running: 0, memory: null, starting: [] };
-  const { namespace } = loader({ stubs: { "state/editors": { locate() {}, openSource() {} }, "lib/clipboard": { copyText() {} },
+  const { namespace } = loader({ stubs: { "state/editors": { locate() {}, openSource() {} }, "state/selection": { isKnown: (id) => id === "rsi@3" }, "lib/clipboard": { copyText() {} },
     "ui/ContextMenu": { Menu: () => null, MenuItem: () => null, MenuSeparator: () => null }, "state/timeZone": { useTimeZone: () => "UTC" },
     "icons/Icon": { Icon: () => null }, "ui/Tip": { Tip: ({ children }) => children },
     // A server render reads each atom as it stands.
@@ -136,6 +136,8 @@ test("while another lifecycle operation holds the lock, a tile's Run again is of
     .filter((item) => item.props?.label).map((item) => [item.props.label, item.props.disabled === true]));
   assert.equal(menu(resumable)["Resume this run"], true, "the right-click menu is off as the tile is");
   assert.equal(menu(sealed)["Delete run…"], true);
+  const locatable = (candidate) => !menu({ ...sealed, candidate })["Locate version in graph"];
+  assert.deepEqual([sealed.candidate, "other@1", null].map(locatable), [true, false, false], "only a version the line drawn holds");
   // aria-disabled only greys a button: its click is what must send nothing.
   const resume = items(tile.RunButton({ run: resumable })).find((node) => node.props?.children === "Resume");
   resume.props.onClick({ stopPropagation() {} });

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ACTIVE } from "../../model/chain";
 import { confirmCutover, readLedger, withdrawCutover, type RunningLedger } from "../../lib/setupApi";
 import { plural } from "../../lib/format";
+import { useWithdrawn } from "../../state/about";
 import { showLedger } from "../../state/ledgerPages";
 import { useListingAt } from "../../state/paper";
 import { useResearchLines } from "../../state/researchLines";
@@ -17,8 +18,8 @@ export const lineOf = (version: string) => {
 };
 
 /** What a move to a later line ends, said before it is confirmed: the ledger in use, its open research lines (`open`), and
- *  Paper's runs. */
-export function Ends({ ledger, open, running }: { ledger: RunningLedger; open: string[] | "reading" | null; running: string[] | null }) {
+ *  Paper's runs. `stopped`: no research starts any more, a closing history test included, which a closing needs. */
+export function Ends({ ledger, open, running, stopped = false }: { stopped?: boolean; ledger: RunningLedger; open: string[] | "reading" | null; running: string[] | null }) {
   return (
     <ul className="grid list-disc gap-2 pl-4">
       <li>
@@ -29,7 +30,7 @@ export function Ends({ ledger, open, running }: { ledger: RunningLedger; open: s
       </li>
       <li>{open === null || open === "reading" ? `A research line still open can be neither continued nor closed after the move (the lines ${open ? "are being read" : "cannot be read just now"}).`
         : open.length === 0 ? "No research line is open."
-        : <>{plural(open.length, "research line")} {open.length === 1 ? "is" : "are"} open and can be neither continued nor closed after the move: {open.join(", ")}. Close what you want closed before you confirm.</>}</li>
+        : <>{plural(open.length, "research line")} {open.length === 1 ? "is" : "are"} open and can be neither continued nor closed after the move: {open.join(", ")}. {stopped ? "Before it, only a line whose closing history test has finished can still be closed." : "Close what you want closed before you confirm."}</>}</li>
       <li>{running === null ? "Any Paper run is stopped and sealed (Paper's runs cannot be read just now)."
         : running.length === 0 ? "No Paper run is running." : <>{plural(running.length, "Paper run")} {running.length === 1 ? "is" : "are"} stopped and sealed: {running.join(", ")}.</>}</li>
     </ul>
@@ -46,7 +47,10 @@ export function ConfirmCutover({ version, close }: { version: string | null; clo
   const running = runs && runs.filter((r) => ACTIVE.has(r.state)).map((r) => r.candidate ?? `#${r.paper_id}`);
   const index = useResearchLines(), open = index.error ? null : !index.loaded || index.loading ? "reading" : index.lines.filter((l) => !l.closed).map((l) => l.name);
   useEffect(() => { void readLedger().then(setLedger); }, []);
-  const line = version ? lineOf(version) : null;
+  const line = version ? lineOf(version) : null, withdrawn = useWithdrawn();
+  const stopped = withdrawn && ledger && ledger !== "reading" && (
+    <p>The installed version {withdrawn} was withdrawn and line {ledger.line} has no newer one, so research has stopped: no version can be registered, and no replay or history test starts. Paper runs go on until the move.</p>
+  );
 
   let body;
   if (ledger === "reading") body = <p className="text-fg-muted">Reading the ledger…</p>;
@@ -59,7 +63,8 @@ export function ConfirmCutover({ version, close }: { version: string | null; clo
   );
   else if (ledger.cutover) body = (
     <>
-      <p>You confirmed the move to version {ledger.cutover.version} (line {ledger.cutover.line}). It happens the next time your Agent prepares this deployment while no replay or Paper comparison runs; until then research goes on on line {ledger.line}.</p>
+      <p>You confirmed the move to version {ledger.cutover.version} (line {ledger.cutover.line}). It happens the next time your Agent prepares this deployment while no replay or Paper comparison runs{stopped ? "." : `; until then research goes on on line ${ledger.line}.`}</p>
+      {stopped}
       {refusal && <Failure refusal={refusal} />}
       <div><FormButton disabled={asking} onClick={() => void ask(withdrawCutover)}>Take it back</FormButton></div>
     </>
@@ -67,9 +72,10 @@ export function ConfirmCutover({ version, close }: { version: string | null; clo
   else if (!version || !line) body = <p className="text-fg-muted">No new version line is waiting for you to confirm. Your Agent links here when one is.</p>;
   else body = (
     <>
+      {stopped}
       <p>Version {version} starts line {line}. Moving to it ends what this deployment runs on line {ledger.line}:</p>
-      <Ends ledger={ledger} open={open} running={running} />
-      <p className="text-fg-muted">Until you confirm, this deployment stays on line {ledger.line}'s newest version and research goes on as now.</p>
+      <Ends ledger={ledger} open={open} running={running} stopped={!!stopped} />
+      {!stopped && <p className="text-fg-muted">Until you confirm, this deployment stays on line {ledger.line}'s newest version and research goes on as now.</p>}
       {refusal && <Failure refusal={refusal} />}
       <div><FormButton primary disabled={asking} onClick={() => void ask(() => confirmCutover(version))}>Move to version {version}</FormButton></div>
     </>

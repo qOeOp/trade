@@ -3,12 +3,13 @@
 // as an archive for good when it is not published; Paper's runs) and only then writes the confirmation.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { renderToStaticMarkup } from "react-dom/server";
 import { drawn, hooks, text, walk } from "./harness.mjs";
 import { namespace } from "./load.mjs";
 
 const stubs = (asked = []) => ({
   "lib/setupApi": { readLedger: async () => null, confirmCutover: async (v) => { asked.push(v); return { code: "X", message: "" }; }, withdrawCutover: async () => null },
-  "state/ledgerPages": { showLedger() {} }, "state/paper": { useListingAt: () => null }, "state/researchLines": { useResearchLines: () => ({ lines: [], loaded: false, error: null }) },
+  "state/about": { useWithdrawn: () => null }, "state/ledgerPages": { showLedger() {} }, "state/paper": { useListingAt: () => null }, "state/researchLines": { useResearchLines: () => ({ lines: [], loaded: false, error: null }) },
   "ui/Field": { FormButton: function FormButton() { return null; } }, "ui/primitives": { PANEL: "", SCRIM: "" },
   "widgets/FirstRun": { Failure: () => null }, "radix-ui": { Dialog: {} } });
 const ledger = (over = {}) => ({ state: "done", local: true, repository: null, line: "v0.9", cutover: null, ...over });
@@ -74,4 +75,23 @@ test("a confirmation is sent once, its refusal shown until one is taken, and the
   assert.deepEqual([refused(draw()), sent, bar], [false, ["0.10.0", "0.10.0"], [confirmed]]);
   button(draw()).props.onClick(); await later();
   assert.deepEqual([sent.at(-1), bar.length], ["back", 2]);
+});
+
+test("a withdrawn line with nothing newer: research has stopped already, before and after the confirmation, and only a tested line can be closed", async () => {
+  const shown = async (withdrawn, cutover = null) => {
+    const runner = hooks({ effects: "every" });
+    const { ConfirmCutover } = await namespace("widgets/ledger/ConfirmCutover.tsx", { stubs: { ...stubs(), react: runner.react, "state/about": { useWithdrawn: () => withdrawn }, "ui/PanelDialog": { PanelDialog: ({ children }) => children },
+      "state/researchLines": { useResearchLines: () => ({ lines: [{ name: "cs-open", closed: false }], loaded: true, error: null }) },
+      "lib/setupApi": { readLedger: async () => ledger({ cutover }), confirmCutover: async () => null, withdrawCutover: async () => null } } });
+    const props = { version: "0.10.0", close() {} };
+    runner.render(ConfirmCutover, props);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return renderToStaticMarkup(runner.settle(ConfirmCutover, props)).replace(/<[^>]*>/g, "");
+  };
+  const moved = { version: "0.10.0", line: "v0.10" }, gone = /version 0\.9\.11 was withdrawn and line v0\.9 has no newer one, so research has stopped/;
+  const before = await shown("0.9.11"), after = await shown("0.9.11", moved);
+  for (const page of [before, after]) { assert.match(page, gone); assert.equal(page.split("was withdrawn").length, 2, "said once"); assert.doesNotMatch(page, /research goes on/); }
+  assert.match(before, /only a line whose closing history test has finished can still be closed/);
+  assert.match(await shown(null), /Close what you want closed before you confirm.*newest version and research goes on as now/);
+  assert.match(await shown(null, moved), /until then research goes on on line v0\.9\./);
 });
