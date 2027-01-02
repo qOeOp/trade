@@ -1,7 +1,7 @@
 import { Step, Steps } from 'fumadocs-ui/components/steps';
 import defaultMdxComponents from 'fumadocs-ui/mdx';
 import type { MDXComponents } from 'mdx/types';
-import { Mermaid } from './mdx/mermaid';
+import { EvidenceGates, LedgerTables, PrecheckLoop, ResearchLoop, ServiceAccess } from './mdx/figures';
 import { Ref } from './mdx/ref';
 import { ArchitectureOverview } from './mdx/architecture-overview';
 
@@ -9,8 +9,12 @@ export function getMDXComponents(components?: MDXComponents) {
   return {
     ...defaultMdxComponents,
     ArchitectureOverview,
-    Mermaid,
+    EvidenceGates,
+    LedgerTables,
+    PrecheckLoop,
     Ref,
+    ResearchLoop,
+    ServiceAccess,
     Step,
     Steps,
     ...components,

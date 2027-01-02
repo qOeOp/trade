@@ -1,102 +1,149 @@
 # 四、平台架构
 
-代码负责执行与强制检查，数据库保存事实与关联，Skill 指导 Agent 开展研究。函数和 Skill 不另写一份，直接读各包和 `.agents/skills/`。
+代码负责执行与强制检查，数据库保存事实与关联，Skill 指导 Agent 开展研究。本页讲各部分怎么分工、谁能写什么；函数的细节看代码，skill 的细节看 `.agents/skills/`。
 
 <ArchitectureOverview />
 
 ## 部署拓扑 [#platform-deployment]
 
-`deploy/compose.yaml` 是基础部署，工作站与服务器相同：五个服务跑在一个 Docker 引擎上，谁读谁写、谁能碰 Docker 如下。[远程主机](#remote)在它上面叠加 `deploy/remote/`。
+整个产品跑在一个 Docker 引擎上，工作站与服务器用同一份基础部署 `deploy/compose.yaml`。不带 profile 时起七个服务：`ide`、`ledger`、`market-import`、`paper`、`live`，以及 `paper` 和 `live` 各自的 Docker 代理。`mcp` profile 再加 `mcp` 和它的 Docker 代理，研究写账本都从 `mcp` 走。[远程主机](#remote)在这份部署上叠加 `deploy/remote/`。
 
-<Mermaid chart={`flowchart TB
-  subgraph Host["宿主与浏览器"]
-    direction LR
-    U["浏览器 (127.0.0.1:8765)"]
-    C["宿主命令行 (python -m cli.main)"]
-    E["宿主 Docker 引擎"]
-  end
+<ServiceAccess>
 
-  subgraph Services["容器服务网络 (deploy/compose.yaml)"]
-    direction LR
-    IDE["ide 服务 (8765)<br/>研究图页面与市场概览 (8768)"]
-    P["paper 守护进程 (8767)"]
-    L["ledger Dolt 服务 (13330)<br/>研究账本与独立 paper 库"]
-    MI["market-import 服务"]
-    D["docker-api 受限代理"]
-  end
+横行是服务，竖条是它用到的存储和资源，线在竖条处断开表示不接触。宽屏上，服务左边写谁来找它，右边写它连到外面的哪里；窄屏上看下表。`market-import` 的导入范围可以由 `mcp` 设定。另有三个 Docker 代理，分别只供 `mcp`、`paper`、`live` 使用。
 
-  subgraph Storage["持久化存储与公开副本"]
-    direction LR
-    H[("DoltHub 账本公开副本")]
-    M[("市场目录 TRADE_DATA/market<br/>宿主 Parquet 文件")]
-  end
-
-  U -->|"HTTP / SSE"| IDE
-  IDE -->|"/api/paper/ 代理（同源加令牌）"| P
-  IDE -->|"只读账号 (TRADE_DOLT_HOST)"| L
-  P -->|"读研究账本 / 写独立 paper 库"| L
-  P -->|"受限 Docker API"| D
-  D --> E
-  C -->|"读写研究账本 (13330)"| L
-  L -->|"bootstrap 与 publish"| H
-  MI -->|"写"| M
-  IDE -->|"市场命令（只读）"| M
-  P -->|"市场命令（只读）"| M
-  C -->|"市场命令（只读）"| M
-  C -->|"市场写命令 (docker compose exec)"| MI`} />
-
-| 服务 | 镜像 | 谁能访问 | 读 | 写 |
-|---|---|---|---|---|
-| ide | ghcr.io/qoeop/trade-ide | 浏览器，127.0.0.1:8765；只服务配置的 Host，拒绝跨站，不发 CORS 头 | ledger 服务，只用 reader 账号（ledger 写进卷 atelier-ledger-readers 的只读服务文件）；市场目录，只读挂载 | 不写任何库；/api/paper/ 只原样转发 |
-| ledger | ghcr.io/qoeop/trade-service | 宿主命令行、paper 与 ide（只读），127.0.0.1:13330 | 研究账本的 Dolt 服务（`ledger service run`），也承载独立的 `paper` 库 | 研究账本唯一的写入服务；首次启动从 DoltHub 公开副本 bootstrap、发布回去，只有它拿到 DoltHub 密钥 |
-| market-import | ghcr.io/qoeop/trade-service | 宿主命令行的市场写命令（`docker compose exec`） | Binance 公开数据（data.binance.vision、fapi.binance.com）；市场目录 | 市场目录唯一的写者 |
-| paper | ghcr.io/qoeop/trade-service | 只有 ide 经项目网络可达（8767） | Paper 库里的 paper 运行与封存文件、运行日志；研究账本里候选的源码和最近一次研究回放（读者账号）；市场目录，只读挂载 | 经命令行 `paper start/resume/stop/seal/delete` 写独立的 Paper 库（ledger/paper.sql：复制来的源码、<code>paper_run</code> 声明行、封存与文件；不公开，不进研究账本）；经 docker-api 起停运行容器 |
-| docker-api | Go 代理（deploy/docker-api/） | 只在内部网络，只有 paper 可达 | — | 只放行 paper 用到的 Docker 调用，容器也只放行 runtime/container.py 生成的那种；容器服务通往宿主 Docker 引擎的唯一通路 |
-
-**Paper**　Paper 面板的每个动作都是命令行 `paper` 的一个动词：start 声明一次 paper 运行并起容器、resume 从已核验的原生检查点续跑同一个未封存的运行、stop 停止并封存、seal 封存自行结束的运行、delete 删除已封存的运行（用户自己的动作，Agent 不代删；在 Paper 库里以 `paper_delete:<id>` 提交完成）、list、compare（后台在归档上重放对比，不写账本）、serve。参数以 `python -m cli.main paper <动词> --help` 为准。守护进程本身只读运行与日志，所有写入都是它以白名单环境调用命令行。
-
-**市场**　市场数据不经 ledger 服务：它是宿主目录 `${TRADE_DATA}/market` 里的市场目录，由 market-import 写入（`market.write_file`、`market.place`）；paper 与 ide 只读挂载，宿主命令行直接读这个目录，都经市场命令（`market.read_table`）读取。市场目录只有这一份，丢了从交易所归档重算。导入锁是 fcntl 锁，只在共用一个内核、且承载 flock 的文件系统上互斥；Docker Desktop 的绑定挂载不承载，所以它放在 market-import 自己的卷里（`TRADE_LOCKS`），所有导入都在这个容器里跑；宿主上的市场写命令经 `docker compose exec`（或 `run`）在 market-import 服务里跑，宿主命令行不直接写市场目录。
-
-**Agent**　研究在用户自己的 Agent（Claude Code、Codex 等）里进行，经 MCP 服务（`mcp_service`，研究用到的产品命令各一个工具）调用产品；IDE 不带聊天，只用来看结果和做用户自己的确认。研究图接口（/api/view、/api/events）只读，live 刷新与固定提交的区别见 [交易 IDE](/zh/docs/design-code-ide/)。部署步骤与环境变量见 [ide/README.md](https://github.com/qOeOp/trade/blob/main/ide/README.md)。
-
-## 如何查阅
-
-从研究流程页的引用进入具体定义，或按下列职责直接定位。数据库总览保留全库关系图；每个职责页给出关联记录与写入方，[数据库](/zh/docs/design-ledger/)描述存储事实；视频技能指导采集与阅读，视频校验器独立重算证据绑定。
+</ServiceAccess>
 
 <a id="deployment" />
 
-## 部署
+### 服务
 
-Compose 运行五个服务：`ide`、`ledger`、`market-import`、`paper` 和 `docker-api`。除 `ide` 与 `docker-api` 外都用 `trade-service` 服务镜像；它与执行策略的、按摘要固定的 `trade-runtime` 镜像分开：回放用回放镜像，Paper 和 Live 用执行镜像（`exec-` 标签）。只有 Paper daemon 经受限 API 代理访问 Docker。
+每个服务只拿到自己要用的目录和尽量少的账号。镜像都在 `ghcr.io/qoeop/` 下，按摘要固定。
+
+| 服务 | 镜像 | 谁能访问 | 读 | 写 |
+|---|---|---|---|---|
+| ide | trade-ide | 浏览器，127.0.0.1:8765；只服务配置的 Host，拒绝跨站，不发 CORS 头 | 研究账本，只用读者账号；市场目录、market-import 的状态文件、已登记的远程机器，都只读挂载 | 不写任何库和卷；设置、Paper、Live 和远程机器的请求校验后转发给对应服务 |
+| ledger | trade-service | mcp（读写）；paper（读研究账本，写 Paper 库）；ide、live（只读）；宿主命令行，127.0.0.1:13330 | 研究账本和独立的 `paper` 库，由它这一个 Dolt 服务承载（`ledger service run`） | 首次启动时恢复或新建账本；备份到本机；选了 DoltHub 才发布，密钥只有它拿到 |
+| mcp | trade-service | Agent 的入口容器，经专用的 `mcp` 网络（13340）；ide 和 paper 到不了它 | 研究账本；市场目录，只读挂载；market-import 取回的公告副本 | 研究账本；与 Agent 共用的工作区 `${TRADE_DATA}/workspace`；自动导入的范围；给 market-import 的公告请求；经 docker-api-mcp 跑回放 |
+| market-import | trade-service | 没有网络接口；mcp 写范围和公告请求文件，它来读；宿主命令行经 `docker compose exec` 手动导入 | Binance 公开数据（data.binance.vision、fapi.binance.com）和官方公告；市场目录 | 市场目录；取回的公告副本 |
+| paper | trade-service | 只有 ide 经项目网络可达（8767） | Paper 库里的运行与封存文件、运行日志；研究账本里候选的源码和最近一次研究回放（读者账号）；市场目录，只读挂载 | Paper 库；远程机器的登记；经 docker-api 起停运行容器 |
+| live | trade-service | 只有 ide，经共享卷里的 unix socket | 研究账本和 Paper 库，都用读者账号；市场目录，只读挂载 | 不写库，只写自己的工作目录；经 docker-api-live 跑回放 |
+| docker-api、docker-api-live、docker-api-mcp | trade-docker-api（Go 代理，`deploy/docker-api/`） | 各在自己的内部网络，分别只有 paper、live、mcp 可达 | 无 | 只放行各自调用方用到的 Docker 调用，见 [Docker](#docker) |
+
+Agent 的入口容器（镜像 trade-entry）不在这份部署里：每个 Agent 会话由插件启动一个，见 [Agent](#agent)。
+
+服务镜像 `trade-service` 与执行策略的 `trade-runtime` 镜像分开：回放用其中的回放镜像，Paper 和 Live 用执行镜像（`exec-` 标签），见[运行时与复现](/zh/docs/runtime/#J-5-1-1)。
+
+### 谁能写什么
+
+每样持久数据只有一个写入方，其余服务要么只读，要么看不到。
+
+| 数据 | 唯一的写入方 | 说明 |
+|---|---|---|
+| 研究账本 | mcp | 写账号只挂载给它。宿主命令行和代码检出能读，写会被拒绝（`LEDGER_WRITE_OUTSIDE_IMAGE`），只能写临时账本 |
+| Paper 库 | paper | 在研究账本旁边，从不公开 |
+| 市场目录 | market-import | 范围由 mcp 的 `market_follow` 工具写入 `market-scope/scope.json` |
+| 账本的备份与 DoltHub 副本 | ledger | 见[数据与证据](#data) |
+| 远程机器的登记 | paper | 用户在页面上发起，见[远程主机](#remote) |
+| Live 执行记录 | 执行它的那台机器上的 Live 控制 | 只留在私有目录，见 [Live](#live) |
+
+ledger 每次启动为各服务写下只含所需账号的服务文件，放进各自的卷：ide 和 live 共用一份读者账号文件（卷 `atelier-ledger-readers`），里面有研究账本和 Paper 库两个读者账号，但 ide 只配了研究账本的连接，不读 Paper 库；mcp 得到研究写者和读者，paper 得到 Paper 库的账号和研究读者。它们都看不到 root 密码和 DoltHub 密钥。ide 和 mcp 的账本档案不标生命周期（kind 为 null），所以从不发布（[设计](https://github.com/qOeOp/trade/blob/main/docs/plans/ide-reads-ledger-service.zh.md)）。
+
+<a id="docker" />
+
+### Docker
+
+服务只经受限代理到达宿主的 Docker 引擎，`paper`、`live`、`mcp` 各用一个，其余服务碰不到 Docker。代理只放行调用方用到的调用，容器也只放行 `runtime/container.py` 生成的那种，并且只能挂载该调用方自己的目录和回放的输入卷。`docker-api-mcp` 更严：只放行没有网络的研究回放和镜像探针。
+
+<a id="agent" />
+
+## Agent 与更新
+
+研究在用户自己的 Agent（Claude Code 或 Antigravity）里进行。IDE 不带聊天，只用来看结果和做用户自己的确认。
+
+1. **插件**：用户在 Agent 里安装插件；每个会话由它启动一个入口容器。
+2. **入口容器**：把 MCP 服务的工具和 skill 转给 Agent，自己不含研究功能。
+3. **MCP 服务**（`mcp_service`）：研究用到的产品命令各对应一个工具。跑得久的命令（登记、回放、历史检验等）作为任务执行，先返回任务编号，再查进度和结果。它自己不做身份验证，靠专用网络隔开。
+4. **版本核对**：登记、研究回放和历史检验之前，入口容器核对服务运行的是本版本线最新的发布；不是，或读不到发布列表，都不放行。
+5. **更新**：同一版本线的新版本在没有任务运行时自动换上，由准备容器执行。换到下一条版本线，要用户先在 IDE 页面上确认。
+
+部署步骤、更新与环境变量见 [deploy/README.md](https://github.com/qOeOp/trade/blob/main/deploy/README.md)。
 
 <a id="ide" />
 
 ## IDE
 
-IDE 用只读账户直接读活动 Dolt SQL 服务里的研究账本，经市场命令读只读挂载的市场目录，自己不留副本，也不写任何卷。Paper 面板将请求与数据流代理给 daemon；daemon 经 CLI 写入独立的 `paper` 库，从不写研究账本。
+IDE 显示研究、Paper、Live 和市场，自己不留副本，也不写任何卷。它用读者账号直接读研究账本，经市场命令读只读挂载的市场目录；用户在页面上的动作，由它转发给负责的服务去做。研究图接口（/api/view、/api/events）只读。各个视图、实时刷新与固定提交的区别见[交易 IDE](/zh/docs/design-code-ide/)。
 
 <a id="paper" />
 
 ## Paper 执行
 
-每个 PaperRun 从同一摘要镜像启动 runner 与 egress 两个容器，放在内部网络中。只有 egress 连接 Binance 公共行情；订单与成交交给 Nautilus Sandbox。PaperRun 不是研究 trial。本机与[远程主机](#remote)都把 PaperRun 与封存文件保存在同一 Dolt 服务上独立的 `paper` 库（ledger/paper.sql，不公开），研究账本里没有 Paper 记录。
+Paper 用实时公开行情和模拟成交运行候选。PaperRun 不是研究 trial，研究账本里没有 Paper 记录。
 
-<a id="remote" />
+每个 PaperRun 从同一摘要镜像启动 runner 与 egress 两个容器，放在内部网络中。只有 egress 连接 Binance 公共行情；订单与成交交给 Nautilus Sandbox。本机与[远程主机](#remote)都把 PaperRun 与封存文件保存在同一 Dolt 服务上独立的 `paper` 库（ledger/paper.sql，不公开）：复制来的源码、<code>paper_run</code> 声明行、封存与文件。
 
-## 远程主机与发布
+页面上的每个动作都是命令行 `paper` 的一个动词。守护进程本身只读运行与日志，所有写入都是它以白名单环境调用命令行。
 
-`deploy/remote/` 叠加在基础部署上，提供 HTTPS 和 GitHub 登录，研究库是只读镜像，执行记录放在隔离的 `paper` 库。`ledger mirror` 从公开副本引导只读研究库并新建空的 `paper` 库，不持有 DoltHub 发布密钥，拒绝接管已有的研究写入服务；`ledger sync` 只拉取并校验公开副本的不可变提交后快进，从不发布；镜像每 60 秒自动执行一次。主机只跟随版本标签自动发布，main 的构建只进 `main-ready`，发版由用户决定；发布不打断运行中的策略。步骤、边界和发布范围以 [deploy/remote/README.md](https://github.com/qOeOp/trade/blob/main/deploy/remote/README.md) 为准。
+| 动词 | 做什么 |
+|---|---|
+| start | 声明一次运行并起容器 |
+| resume | 从已核验的原生检查点续跑同一个未封存的运行 |
+| stop | 停止并封存 |
+| seal | 封存自行结束的运行 |
+| delete | 删除已封存的运行，在 Paper 库里以 `paper_delete:<id>` 提交完成；这是用户自己的动作，Agent 不代删 |
+| list | 列出运行 |
+| months | 给运行中的 PaperRun 送去下个月的合约名单 |
+| defaults | 给出启动一个候选时默认的合约 |
+| compare | 在归档数据上重放，与运行对比；不写账本 |
+| serve | 守护进程本身 |
 
-工作站可以登记多台远程机器，经 SSH 使用它们的 Paper 和 Live，每个请求一条连接，机器上不为此多开端口。用户在页面上登记：核对机器自己打印的主机密钥指纹之后才生效，换地址或主机密钥变了都要移除再登记。步骤以 [deploy/README.md](https://github.com/qOeOp/trade/blob/main/deploy/README.md#remote-machines) 为准。
+参数以 `python -m cli.main paper <动词> --help` 为准。
 
 <a id="live" />
 
 ## Live 执行
 
-真实下单只从 Live 页经配对的控制进程（`live` 包）启动，每次发布都在每台主机为 Web 配对一个；工作站自己不跑真实账户的 Live，只在登记过的远程机器里选一台，每台机器同时只跑一个 Live 运行；记录只留在私有目录，不进研究账本、`paper` 库或 DoltHub。研究从不使用它。行为与边界以 [live/README.md](https://github.com/qOeOp/trade/blob/main/live/README.md#live-execution) 为准。
+Live 在真实账户上下单，研究从不使用它。行为与边界以 [live/README.md](https://github.com/qOeOp/trade/blob/main/live/README.md#live-execution) 为准。
+
+- **从哪里启动**：只从 Live 页经配对的控制进程（`live` 包）启动，每次发布都在每台主机为 Web 配对一个。工作站自己不跑真实账户的 Live，只在登记过的远程机器里选一台。
+- **同时跑几个**：每台机器同时只跑一个 Live 运行。
+- **记录在哪**：只留在私有目录，不进研究账本、`paper` 库或 DoltHub。
+- **工作站上的 `live` 服务**：只做研究侧的准备，不持交易密钥，也不碰账户。它为远程机器上的 Live 备好候选材料，按钱包金额回放，核对 Paper 与回放。
+- **Demo**：工作站可以另起一个只跑币安 Demo 的控制进程来试流程（`python3 -m deploy.live_demo up`）。Demo 的结果不能证明 Live 与回放一致。
+
+<a id="remote" />
+
+## 远程主机与发布
+
+远程主机只跑 Web、Paper 和 Live，研究留在工作站。`deploy/remote/` 叠加在基础部署上，加入 HTTPS 入口、GitHub 登录和供工作站连接的 SSH 服务；执行记录放在隔离的 `paper` 库。步骤、边界和发布范围以 [deploy/remote/README.md](https://github.com/qOeOp/trade/blob/main/deploy/remote/README.md) 为准。
+
+- **研究库是只读镜像**：`ledger mirror` 从公开副本引导只读研究库并新建空的 `paper` 库，不持有 DoltHub 发布密钥，拒绝接管已有的研究写入服务。`ledger sync` 只拉取并校验公开副本的不可变提交后快进，从不发布；镜像每 60 秒自动执行一次。
+- **发布**：主机只跟随版本标签自动发布，main 的构建只进 `main-ready`，发版由用户决定。发布不打断运行中的策略。
+- **工作站连接远程机器**：可以登记多台，经 SSH 使用它们的 Paper 和 Live，每个请求一条连接，机器上不为此多开端口。用户在页面上登记：核对机器自己打印的主机密钥指纹之后才生效，换地址或主机密钥变了都要移除再登记。步骤以 [deploy/README.md](https://github.com/qOeOp/trade/blob/main/deploy/README.md#remote-machines) 为准。
 
 <a id="data" />
 
 ## 数据与证据
 
-Dolt SQL 服务承载研究账本和独立的 `paper` 库，实际库名由连接档案指定；`dolt_backup` 在本机各存一份副本；只有研究账本发布到 DoltHub，`paper` 库从不发布。市场数据在市场目录，是按表、按月的普通 Parquet 文件，没有副本。副本都不产生另一份事实来源。原生报告是缓存：按固定输入与运行环境重建，再与已存指纹核对。
+研究账本是唯一长期保存的研究事实，副本都不产生另一份事实来源。Dolt SQL 服务承载研究账本和独立的 `paper` 库，实际库名由连接档案指定；存了哪些内容见[数据库](/zh/docs/design-ledger/)。
+
+### 账本
+
+- **放在哪**：首次启动时用户在页面上选。给一个 DoltHub 仓库，就从里面的账本恢复，空仓库则新建；也可以只留在本机，从不发布，以后可以再连接 DoltHub。
+- **备份**：`dolt_backup` 在本机为两个库各存一份副本；只留在本机的账本还可以指定第二个备份位置。
+- **公开**：只有研究账本发布到 DoltHub，`paper` 库从不发布。
+- **每条版本线一个账本**：换到新版本线时新建空账本，研究在上面重新开始；旧账本归档保留，不再接受研究（[设计](https://github.com/qOeOp/trade/blob/main/docs/plans/data-generation-in-release-20261123.zh.md)）。市场目录多数时候沿用，只在行情存法或成员规则变了时重建。
+
+### 市场目录
+
+市场数据不经 ledger 服务：它是宿主目录 `${TRADE_DATA}/market` 里按表、按月的普通 Parquet 文件。
+
+- **谁写**：只有 market-import（`market.write_file`、`market.place`）。它按选定的范围自动保持最新，没选范围就等着。手动导入用 `docker compose exec`（或 `run`）在它里面跑，宿主命令行不直接写市场目录。
+- **谁读**：paper、ide、mcp、live 只读挂载，宿主命令行直接读这个目录，都经市场命令（`market.read_table`）。
+- **没有备份**：只有这一份，丢了从交易所归档重算。
+- **导入锁**：所有导入都在 market-import 容器里跑，锁放在它自己的卷里（`TRADE_LOCKS`）。这是 fcntl 锁，只在共用一个内核、且承载 flock 的文件系统上互斥；Docker Desktop 的绑定挂载不承载。
+
+### 原生报告
+
+原生报告是缓存：按固定输入与运行环境重建，再与已存指纹核对，见[复现合同](/zh/docs/runtime/#J-6-2)。

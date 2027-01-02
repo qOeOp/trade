@@ -156,6 +156,7 @@
 - [研究技能的评测用例与评分标准修正（#6117、#5644，2026-12-19 至 12-23）](research-new-cases-20261223.zh.md)
 - [8 条研究流程预注册实验（#5352，2026-12-13，5 PASS、3 FAIL，附后来的处置）](research-process-experiments-20261213.zh.md)
 - [平台可以由哪些运行组成（#6449，2026-12-27）：FAIL，不改；产品关线从不要求平台](plateau-any-registration-20261227.zh.md)
+- [复盘、换思路与换线规则的由来（11-04 至 12-22 的经过与授权）](feedback-stop-rules-history-20270102.zh.md)
 - [复盘到期时，成本余量薄的候选怎样记（#6453，2026-12-27）：补一句话，采用](review-due-thin-margin-20261227.zh.md)
 - [#5352 各行的可行性清点（2026-12-22，六行等待数据或预算）](research-process-rows-feasibility-20261222.zh.md)
 - [滚动 90 天稳定性作开发期读数（#5352，2026-12-22；FAIL，不改）](rolling-stability-dev-reading-20261222.zh.md)
