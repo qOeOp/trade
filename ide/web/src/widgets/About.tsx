@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from "react";
 import { Icon } from "../icons/Icon";
 import { shortSha } from "../lib/format";
+import type { Presence } from "../lib/presence";
 import { commitHref, guideHref, releaseBehind, releaseHref, ledgerGap, paperLine, placeOf, runtimeDigest, type About } from "../model/about";
 import { summary } from "../model/marketImport";
 import { copyFault, readAbout, useAbout, usePaperHealth, usePublicCopy, useReleaseBehind } from "../state/about";
@@ -16,7 +17,7 @@ import { Skeleton } from "../ui/Missing";
 const Mono = ({ children }: { children: ReactNode }) => <span className="font-mono">{children}</span>;
 const Code = ({ children }: { children: ReactNode }) => <code className="font-mono text-fg">{children}</code>;
 
-const NAMES: Record<"checking" | "absent" | "offline" | "present", ReactNode> = {
+const NAMES: Record<Presence, ReactNode> = {
   checking: <Skeleton className="w-16" />, absent: "Not deployed", offline: "Offline", present: "Connected",
 };
 

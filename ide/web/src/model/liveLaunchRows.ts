@@ -133,7 +133,7 @@ export const holding = (runs: readonly LiveRun[], self: string | null): LiveRun[
 
 /** Runs of another machine on the real account that hold it or may: what that machine cannot tell counts, but a run only
  *  prepared or checked has never traded (exec_remote.py UNTRADED). */
-const UNTRADED = new Set(["prepared", "preflight_complete", "preflight_failed"]);
+export const UNTRADED = new Set(["prepared", "preflight_complete", "preflight_failed"]);
 const mayHoldThere = (runs: readonly LiveRun[]): LiveRun[] => {
   const held = holding(runs, null);
   return runs.filter((run) => run.environment !== "demo" && (held.includes(run) || (run.accountOwned == null && !UNTRADED.has(run.hostState ?? ""))));

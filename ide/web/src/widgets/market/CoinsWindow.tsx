@@ -1,6 +1,6 @@
 import { useMemo, type ReactNode } from "react";
 import { ago, change, funding, price, ratio, usd } from "../../lib/format";
-import { capOf, coinsAt } from "../../model/market";
+import { capOf, coinsAt, type Color } from "../../model/market";
 import type { Coin, Snapshot } from "../../../../overview/src/contract";
 import { heldWords, type LocalContract } from "../../model/marketLocal";
 import { marketCoin, useMarketView, useOverviewService, useSnapshot } from "../../state/market";
@@ -17,7 +17,7 @@ const col = columns<Row>();
 const money = (key: "volume24h" | "oi", header: string) =>
   col.accessor(key, { header, meta: { numeric: true }, sortUndefined: "last", cell: (c) => (c.getValue() == null ? <Missing /> : usd(c.getValue())) }) as Column<Row>;
 /** A signed column, coloured as its text rounds: `percent` is the figure in percent and its `digits` (a change's two places by default). */
-const signed = (key: "change1h" | "change4h" | "change24h" | "change7d" | "oiChange24h" | "funding", header: string, format: (x: number) => string,
+const signed = (key: Color, header: string, format: (x: number) => string,
   percent = (x: number) => x, digits = 2) =>
   col.accessor(key, { header, meta: { numeric: true }, sortUndefined: "last",
     cell: (c) => (c.getValue() == null ? <Missing /> : <span className={pnlClass(percent(c.getValue()), digits)}>{format(c.getValue())}</span>) }) as Column<Row>;

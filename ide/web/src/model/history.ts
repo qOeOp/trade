@@ -91,7 +91,7 @@ export const RETURN_RANGES = rangesOf(EDGES, percent);
 
 /** A cell's colour step by the measure shown: the annual return as returnStep; the max drawdown (a positive fraction)
  *  only on the down side, grey under 5% and deeper at 15% and 30%; the Sharpe by sign, grey within ±0.25, then 1 and 2. */
-export function metricStep(metric: Metric, m: Pick<NonNullable<HistoryCell["measures"]>, "annual_return" | "mark_max_drawdown" | "sharpe_365">): Step | null {
+export function metricStep(metric: Metric, m: Pick<NonNullable<HistoryCell["measures"]>, Metric>): Step | null {
   if (metric === "annual_return") return returnStep(m.annual_return);
   if (metric === "sharpe_365") return stepOf(m.sharpe_365, SHARPE_EDGES);
   return m.mark_max_drawdown == null ? null : stepOf(-Math.abs(m.mark_max_drawdown), DRAWDOWN_EDGES);
