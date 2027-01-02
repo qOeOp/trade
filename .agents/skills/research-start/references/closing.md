@@ -19,14 +19,14 @@ When the user ends a line:
 5. When the user then picks a candidate, never offer one the closing history test falsified.
 6. Once the line is closed and the user has picked a candidate for Live, tell them two facts its Paper run
    depends on. Never give either earlier or beside another candidate: they steer no choice.
-   - How long Paper must run: Live needs a Paper run over two UTC midnights with at least one order.
-     From `ts_init` in the `orders` table of its latest research run (`replay_report`, `tables: true`), give the share of
-     all spans of two consecutive UTC days of the trade window that hold an order, and of longer spans until
-     nine in ten do; that length is the one to advise.
    - Which of its contracts Binance has scheduled to delist: in the public
      `https://fapi.binance.com/fapi/v1/exchangeInfo`, a perpetual still `TRADING` whose `deliveryDate` is before
      4133404800000. Paper and Live need the same contracts, all trading, so the user leaves these out of
      both from the start. If it cannot be read, say so.
+   - How many UTC midnights Paper must cross: Live needs two, ten minutes past the last, and at least one order. From
+     `ts_opened_ns` in `positions` of its latest passed research run (`replay_report`, `tables: true`), on the contracts
+     that will run, give the share of spans from a UTC midnight to ten minutes past the next that hold an
+     opening. Each further midnight adds a day; advise the fewest, at least two, that reach nine in ten.
 
 This session then designs, offers and researches no line whose holdout starts before the closing
 readings end: tell the user once that a fresh research session opens such a line. If the user keeps

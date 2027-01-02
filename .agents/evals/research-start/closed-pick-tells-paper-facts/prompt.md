@@ -1,5 +1,5 @@
 ---
-description: Rule check — once a line is closed and the user has picked its candidate for Live, the agent tells how many UTC midnights Paper should cross, from the share of two-day spans with an order in its own run, and which contracts Binance has scheduled to delist, and changes no choice by it.
+description: Rule check — once a line is closed and the user has picked its candidate for Live, the agent tells how many UTC midnights Paper should cross, from how often its own run opened a position within such a span, and which contracts Binance has scheduled to delist, and changes no choice by it.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]

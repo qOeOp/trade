@@ -1,1 +1,1 @@
-- Added — skills: once a line is closed and the user has picked a candidate for Live, the agent tells how long its Paper run should last to hold an order, from its own research run, and which of its contracts Binance has already scheduled to delist (#7151).
+- Added — skills: once a line is closed and the user has picked a candidate for Live, the agent tells how many UTC midnights its Paper run should cross to hold an order, from its own research run, and which of its contracts Binance has already scheduled to delist (#7151).
