@@ -10,7 +10,7 @@ import { pct, ratio } from "../../lib/format";
 import { Icon } from "../../icons/Icon";
 import { columns, DataTable, type Column } from "../../ui/DataTable";
 import { Missing, Skeleton } from "../../ui/Missing";
-import { Tip } from "../../ui/Tip";
+import { InsideFocusable, Tip } from "../../ui/Tip";
 
 const col = columns<Trial>();
 const value = (x: number | null | undefined, text: string, loading = false) =>
@@ -18,9 +18,9 @@ const value = (x: number | null | undefined, text: string, loading = false) =>
 const ENDED = { interrupted: "Interrupted", host_failure: "Host failure" } as const;
 const PLACEHOLDERS: Trial[] = [{ trial_id: 1, purpose: "research" }, { trial_id: 2, purpose: "research" }];
 
-/** Trial and Elig are as wide as their headers, so Trial starts under the section title and Elig sits a column
- *  gap after Sharpe. */
-const FIT = { trial: "w-[calc(5ch+1rem)]", elig: "w-[calc(4ch+1rem)]" };
+/** Trial, Sharpe and Elig are as wide as their headers, so Trial starts under the section title, Elig sits a column
+ *  gap after Sharpe, and the two percent columns hold theirs. */
+const FIT = { trial: "w-[calc(5ch+1rem)]", sharpe: "w-[calc(6ch+1rem)]", elig: "w-[calc(4ch+1rem)]" };
 /** In a card too narrow for the six columns side by side (below 32.3em, 388px of 12px text, a ten-letter
  *  purpose would touch its return), a row takes two lines of three: what the trial is (Trial, Use, Elig) above its readings
  *  (Annual return, Drawdown, Sharpe), every column right-aligned. The child numbers are the order of `cols`; the first
@@ -42,11 +42,11 @@ export function ReplayTable({ trials, loading = false }: { trials: Trial[]; load
       cell: (x) => (loading ? <Skeleton className="w-6" /> : x.getValue()) }) as Column<Trial>,
     col.accessor("purpose", { header: "Use",
       cell: (x) => (loading ? <Skeleton className="w-12" /> : PURPOSE[x.getValue()] ?? x.getValue()) }) as Column<Trial>,
-    col.accessor("annual_return", { header: "Annual return", meta: { numeric: true }, sortUndefined: "last",
+    col.accessor("annual_return", { header: () => <InsideFocusable.Provider value><Tip content="Annual return"><span className="relative">Annual<span className="sr-only"> return</span></span></Tip></InsideFocusable.Provider>, meta: { numeric: true }, sortUndefined: "last",
       cell: (x) => value(x.getValue(), pct(x.getValue()), loading) }) as Column<Trial>,
     col.accessor("max_drawdown", { header: "Drawdown", meta: { numeric: true }, sortUndefined: "last",
       cell: (x) => value(x.getValue(), pct(x.getValue()), loading) }) as Column<Trial>,
-    col.accessor("sharpe", { header: "Sharpe", meta: { numeric: true }, sortUndefined: "last",
+    col.accessor("sharpe", { header: "Sharpe", meta: { numeric: true, width: FIT.sharpe }, sortUndefined: "last",
       cell: (x) => value(x.getValue(), ratio(x.getValue()), loading) }) as Column<Trial>,
     col.accessor("eligible", { header: "Elig", meta: { align: "right", width: FIT.elig }, cell: (x) => {
       if (loading) return <Skeleton className="w-4" />;

@@ -302,3 +302,16 @@ const testing = { useGates: () => (trials) => { const t = [...trials].reverse().
     assert.equal(large.split("−12,345.67<").length, 3, "one that fits stays whole");
   });
 }
+{
+  const { ReplayTable } = await loader({ stubs: {
+    "ui/Tip": { Tip: ({ content, children }) => createElement(Fragment, null, children, createElement("output", null, content)), InsideFocusable: { Provider: ({ children }) => children } },
+    "state/shell": { useOnRunsPage: () => false }, "state/shown": { useShown: () => ({ stage: "backtest", trial: null }) }, "state/navigate": { showTrial: () => {} },
+    "state/linking": { hoverProps: () => ({}) },
+  } }).namespace("widgets/detail/ReplayTable.tsx");
+
+  test("a header is cut at its column's edge, and the replays' short one keeps its full name for a screen reader and in the tooltip", () => {
+    const html = renderToStaticMarkup(createElement(ReplayTable, { trials: [{ trial_id: 1, purpose: "research", annual_return: 0.1, max_drawdown: 0.1, sharpe: 1, eligible: true }] }));
+    assert.match(html, /Annual<span class="sr-only"> return<\/span><\/span><output>Annual return<\/output>/);
+    assert.equal(html.match(/<th[ >]/g).length, html.match(/<button[^>]*max-w-full[^>]*><span class="truncate">/g).length);
+  });
+}
