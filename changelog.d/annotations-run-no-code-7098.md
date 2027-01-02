@@ -1,0 +1,1 @@
+- Fixed — A source that imports `nautilus_trader.model.custom`, which can run the text of an annotation as code, is refused at load (`SOURCE_REACH`) (#7098).

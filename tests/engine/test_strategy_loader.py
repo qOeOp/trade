@@ -135,6 +135,12 @@ class StrategyLoaderTests(unittest.TestCase):
             ("import nautilus_trader.model\nc = nautilus_trader.persistence\n",
              "attribute nautilus_trader.persistence (module nautilus_trader.persistence)"),
             ("from decimal import getcontext\n", "from decimal import getcontext"),
+            # It runs the text of annotations: get_annotations(x, eval_str=True), customdataclass.
+            ("from nautilus_trader.model.custom import customdataclass\n", "from nautilus_trader.model.custom import"),
+            ("import nautilus_trader.model.custom as custom\n", "import nautilus_trader.model.custom"),
+            ("from nautilus_trader.model import custom\n", "(module nautilus_trader.model.custom)"),
+            ("import nautilus_trader.model as model\nfound = model.custom.get_annotations\n",
+             "attribute model.custom (module nautilus_trader.model.custom)"),
             ("match x:\n    case object(__globals__=g): pass\n", "attribute __globals__"),
             ("from nautilus_trader.trading import Strategy\nfor Strategy.a in []: pass\n",
              "assignment to Strategy.a"),

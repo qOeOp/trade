@@ -24,6 +24,7 @@ SOURCE_STDLIB = frozenset({"__future__", "bisect", "calendar", "collections", "d
                            "enum", "heapq", "itertools", "math", "statistics"})
 SOURCE_NAUTILUS = ("nautilus_trader.common", "nautilus_trader.config", "nautilus_trader.core",
                    "nautilus_trader.indicators", "nautilus_trader.model", "nautilus_trader.trading")
+SOURCE_EVALUATES = "nautilus_trader.model.custom"  # of those, this one runs the text of a class's annotations (#7098)
 SOURCE_REFUSED_NAMES = frozenset({
     "breakpoint", "compile", "delattr", "eval", "exec", "getattr", "globals", "input", "locals", "open", "setattr",
     "vars",
@@ -44,8 +45,8 @@ SOURCE_TYPE_USES = frozenset({"isinstance", "issubclass", "repr", "str"})
 
 
 def _module_allowed(module: str) -> bool:
-    return module.partition(".")[0] in SOURCE_STDLIB or any(
-        module == allowed or module.startswith(allowed + ".") for allowed in SOURCE_NAUTILUS)
+    return module != SOURCE_EVALUATES and (module.partition(".")[0] in SOURCE_STDLIB or any(
+        module == allowed or module.startswith(allowed + ".") for allowed in SOURCE_NAUTILUS))
 
 
 def _refused_attribute(name: str) -> bool:
@@ -79,7 +80,7 @@ def _imported(node: ast.Import | ast.ImportFrom, found: list) -> dict[str, objec
             found.append((node.lineno, f"from {name} import {alias.name}"))
             continue
         value = getattr(module, alias.name, None)
-        if value is None and _module_allowed(f"{name}.{alias.name}"):
+        if value is None:
             value = importlib.import_module(f"{name}.{alias.name}")
         if isinstance(value, ModuleType) and not _module_allowed(value.__name__):
             found.append((node.lineno, f"from {name} import {alias.name} (module {value.__name__})"))
