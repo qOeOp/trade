@@ -32,8 +32,9 @@ LIVE_STOPS: dict[str, bool] = {
 }
 
 # Why the entry gate is closed (engine.live_connection) -> what a new entry does then. "waits": a check can clear the reason.
-# "denied": none can, and the entry is denied natively while the run goes on (the user, 2026-11-13): a missing bar, and the
-# contract not TRADING at Binance, which reopens once it trades again and a check passes. "ends": none can, and it ends the run.
+# "denied": none can, and the entry is denied natively while the run goes on (the user, 2026-11-13): a missing bar, though one
+# submitted while the run holds nothing ends it (engine.live_source), and the contract not TRADING at Binance, which reopens
+# once it trades again and a check passes. "ends": none can, and it ends the run.
 LIVE_GATES: dict[str, str] = {
     "disconnected": "waits",
     "unverified": "waits",

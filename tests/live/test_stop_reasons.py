@@ -48,6 +48,10 @@ class StopReasonTests(unittest.TestCase):
         named |= gates("denied") | {*LOST_ALONE.values(), *PAST_LIMIT, NEVER_ARRIVED}
         self.assertEqual({row[0].strip("`") for row in rows("Entries denied alone")}, named)
         self.assertEqual(set(LIVE_LOST), named)
+        self.assertEqual({detail for detail, told in LIVE_LOST.items() if not told}, gates("denied") | {
+            "entry_account_unavailable", "entry_before_first_data", "entry_clock_skew", "entry_during_market_exit", "entry_hold_bar",
+            "entry_hold_expired", "entry_outside_membership", "entry_terms_changed", "entry_while_another_waits", "entry_while_bars_missing",
+            "entry_while_contract_not_trading", "entry_while_interrupted"}, "what the user is not told of")
 
 
 if __name__ == "__main__":
