@@ -1,1 +1,1 @@
-- Fixed — Research tools: registering a stored body again with only its comparison design changed is checked before the market export, not after it (#6988).
+- Fixed — Research tools: registering a stored body again with another comparison design, grid, control or retry gets every check of a new registration before the market export. Before, one with only another design was checked after it, and a waiting interpretation or recommendation was asked for only in the write (#6988).
