@@ -272,7 +272,7 @@ reduce-only orders left at Binance, the run waits with entries closed and cancel
 more than 60 seconds after its close is a `late_aggregate` row.
 
 **After a start** nothing is entered until every contract that Binance lists as trading has delivered its first mark price and its
-first minute: Nautilus asks for a stream once, so one whose connection failed never comes. An entry decided on a bar waits in the queue
+first minute: Nautilus asks for a stream once, so one whose connection failed never comes. The node asks again for those (`engine/warmup_venue.py`, `AGAIN`): minutes 35 and 5 seconds before T, so that they are there when that minute closes, mark prices and longer klines also 10 and 30 seconds after it. An entry decided on a bar waits in the queue
 meanwhile, without the 60 seconds' limit above (`entry_held`, reason `first_data`); one decided on no bar, as in `on_start`, is denied natively (`entry_before_first_data`). A first minute read from Binance's REST (above) shows no stream unless its push follows, so the next one is waited for, 90 seconds from its close. Data still missing 90 seconds after the sources started is a missing bar; `entries_closed` and the notice
 name one such contract, and the run starts again. As after any missing bar, an entry that a flat run's source decides on no bar before that is refused and ends the run (#7169).
 

@@ -157,7 +157,7 @@ def parts(lines: Iterable[dict], read: run_journal.Reading, settled: list[dict],
     `outages`: when its one market connection was down. An order's OrderInitialized takes its `trailing` terms (trails). `lines` is read twice over, never held (#4783), and
     `read` is one more pass over them."""
     starts, events, taken, held, unsent, begun = [], [], {}, read.held_since, [], set()
-    # The client order IDs of the entries given up: for unread terms or a pause, for a missing longer kline, and for the contract's own state.
+    # The client order IDs of the entries given up: for unread terms or a pause, for a missing longer kline, and for the contract's own state or the start's first data.
     given_up: dict[str, list[str]] = {"withdrawn": [], "missing": [], "withheld": []}
     klines = []  # the stamps of the longer klines journalled as missing
     sockets = []

@@ -719,7 +719,7 @@ class Session:
             if not self.ready:
                 raise checkpoint.fail("the source has not completed its recovery protocol")
             if paper_terms.QUEUE:
-                raise checkpoint.fail("an entry waits for its terms read")
+                raise checkpoint.fail("an entry waits for its terms read or the start's first data")
             for iid, native in strategy_runtime.STRATEGIES.items():  # what no wait mends, before what one does
                 strategy = cast(Any, native)
                 required, allowed = self.subscriptions(iid)

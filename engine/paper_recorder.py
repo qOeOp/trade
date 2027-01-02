@@ -13,7 +13,7 @@ from typing import Any, cast
 from nautilus_trader.common import DataActor, SocketState
 from nautilus_trader.model import BarType, ClientId, Currency, InstrumentId, Money, Price, Venue
 
-from engine import boundary, delisting, paper_klines, paper_terms, settlement, strategy as strategy_runtime
+from engine import boundary, delisting, paper_klines, paper_terms, settlement, strategy as strategy_runtime, warmup_venue
 from engine import paper_checkpoint as checkpoint, protection
 from engine.order_rules import OrderRules, unclosed
 from engine.realtime import RENEW_AFTER_SECONDS, RENEW_SECONDS
@@ -98,6 +98,8 @@ class Recorder(DataActor):
         self.marks: dict[str, tuple[int, Price]] = {}
         self.settling: dict[str, tuple[int, Price]] = {}  # the last MARK at or before each contract's next settlement
         self.cadence: dict[str, Cadence] = {}
+        self.awaited: set[str] = set()  # contracts without a mark price or a minute since T (engine.paper_klines.first_data)
+        self.awaited_told = False
         self.minute: int | None = None
         # The clock runs on before the next minute's bar, and a closing stop's next fill, arrives: Live's margin.
         self.gaps = protection.Gaps(bar_delay_ns=protection.LIVE_DETECTION_NS)  # position ID -> since when it exceeded its resting stops (engine.protection)
@@ -115,6 +117,7 @@ class Recorder(DataActor):
         session = paper_journal.SESSION
         session.cache = self.cache
         session.restore_recorder(self)
+        self.awaited = set() if session.held else {str(iid) for iid in self.instrument_ids}
         session.start(self.start_subscriptions)
 
     def start_subscriptions(self):
@@ -125,6 +128,14 @@ class Recorder(DataActor):
             self.subscribe_instrument_status(iid)
             for subscribe in (self.subscribe_instrument, self.subscribe_trades):  # none comes but a settlement's
                 subscribe(iid, client_id=settlement.CLIENT)
+        if paper_journal.SESSION.held:  # no warm-up asks again for it (engine.warmup_venue.WarmupActor)
+            for index, (from_t, _) in enumerate(warmup_venue.AGAIN):
+                self.clock.set_time_alert_ns(f"paper-again-{index}", time.time_ns() + from_t + MINUTE_NS, functools.partial(self.ask_again, index))
+
+    @guarded
+    def ask_again(self, index: int, _event=None) -> None:
+        for iid in map(str, self.instrument_ids):
+            warmup_venue.ask_again(self, iid, [warmup_venue.warmup.bar_type(iid, "1-MINUTE")], index)
 
     @guarded
     @paper_journal.mutation
@@ -328,12 +339,13 @@ class Recorder(DataActor):
             paper_journal.journal("refusal", code=code, subscriptions=subscriptions)
             paper_journal.request_stop(code)
             return  # the next tick runs the stop sequence
+        waits, unheard = paper_klines.first_data(self, time.time_ns())
         if paper_terms.QUEUE:  # a callback of the run: it sends orders (Session.callback), unless refused (Session.submitted)
             with session.callback():
                 paper_terms.release(paper_journal.journal, paper_journal.request_stop,
                                     stopping=paper_journal.STOP.is_set() or bool(session.refused),
                                     pausing=session.supported and session.ready and paper_journal.pausing(),
-                                    missing=lambda: paper_klines.missing(time.time_ns()))
+                                    missing=lambda: paper_klines.missing(time.time_ns()), waits=waits, unheard=unheard)
         if self.delisting and self.settlements and session.ready and not paper_journal.STOP.is_set():
             rows = self.delisting.tick(lambda source, status: source._paper_status(status), self.settlements.every())
             if rows is not None:

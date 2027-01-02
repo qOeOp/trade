@@ -12,6 +12,7 @@ from __future__ import annotations
 import collections
 import concurrent.futures
 import contextlib
+import functools
 import queue
 import threading
 import time
@@ -20,6 +21,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any, cast
 
+from nautilus_trader.model import BarType, InstrumentId
 from nautilus_trader.persistence import ParquetDataCatalog
 from nautilus_trader.trading import Strategy
 
@@ -39,6 +41,11 @@ WAIT = timedelta(milliseconds=200)
 FOLLOW_NS = 3 * SECOND_NS
 # Paper and Live prime the cache this long before T (prime), once the minute that closed at T - 1 min has settled.
 PRIME_LEAD_NS = MINUTE_NS - SETTLE_NS
+# Paper and Live ask again at these times from T for streams whose connection failed (ask_again), each as another price of
+# rc7's. Only the first two ask for minutes: a connection takes a minute to ask for its 200 streams, and a contract whose
+# first live minute is not the one closing at T + 1 min ends the warm-up (WarmupActor.on_bar). The second is as late as that
+# allows: a node may start 30 s before T (START_MARGIN_NS), and its contracts are followed some seconds later.
+AGAIN = ((-35 * SECOND_NS, "MID"), (-5 * SECOND_NS, "BID"), (10 * SECOND_NS, "ASK"), (30 * SECOND_NS, "MARK"))
 STREAMS = 4_000  # rc7's market streams a process: 20 connections of 200; it only logs one above them
 # The process's Binance REST reads run on these few threads, never one per contract: a runner's --pids-limit would
 # cap its contracts (#4143: 518 contracts could not start a thread each); engine.rest_pace paces what they send.
@@ -427,6 +434,19 @@ class Warming(history.Warming):
         warmup_log.settled(history.STATES)
 
 
+def ask_again(actor, iid: str, kinds, index: int) -> None:
+    """Ask again for the contract's mark price and bars: rc7 asks Binance for a stream once, and when the new connection it
+    needs fails, it never comes (#7040). Binance hears only of those: rc7's Binance client sends no request for a stream
+    that one of its connections has or still queues. It never gets a command it had before from rc7's engine, so each time
+    (`index`) asks in another way for the same stream: for a bar of another price, and for the contract with its name's
+    last letters in lower case, as Binance's streams have all of it. What comes is stamped with the contract and bar type
+    it is."""
+    name, rest = iid.split("-", 1)
+    actor.subscribe_mark_prices(InstrumentId.from_str(f"{name[:-index - 1]}{name[-index - 1:].lower()}-{rest}"))
+    for kind in kinds:
+        actor.subscribe_bars(BarType.from_str(str(kind).replace("-LAST-", f"-{AGAIN[index][1]}-")))
+
+
 class WarmupActor(history.WarmupActor):
     """engine.history.WarmupActor that also checks that the first live minute after T is the one that closes at
     T + 1 minute."""
@@ -445,6 +465,9 @@ class WarmupActor(history.WarmupActor):
         if history.STATES:  # a held Paper start warms nothing: no timer that would never stop
             warmup_log.watch(self.clock, lambda: all(state["done"] for state in history.STATES.values()))
             self.clock.set_timer("runner-warmup-reads", WAIT, callback=self.follow_reads)
+            at = min(state["at"] for state in history.STATES.values())
+            for index, (from_t, _) in enumerate(AGAIN):
+                self.clock.set_time_alert_ns(f"runner-warmup-again-{index}", at + from_t, functools.partial(self.ask_again, index))
 
     def when_read(self, future: concurrent.futures.Future, then: Callable[[], None], source) -> None:
         """Call `then` on the node's thread once `future`, a read on POOL of `source`'s, has ended. One timer serves every contract: a
@@ -460,6 +483,12 @@ class WarmupActor(history.WarmupActor):
         self.hold_closed()
         if all(state["done"] for state in history.STATES.values()):
             self.clock.cancel_timer("runner-warmup-reads")
+
+    def ask_again(self, index: int, _event=None) -> None:
+        """Ask again for what the run follows by now, without the minutes once they would come too late (AGAIN)."""
+        for iid in self.following.keys() | self.holding.keys():
+            minute = [warmup.bar_type(iid, "1-MINUTE")] if AGAIN[index][0] < 0 and iid in self.following else []
+            ask_again(self, iid, [*minute, *self.holding.get(iid, ())], index)
 
     def prime(self, source, instrument_id, at: int, ranges) -> None:
         """Request the one-minute bars engine.warmup_read.fetch wrote for `ranges` (with `prime`), in the warm-up's
