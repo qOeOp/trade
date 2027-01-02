@@ -2,49 +2,30 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loader } from "./load.mjs";
 
-// The editor's file outside React: a hook reads its atom directly, the selection is a plain value.
-let selected = null;
-const shown = [];
+// The source view's state outside React: its hooks read their atoms directly.
 const atomModule = await loader().namespace("state/atom.ts");
-const { namespace } = loader({
-  sources: ["state/editors"],
-  stubs: {
-    "state/atom": { ...atomModule, useAtom: (a) => a.get() },
-    "state/selection": { useSelection: () => selected, select: () => {} },
-    "state/linking": { requestFocus: () => {} },
-    "state/shell": { showToolWindow: (id) => shown.push(`left:${id}`) },
-  },
-});
-const { useOpenFile, openSource, previewSource, togglePin, openDiff, toggleDiff } = await namespace("state/editors.ts");
+const shell = atomModule.atom({ page: "runs", last: { left: "versions" } }), selected = [];
+const { useComparing, openSource, openDiff, toggleDiff, showLineage } = await loader({ sources: ["state/editors"], stubs: {
+  "state/atom": { ...atomModule, useAtom: (a) => a.get() }, "state/selection": { select: (id) => selected.push(id) }, "state/linking": { requestFocus: () => {} },
+  "state/shell": { shell, showToolWindow: (id) => shell.set({ page: "research", last: { left: id } }) },
+} }).namespace("state/editors.ts");
 
-test("a preview follows the selected version and compares with its parent by default", () => {
-  selected = "rsi@3";
-  assert.deepEqual(useOpenFile(), { id: "rsi@3", diff: true, pinned: false });
-  selected = "rsi@4";
-  assert.equal(useOpenFile().id, "rsi@4");
-});
-
-test("an opened file stays whatever is selected next; a click in Sources makes it a preview again", () => {
-  selected = "rsi@3";
+test("a version's source opens whole and selects the version, so the editor and Details show the same one", () => {
   openSource("rsi@5");
-  assert.equal(shown.at(-1), "left:sources");
-  selected = "rsi@2";
-  assert.deepEqual(useOpenFile(), { id: "rsi@5", diff: true, pinned: true });
-  previewSource();
-  assert.equal(useOpenFile().id, "rsi@2");
-  togglePin("rsi@2");
-  selected = "rsi@4";
-  assert.equal(useOpenFile().id, "rsi@2");
-  togglePin("rsi@2");
-  assert.equal(useOpenFile().id, "rsi@4");
+  assert.deepEqual([selected.at(-1), shell.get().last.left, useComparing()], ["rsi@5", "sources", false]);
 });
 
-test("the comparison stays off across versions until Diff turns it on for one", () => {
+test("the comparison stays on from version to version until it is turned off or the source view is left", () => {
   toggleDiff();
-  selected = "rsi@3";
-  assert.equal(useOpenFile().diff, false);
-  selected = "rsi@5";
-  assert.equal(useOpenFile().diff, false);
-  openDiff("rsi@4");
-  assert.deepEqual(useOpenFile(), { id: "rsi@4", diff: true, pinned: true });
+  openSource("rsi@4");
+  assert.equal(useComparing(), true);
+  toggleDiff();
+  assert.equal(useComparing(), false);
+  for (const leave of [showLineage, () => shell.set({ page: "runs", last: { left: "sources" } })]) {
+    openDiff("rsi@3");
+    assert.deepEqual([selected.at(-1), useComparing()], ["rsi@3", true], "Details' Diff opens the comparison");
+    leave();
+    openSource("rsi@3");
+    assert.equal(useComparing(), false);
+  }
 });

@@ -1,45 +1,28 @@
-// The editor's open file: one version's source at a time, by default its change from its parent's ("Compare
-// with parent", kept on or off across versions, so stepping through the versions reads each one's change).
-// As VS Code's preview editor, a file opened by a single click in Sources is a preview that follows the
-// selected version wherever it is chosen, so the editor and Details never show two versions; a double-click,
-// Enter, "Open source" or Pin keeps the file open whatever is selected next. On the research page the editor shows the
+// The editor's open file: the source of the selected version, wherever it is chosen, so the editor and Details never
+// show two versions. It opens whole; "Compare with parent" shows its change from its parent's source instead, kept on
+// across versions until it is turned off or the source view is left. On the research page the editor shows the
 // file while Sources is the left tool window last chosen; while Versions is, it shows the lineage instead (shell/Editor.tsx).
 import { atom, useAtom } from "./atom";
 import { requestFocus } from "./linking";
-import { select, useSelection } from "./selection";
-import { showToolWindow } from "./shell";
+import { select } from "./selection";
+import { shell, showToolWindow } from "./shell";
 
-export type OpenFile = { id: string | null; diff: boolean; pinned: boolean };
+const comparing = atom(false);
+export const useComparing = () => useAtom(comparing);
+export const toggleDiff = () => comparing.set(!comparing.get());
+shell.subscribe(() => { const { page, last } = shell.get(); if (page !== "research" || last.left !== "sources") comparing.set(false); });
 
-const editor = atom<OpenFile>({ id: null, diff: true, pinned: false });
-
-/** The file the editor shows: a preview shows the selected version. */
-export const shownFile = (file: OpenFile, selected: string | null): OpenFile =>
-  (file.pinned || selected === null ? file : { ...file, id: selected });
-
-export function useOpenFile(): OpenFile {
-  return shownFile(useAtom(editor), useSelection());
-}
-
-/** Opens version `id`'s source, kept open whatever is selected next. */
+/** Selects version `id` and opens its source. */
 export function openSource(id: string): void {
-  editor.set({ ...editor.get(), id, pinned: true });
+  select(id);
   showToolWindow("sources", "left");
 }
 
-/** The open file becomes a preview of the selected version (a single click in Sources). */
-export const previewSource = () => editor.set({ ...editor.get(), pinned: false });
-
-/** Keeps the shown file `id` open, or makes it a preview again. */
-export const togglePin = (id: string) => editor.set(editor.get().pinned ? { ...editor.get(), pinned: false } : { ...editor.get(), id, pinned: true });
-
-/** Opens version `id`'s change from its parent's source. */
+/** Selects version `id` and opens its change from its parent's source. */
 export function openDiff(id: string): void {
-  editor.set({ id, diff: true, pinned: true });
-  showToolWindow("sources", "left");
+  openSource(id);
+  comparing.set(true);
 }
-
-export const toggleDiff = () => editor.set({ ...editor.get(), diff: !editor.get().diff });
 
 /** Back to the lineage: Versions on the left, the canvas in the editor, from any page. */
 export const showLineage = () => showToolWindow("versions", "left");

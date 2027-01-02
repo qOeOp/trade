@@ -12,7 +12,6 @@ import newspaper from "lucide-static/icons/newspaper.svg?raw";
 import triangleAlert from "lucide-static/icons/triangle-alert.svg?raw";
 import arrowUp from "lucide-static/icons/arrow-up.svg?raw";
 import arrowLeft from "lucide-static/icons/arrow-left.svg?raw";
-import pin from "lucide-static/icons/pin.svg?raw";
 import circleCheck from "lucide-static/icons/circle-check.svg?raw";
 import circleDashed from "lucide-static/icons/circle-dashed.svg?raw";
 import circleX from "lucide-static/icons/circle-x.svg?raw";
@@ -65,7 +64,6 @@ export const ICONS = {
   "panel-bottom": { svg: panelBottom },
   "panel-right": { svg: panelRight },
   locate: { svg: locate },
-  pin: { svg: pin },
   "expand-all": { svg: chevronsUpDown },
   "collapse-all": { svg: chevronsDownUp },
   more: { svg: ellipsisVertical },
