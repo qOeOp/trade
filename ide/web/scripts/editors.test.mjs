@@ -36,8 +36,10 @@ test("a run of a version the drawn line does not hold opens no source: the page 
   const known = (id) => id === "rsi@3", item = ({ label, disabled }) => React.createElement("i", null, `${label}${disabled ? " off" : ""}`);
   const { RunMenu } = await loader({ stubs: {
     "state/selection": { isKnown: known }, "state/editors": { locate() {}, openSource() {} }, "state/phone": { usePhone: () => false },
-    "state/paper": { useStopping: () => false, useLifecycleBusy: () => null, stopDialog: {}, deleteDialog: {} }, "state/paperRunActions": {},
-    "state/timeZone": {}, "ui/ActionGroup": {}, "icons/Icon": { Icon: () => null },
+    "state/paperRunActions": { resumePaper() {} },
+    "state/paper": Object.fromEntries(["activeRun", "deleteDialog", "deleting", "startDialog", "startPaper", "stopDialog", "resuming", "useLifecycleBusy", "useListingAt",
+      "useStartBlocked", "useStartClosed", "useStarting", "useStopping"].map((name) => [name, () => null])),
+    "ui/ActionGroup": { ActionButton: () => null }, "icons/Icon": { Icon: () => null },
     "ui/ContextMenu": { Menu: ({ items }) => items, MenuItem: item, MenuSeparator: () => null },
   } }).namespace("widgets/runs/RunTile.tsx");
   const { Exceptions } = await loader({ stubs: {
