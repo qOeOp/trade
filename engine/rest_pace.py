@@ -1,8 +1,7 @@
 """The pace of this process's public Binance REST reads, per host (docs/plans/paced-two-phase-warmup-20261203.zh.md).
 
 Binance limits an IP to 2 400 request weight a minute on ``fapi/v1`` and to 500 ``fundingRate`` and ``fundingInfo``
-requests in 5 minutes, and to 100 of the ``fundingRate`` ones that ask for more than 200 rows (USDⓈ-M general info, "Limits";
-Get Funding Rate History, read 2027-01-02). A read waits until it fits half of each, over a sliding window,
+requests in 5 minutes (USDⓈ-M general info, "Limits"). A read waits until it fits half of each, over a sliding window,
 so another run on the same host keeps the rest: a warm-up of hundreds of contracts then spreads over minutes instead of
 drawing a ban (#4143). Live's account reads (engine.live_venue, #4225) are paced in the same weight budget, but up to
 ACCOUNT_WEIGHT_PER_MINUTE (the brake's: BRAKE_WEIGHT_PER_MINUTE): an entry's or a connection's must answer within 30 s, so a
@@ -32,8 +31,6 @@ WEIGHT_PER_MINUTE = 1200
 ACCOUNT_WEIGHT_PER_MINUTE = 1650
 BRAKE_WEIGHT_PER_MINUTE = 1680  # the drawdown brake's reads, 24 a minute if none fails: entries wait below it (#6687)
 FUNDING_PER_5_MINUTES = 250
-FUNDING_ROWS = 200  # a fundingRate request for more draws on the budget below instead (#7029)
-FUNDING_PAGES_PER_5_MINUTES = 50
 FUNDING_PATHS = ("/fapi/v1/fundingRate", "/fapi/v1/fundingInfo")
 FUTURES_DATA_PER_5_MINUTES = 1000
 STARTS, STARTS_WINDOW = 10, 0.95  # reserved reads of klines: a feed's ticks are a second apart, now and then less
@@ -54,8 +51,6 @@ def kline_weight(limit: int) -> int:
 def cost(url: str) -> tuple[str, int, float, int] | None:
     """(budget, units, window seconds, budget size) a read of `url` draws on; None for one not paced."""
     parts = urllib.parse.urlsplit(url)
-    if parts.path in FUNDING_PATHS and int(urllib.parse.parse_qs(parts.query).get("limit", ["100"])[0]) > FUNDING_ROWS:
-        return f"{parts.netloc} funding pages", 1, 300.0, FUNDING_PAGES_PER_5_MINUTES
     if parts.path in FUNDING_PATHS:
         return f"{parts.netloc} funding", 1, 300.0, FUNDING_PER_5_MINUTES
     if not parts.path.startswith("/fapi/"):
@@ -107,14 +102,6 @@ def room(origin: str, units: int, clock=None, sleep=None, *, account: bool = Tru
     size = BRAKE_WEIGHT_PER_MINUTE if brake else ACCOUNT_WEIGHT_PER_MINUTE if account else WEIGHT_PER_MINUTE
     _wait(f"{urllib.parse.urlsplit(origin).netloc} weight", min(units, size), 60.0, size, clock or time.monotonic,
           sleep or time.sleep, count=False, stopped=stopped)
-
-
-def funding_room(origin: str, pages: int, others: int, stopped=lambda: False) -> None:
-    """Wait until `origin` may be asked for `pages` fundingRate pages of more than FUNDING_ROWS and `others` funding reads
-    (at most the whole of their budget), without counting them."""
-    for budget, units, size in (("funding pages", pages, FUNDING_PAGES_PER_5_MINUTES), ("funding", others, FUNDING_PER_5_MINUTES)):
-        _wait(f"{urllib.parse.urlsplit(origin).netloc} {budget}", min(units, size), 300.0, size, time.monotonic, time.sleep,
-              count=False, stopped=stopped)
 
 
 def fits(origin: str, units: int) -> bool:

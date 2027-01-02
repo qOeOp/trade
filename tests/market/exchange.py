@@ -196,8 +196,7 @@ class Exchange:
 @contextmanager
 def serving(exchange: Exchange):
     with patch.object(sources, "_get", exchange.get), \
-            patch.object(sources, "REST_INTERVAL", 0.0), patch.object(sources, "FUNDING_INTERVAL", 0.0), \
-            patch.object(sources, "FUNDING_PAGE_INTERVAL", 0.0):
+            patch.object(sources, "REST_INTERVAL", 0.0), patch.object(sources, "FUNDING_INTERVAL", 0.0):
         yield exchange
 
 

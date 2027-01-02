@@ -408,20 +408,20 @@ answered: Callable[[], None] = lambda: None  # called after each answer: `paper 
 _NEXT_REST: dict[str, float] = {}  # by Binance limit: time.monotonic() from which its next request may start
 # Seconds a request holds back the next one on the same Binance limit, whichever path asks, in one process (an import
 # divides the pace among its workers). Each limit is the IP's, shared with the open Paper and Live runs, each of which may
-# take half of the first three (engine.rest_pace): beside one at its full pace,
+# take half of the first two (engine.rest_pace): beside one at its full pace,
 REST_INTERVAL = 0.1  # per request weight: 600 of the 2400 a minute, which leaves other readers as much
-FUNDING_INTERVAL = 1.25  # 240 of fundingRate's 500 requests in 5 minutes that ask for 200 rows or fewer
-FUNDING_PAGE_INTERVAL = 6.0  # 50 of its 100 that ask for more (engine.rest_pace.FUNDING_ROWS, #7029)
+FUNDING_INTERVAL = 1.25  # 240 of fundingRate's 500 requests in 5 minutes
 METRICS_INTERVAL = 0.6  # 500 of futures/data's 1000 requests in 5 minutes
 # Rows a request asks for at most: 499 klines weigh 2, 1500 weigh 10 (engine.rest_pace.kline_weight).
 PAGE = {"/fapi/v1/klines": 499, "/fapi/v1/markPriceKlines": 499, "/fapi/v1/fundingRate": 1000}
-FUNDING_ROWS = 200  # of one contract; all contracts' need the full page, 840 rows of one millisecond (rest_funding_all)
+# Of one contract's settlements: Binance allows 500 such requests in 5 minutes, and 100 that ask for more rows (#7029). A page for
+# all contracts needs more: 840 rows were stamped the same millisecond (2027-01-02, 00:00 UTC), and it must hold two times to go on.
+FUNDING_ROWS = 200
 
 
 def _rest(path: str, params: dict, patient: bool = True):
     from engine.rest_pace import kline_weight  # not in the replay image, where analysis scripts import this module
-    limit, interval = (("fundingRate", FUNDING_INTERVAL) if path == "/fapi/v1/fundingRate" and params["limit"] <= FUNDING_ROWS else
-                       ("fundingRate pages", FUNDING_PAGE_INTERVAL) if path == "/fapi/v1/fundingRate" else
+    limit, interval = (("fundingRate", FUNDING_INTERVAL) if path == "/fapi/v1/fundingRate" else
                        ("futures/data", METRICS_INTERVAL) if path.startswith("/futures/data/") else
                        ("weight", REST_INTERVAL * kline_weight(params["limit"])))
     with _THROTTLE:

@@ -25,8 +25,8 @@ from engine import binance_ban, rest_pace, warmup
 
 REST_BASE = "https://fapi.binance.com"
 LIMIT = 499  # klines per request: the most that weighs 2 (engine.rest_pace.kline_weight), a sixth of 1 500's 10 per row
-FUNDING_LIMIT = 1000  # Binance's most settlements per request, for all contracts at once: 840 were stamped the same millisecond
-# (2027-01-01 and 02, 00:00 UTC), and a page must hold two times to go on. One contract's are read rest_pace.FUNDING_ROWS at a time.
+FUNDING_LIMIT = 1000  # Binance's most settlements per request
+FUNDING_ROWS = 200  # of one contract's: Binance allows a fifth of the requests that ask for more (market.sources.FUNDING_ROWS)
 INTERVALS = {"1-MINUTE": "1m", "3-MINUTE": "3m", "5-MINUTE": "5m", "15-MINUTE": "15m", "30-MINUTE": "30m",
              "1-HOUR": "1h", "2-HOUR": "2h", "4-HOUR": "4h", "6-HOUR": "6h", "8-HOUR": "8h", "12-HOUR": "12h",
              "1-DAY": "1d"}
@@ -123,7 +123,7 @@ def settlements(instrument_id, at_ns: int, count: int, proxy_url: str | None, ge
     found: list = []
     end_ms = at_ns // NS_PER_MS
     while len(found) < count:
-        asked = min(rest_pace.FUNDING_ROWS, count - len(found))
+        asked = min(FUNDING_ROWS, count - len(found))
         query = {"symbol": symbol, "endTime": end_ms, "limit": asked}
         rows = get(f"{base or REST_BASE}/fapi/v1/fundingRate?{urllib.parse.urlencode(query)}", proxy_url)
         page = sorted((int(row["fundingTime"]), str(row["fundingRate"])) for row in rows
@@ -136,18 +136,17 @@ def settlements(instrument_id, at_ns: int, count: int, proxy_url: str | None, ge
 
 
 def all_settlements(start_ms: int, end_ms: int, proxy_url: str | None, get=get_json,
-                    base: str | None = None, symbol: str | None = None) -> dict[str, dict[int, str]]:
-    """Every contract's settlements, or `symbol`'s alone, stamped in [start_ms, end_ms]: {symbol: {fundingTime ms: rate}}. Without a symbol
+                    base: str | None = None) -> dict[str, dict[int, str]]:
+    """Every contract's settlements stamped in [start_ms, end_ms]: {symbol: {fundingTime ms: rate}}. Without a symbol
     the endpoint answers all contracts' in time order, at most FUNDING_LIMIT rows a page (2026-12-03 probe: 75 hours of
     822 contracts in 18 pages, the same rows a per-symbol read gives); the next page starts at the last time read."""
     found: dict[str, dict[int, str]] = {}
-    limit = rest_pace.FUNDING_ROWS if symbol else FUNDING_LIMIT
     while True:
-        query = {**({"symbol": symbol} if symbol else {}), "startTime": start_ms, "endTime": end_ms, "limit": limit}
+        query = {"startTime": start_ms, "endTime": end_ms, "limit": FUNDING_LIMIT}
         rows = get(f"{base or REST_BASE}/fapi/v1/fundingRate?{urllib.parse.urlencode(query)}", proxy_url)
         for row in rows:
             found.setdefault(str(row["symbol"]), {})[int(row["fundingTime"])] = str(row["fundingRate"])
-        if len(rows) < limit:
+        if len(rows) < FUNDING_LIMIT:
             return found
         last = int(rows[-1]["fundingTime"])
         if last == start_ms:

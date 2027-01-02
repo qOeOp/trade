@@ -11,7 +11,6 @@ import shutil
 import subprocess
 import sys
 import unittest
-import urllib.parse
 from unittest import mock
 
 import numpy as np
@@ -165,7 +164,7 @@ class SourceTests(ExchangeCase):
         before = len(self.exchange.requests)
         funding = sources.rest_funding("BTCUSDT", T0, T0 + 1200 * 8 * 3_600_000)
         self.assertEqual((len(funding), funding[0]), (1200, (T0 + 3, "0.0001")))
-        self.assertEqual(len(self.exchange.requests) - before, 7)  # six full pages of 200 and the empty end
+        self.assertEqual(len(self.exchange.requests) - before, 7)  # six full pages of 200 and the empty end (#7029)
         before = len(self.exchange.requests)
         short = sources.rest_funding("BTCUSDT", T0, T0 + 3 * 8 * 3_600_000)
         self.assertEqual((len(short), len(self.exchange.requests) - before), (3, 1))
@@ -175,23 +174,6 @@ class SourceTests(ExchangeCase):
         self.assertEqual((len(swept["BTCUSDT"]), len(swept["ETHUSDT"]), len(self.exchange.requests) - before), (3, 3, 1))
         assert_refused(self, "SOURCE_SHAPE", sources.rest_funding, "BTCUSDT", T0, T0)
         assert_refused(self, "SOURCE_SHAPE", sources.rest_funding_all, T0, T0)
-
-    def test_a_funding_request_waits_by_the_rows_it_asks_for(self):
-        """#7029: in 5 minutes Binance allows 500 requests of at most 200 rows and 100 of more; each pace leaves runs half."""
-        now, asked = [0.0], []
-
-        def get(url, **_):
-            asked.append((int(dict(urllib.parse.parse_qsl(url.split("?")[1]))["limit"]), now[0]))
-            return b"[]"
-        with mock.patch.object(sources, "_get", get), mock.patch.object(sources, "_NEXT_REST", {}), \
-                mock.patch.multiple(sources, FUNDING_INTERVAL=1.25, FUNDING_PAGE_INTERVAL=6.0), \
-                mock.patch.object(sources.time, "monotonic", lambda: now[0]), \
-                mock.patch.object(sources.time, "sleep", lambda seconds: now.__setitem__(0, now[0] + seconds)):
-            for _ in range(3):
-                sources.rest_funding("BTCUSDT", T0, T0 + MINUTE)
-            for _ in range(3):
-                sources.rest_funding_all(T0, T0 + MINUTE)
-        self.assertEqual(asked, [(200, 0.0), (200, 1.25), (200, 2.5), (1000, 2.5), (1000, 8.5), (1000, 14.5)])
 
     def test_exchange_info_terms_are_verbatim_and_complete(self):
         observed, listed = sources.rest_exchange_info()

@@ -29,12 +29,14 @@ STAGE, SCRATCH = "trade-paper-recovery-check-", "paper-recovery-check-"  # a rec
 
 def input_start_within(contracts: int, declared: Mapping[str, int]) -> int:
     """INPUT_START_WITHIN_NS and the minutes the runner's reads of `contracts` contracts' `declared` WARMUP wait for
-    Binance's request budgets (engine.warmup_read.preread, funding_waits, engine.rest_pace) before it takes T."""
-    from engine import klines, rest_pace, warmup_read  # loads Nautilus, as _stopped
+    Binance's request budgets (engine.warmup_read.preread, engine.rest_pace) before it takes T. The funding table holds
+    every contract's settlements: two pages for each 8 hours (engine.klines.all_settlements)."""
+    from engine import klines, rest_pace  # loads Nautilus, as _stopped
     pages = [min(klines.LIMIT, count - at) for period, count in declared.items() if period != "FUNDING"
              for at in range(0, count, klines.LIMIT)]
     weight = contracts * sum(map(rest_pace.kline_weight, pages))
-    minutes = weight // rest_pace.WEIGHT_PER_MINUTE + 5 * min(warmup_read.funding_waits(contracts, declared.get("FUNDING", 0)))
+    minutes = weight // rest_pace.WEIGHT_PER_MINUTE + \
+        2 * (declared.get("FUNDING", 0) + 1) // rest_pace.FUNDING_PER_5_MINUTES * 5
     return INPUT_START_WITHIN_NS + minutes * 60 * 10**9
 
 

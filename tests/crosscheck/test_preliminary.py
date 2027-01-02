@@ -328,7 +328,7 @@ class Overlay(unittest.TestCase):
     def test_multi_symbol_funding_sweeps_bulk_and_splits_long_tail_outliers(self):
         """#5169: when many contracts need a short funding tail, _funding sweeps them with one rest_funding_all
         call, while splitting an unarchived long-tail outlier onto per-symbol rest_funding."""
-        bulk = [f"S{i}USDT" for i in range(40)]  # six pages wait less than 40 small reads, not than six
+        bulk = [f"S{i}USDT" for i in range(6)]
         outlier = "OUTUSDT"
         end_ms = DAY_MS + 15 * 24 * 60 * MINUTE
         tail_last = end_ms - 24 * 60 * MINUTE  # bulk already stored through day 14; outlier has none

@@ -140,8 +140,7 @@ are summary limitations, and a run in which no contract can start is `WARMUP_INS
 
 Paper and Live warm a source the same way at their own T, the first whole minute at least 30 s after their
 pre-read (`warmup_read.preread`). The pre-read reads every contract's klines that had closed 15 s before it began, and the
-declared funding history of all contracts at once (`fapi/v1/fundingRate` without a symbol) or of each, whichever waits less
-(`warmup_read.funding_waits`: a request for more than 200 rows draws on 100 in 5 minutes, another on 500), on a few threads at half
+declared funding history of all contracts at once (`fapi/v1/fundingRate` without a symbol), on a few threads at half
 of Binance's per-IP limits (`rest_pace.py`), so hundreds of contracts spread their reads over minutes
 (`docs/plans/paced-two-phase-warmup-20261203.zh.md`). From T + 15 s (a just-closed Binance kline was final by then in every probe) they fetch
 the declared history from Binance's public klines (`klines.py`, no credential) into a
