@@ -1,0 +1,1 @@
+- Documentation: the research site's pages were compared with the code and corrected, the rules for closing a research line have their own page, and the charts are static line drawings, tables or lists that fit the page on any screen width (#7158, #7159).

@@ -20,7 +20,7 @@ function Note({ x, y, children, anchor = 'middle' }: At & { children: string; an
   return <text className="note" x={x} y={y} textAnchor={anchor}>{children}</text>;
 }
 
-/** An arrow whose path ends on its last point, heading `to`; `plain` draws the line without the head. */
+/** An arrow whose path ends on its last point, heading `to`. */
 function Edge({ d, x, y, to, dashed, you }: { d: string; dashed?: boolean; you?: boolean } & At & { to: 'r' | 'l' | 'u' | 'd' }) {
   const turn = { r: 0, d: 90, l: 180, u: 270 }[to];
   return (
@@ -31,9 +31,9 @@ function Edge({ d, x, y, to, dashed, you }: { d: string; dashed?: boolean; you?:
   );
 }
 
-function Figure({ label, children, caption }: { label: string; children: ReactNode; caption?: ReactNode }) {
+function Figure({ children, caption }: { children: ReactNode; caption?: ReactNode }) {
   return (
-    <figure className="rd-fig not-prose" data-figure={label}>
+    <figure className="rd-fig not-prose">
       {children}
       {caption ? <figcaption>{caption}</figcaption> : null}
     </figure>
@@ -48,7 +48,7 @@ function Drawing({ w, h, label, on, children }: { w: number; h: number; label: s
 export function ResearchLoop({ children }: { children?: ReactNode }) {
   const label = '一轮研究：提假设、发布候选、预检与审查、登记、回放、审计与资格、报告与比较、反馈与排序，再回到提假设；登记时满 5 次未复盘要先复盘';
   return (
-    <Figure label="research-loop" caption={children}>
+    <Figure caption={children}>
       <Drawing w={800} h={246} label={label} on="wide">
         <Box x={0} y={44} w={112} label="你选路线" you />
         <Edge d="M112 59" x={184} y={59} to="r" you />
@@ -93,7 +93,7 @@ export function ResearchLoop({ children }: { children?: ReactNode }) {
 export function PrecheckLoop({ children }: { children?: ReactNode }) {
   const label = '发布候选后跑最短预检，再由独立 Agent 审查，四项通过才能登记；有故障或未通过就修源码，作为新候选重新发布；只有活动项没过时有例外，见图注';
   return (
-    <Figure label="precheck-loop" caption={children}>
+    <Figure caption={children}>
       <Drawing w={640} h={126} label={label} on="wide">
         {['发布候选', '最短预检', '独立审查', '可以登记'].map((name, i) => <Box key={name} x={i * 180} y={10} w={100} label={name} />)}
         <Edge d="M100 25" x={178} y={25} to="r" />
@@ -188,7 +188,7 @@ function ServiceLegend({ at, gap, y }: { at: number; gap: number[]; y: number })
 export function ServiceAccess({ children }: { children?: ReactNode }) {
   const label = '服务与存储：mcp 写研究账本，paper 写 paper 库，market-import 写市场目录，其余访问都是只读；mcp、paper、live 各经自己的代理使用 Docker';
   return (
-    <Figure label="service-access" caption={children}>
+    <Figure caption={children}>
       <Drawing w={800} h={290} label={label} on="wide">
         <ServiceGrid left={206} step={86} first={278} top={22} row={38} boxed />
         <ServiceLegend at={278} gap={[0, 46, 104, 208, 264]} y={278} />
@@ -205,8 +205,8 @@ export function ServiceAccess({ children }: { children?: ReactNode }) {
 export function LedgerTables({ children }: { children?: ReactNode }) {
   const wide = 184;
   return (
-    <Figure label="ledger-tables" caption={children}>
-      <div className="scroll">
+    <Figure caption={children}>
+      <div className="scroll" tabIndex={0} role="group" aria-label="研究账本各表的引用，可左右滚动">
         <Drawing w={800} h={364} label="研究账本各表的引用：run 指向 trial，trial 指向登记的网格点，网格点指向登记、候选和源码审查，登记与判断指向研究路线">
           <Box x={0} y={10} w={150} label="line_close" />
           <Box x={186} y={10} w={wide} label="research_line" />
@@ -269,7 +269,7 @@ export function EvidenceGates({ children }: { children?: ReactNode }) {
     },
   ];
   return (
-    <Figure label="evidence-gates" caption={children}>
+    <Figure caption={children}>
       <div className="gates">
         {gates.map((gate) => (
           <section key={gate.title}>
