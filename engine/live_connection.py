@@ -30,7 +30,8 @@ after the read and is not unknown: one in flight only disagrees until it settles
 former ID, is judged unknown when the next read shows it again. A kline is only ever Binance's own (engine.live_refetch), and only a restart's
 warm-up (design §3.3, §3.4) rebuilds the source's input. The same comparison runs every PERIODIC_SECONDS while entries are
 open, so a feed that looks connected but is dead is found too. While the account is flat, a connection near Binance's
-24 h cut is renewed natively between seconds 20 and 40 of a minute, away from the bar boundary.
+24 h cut is renewed natively between seconds 20 and 40 of a minute, away from the bar boundary; while the run holds, only
+one that carries market data, in the middle of an hour and while nothing but resting exits is open (renew).
 """
 from __future__ import annotations
 
@@ -41,7 +42,7 @@ import re
 import time
 from typing import Any
 
-from nautilus_trader.model import ClientId, TimeInForce
+from nautilus_trader.model import ClientId, OrderStatus, TimeInForce
 from nautilus_trader.common import SocketState
 from nautilus_trader.trading import Strategy
 
@@ -68,6 +69,10 @@ RECOVERABLE = frozenset({"disconnected", "unverified", LATE})
 # Reasons a check cannot clear for which an entry is denied natively and the run goes on (the user, 2026-11-13): a
 # missing bar, and the contract not TRADING at Binance, which reopens once it trades again and a check passes.
 DENIABLE = frozenset({"bars_missing", "contract_status"})
+# When a held run renews: entries stay closed for about 40 s after it, and a slow reconnect has until the minute's close.
+RENEW_HOLDING_MINUTES, RENEW_HOLDING_SECONDS = range(10, 50), range(20, 26)
+MARKET_ENDPOINT = "binance-futures-market-streams"  # Nautilus's name of the klines' and marks' connections, "-1" and on after the first
+RESTING = frozenset({OrderStatus.ACCEPTED, OrderStatus.TRIGGERED, OrderStatus.PARTIALLY_FILLED})
 CONTRACT_SECONDS = 60  # while the contract is not TRADING, its status is read this often
 PHANTOM_READS = 10  # flat reads that end a phantom however many failed between them
 ORPHAN_NS = 600 * 10**9  # flat after a missing bar, reduce-only orders still at Binance this long: a notice
@@ -699,14 +704,23 @@ def orphans(session, cache, read_ns: int) -> None:
 
 
 def renew(session, observer, now: float) -> None:
-    """Move Binance's 24 h disconnect into a flat moment: renew an old connection natively while nothing is open."""
+    """Renew a connection natively before Binance cuts it at 24 h, at a second nobody chooses: cut at a minute's close, one
+    loses klines, and the run takes no entry until it is flat. While the run holds, that is done to its market data alone, with no
+    entry open or on its way, no exit in flight, no comparison that just disagreed and no lost kline being read. Its exits stay at
+    Binance, and the user stream hears them. Entries are closed until the checks after it agree, and the next connection waits for that."""
     state = session.connection
     old = [key for key, since in state.connected.items() if now - since >= RENEW_AFTER_SECONDS]
-    if not old or session.pending_entries or time.gmtime().tm_sec not in RENEW_SECONDS:
+    moment = time.gmtime()
+    if not old or session.pending_entries or moment.tm_sec not in RENEW_SECONDS:
         return
     cache = observer.cache
-    if cache.positions_open() or pending_orders(cache, absent=session.absent.orders):
-        return
+    positions, orders = cache.positions_open(), pending_orders(cache, absent=session.absent.orders)
+    if positions or orders:
+        old = [key for key in old if key.split(" ", 1)[1].startswith(MARKET_ENDPOINT)]
+        if not positions or not old or moment.tm_min not in RENEW_HOLDING_MINUTES or moment.tm_sec not in RENEW_HOLDING_SECONDS \
+                or state.suspect or session.refetch.reading or session.refetch.asked \
+                or not all(order.is_reduce_only and order.status in RESTING for order in orders):
+            return
     client, endpoint = old[0].split(" ", 1)
     state.connected[old[0]] = now  # one attempt per day; the socket events that follow drive the check
     session.event("connection_renewed", strict=False, socket=old[0])
