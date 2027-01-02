@@ -165,7 +165,7 @@ COMMANDS = [
                 "reaches the network only through an egress proxy that admits Binance's public USD-M hosts. Membership "
                 "is the current month's at the market day. Paper runs add no trial count and no exposure. One run per "
                 "source at a time, and its memory reservation must fit the free paper memory (paper list). The source "
-                "names PAPER_RECOVERY, on_save or on_load, and is checked first: replayed over the market's last day, "
+                "names PAPER_RECOVERY, on_save and on_load, and is checked first: replayed over the market's last day, "
                 "recovering as Paper recovers it must order as it does uninterrupted (engine.recovery), with a "
                 "verdict."),
     command(paper_resume, "paper", "resume", "continue one unsealed run from its consistent native checkpoint", (

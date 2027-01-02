@@ -125,6 +125,9 @@ class GateTests(unittest.TestCase):
                    request(self.port, "POST", "/api/paper/runs", b'{"candidate": "a@1"}',
                            **{"Content-Type": "text/plain"})]
         self.assertEqual([status for status, _ in refused], [403, 403, 403, 415])
+        status, found = request(self.port, "POST", "/api/paper/machines", b'"' + b"a" * serve.BODY_LIMIT + b'"',
+                                **{"Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"})
+        self.assertEqual((status, "64 KiB" in json.dumps(found)), (413, True))
         self.daemon.start.assert_not_called()
         status, found = request(self.port, "POST", "/api/paper/runs", b'{"candidate": "a@1"}',
                                 **{"Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"})

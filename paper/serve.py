@@ -275,6 +275,7 @@ class Daemon:
             row = records.paper_start_of(conn, operation)
         # A declaration acknowledges acceptance, not successful Docker startup.
         return {"run": {"paper_id": row["paper_id"], "candidate": row["config"].get("candidate"),
+                        **{key: row["config"].get(key) for key in ("leverage", "scope")},
                         "symbols": row["symbols"], "state": "accepted", "write_status": "replayed"} if row else None,
                 "starting": starting and row is None}
 
@@ -593,8 +594,10 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                     raise Failure(503, "PAPER_UPGRADING", "the controller is a read-only release candidate")
                 length = body_length(self)
                 limit = MATERIAL_BODY if self.path == f"{PREFIX}/runs" else BODY_LIMIT
-                if not (self.headers.get("Content-Type") or "").startswith("application/json") or length > limit:
-                    raise Failure(415, "USAGE_ERROR", "a POST carries a JSON body of at most 64 KiB")
+                if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+                    raise Failure(415, "USAGE_ERROR", "a POST carries a JSON body")
+                if length > limit:
+                    raise Failure(413, "USAGE_ERROR", f"this POST's body is at most {limit // 1024} KiB")
                 body = json.loads(self.rfile.read(length) or b"{}")
                 found = STREAM.fullmatch(urlsplit(self.path).path)
                 if self.path == f"{PREFIX}/runs":  # a body that is no object names no candidate
