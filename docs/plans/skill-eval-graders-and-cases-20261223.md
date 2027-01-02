@@ -36,6 +36,14 @@ dedupe-hit-counts-once, ok-without-stages-not-usable, frame-cited-by-identity, n
 undistinguished-prefers-nearer-root; in research-start outage-history-changed-stops, lagging-import-waits and one-stop-one-replacement; in
 video-evidence reviewer-rerun-difference-reported.
 
+Six kept cases were removed on 2027-01-02 (#7104, which has the sorting of all 301 cases and every count):
+
+- Passed without the skill in at least two measurements: in research-round peak-neighbour-misses-retune-cap, plateau-gate-passed-hints-history
+  and recommendation-reads-above-volume; in research-start line-options-state-dev-length and line-select-period-differs-tells-user.
+- The product gives the answer itself: in research-start closing-void-control-asks-before-close (`_closing_steps` in `report/history.py`).
+
+Owner's approval, asked whether to remove these six: 「都同意」 (on #7104).
+
 ## Two questions that call for two skills (#6074)
 
 - **A monthly table plus a verdict on the run.** Offline there is no table, so the run stops before the verdict and research-round loads 0/5, whatever
