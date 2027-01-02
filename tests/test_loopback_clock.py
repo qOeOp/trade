@@ -116,11 +116,12 @@ print({os.sched_getscheduler(int(thread)) for thread in os.listdir(f"/proc/{keep
             clock.check("30.0 1 1")
 
     def test_redis_beside_the_clock_gets_its_real_time_and_the_runners_stream_ids(self):
-        self.assertEqual(redis_clock.patches(), [])  # without the clock the product is left as it is
+        self.assertEqual([patch.attribute for patch in redis_clock.patches()], ["start"])  # without the clock: only another port
         child = mock.Mock()
         waited = child.wait
         with mock.patch.dict(os.environ, {clock.CLOCK: "30.0 1 1"}), mock.patch.object(redis_child, "command") as sent, \
-                mock.patch.object(redis_child, "start", return_value=(child, 7)):
+                mock.patch.object(redis_child, "start", return_value=(child, 7)), \
+                mock.patch.object(redis_child, "ready", return_value=True):
             health = paper_redis.HEALTH_SECONDS
             with contextlib.ExitStack() as stack:
                 for patch in redis_clock.patches():
@@ -138,6 +139,16 @@ print({os.sched_getscheduler(int(thread)) for thread in os.listdir(f"/proc/{keep
         entry = sent.call_args.args[3]
         self.assertRegex(entry, r"^[0-9]+-\*$")
         self.assertGreaterEqual(int(entry[:-2]), before)
+
+    def test_a_redis_child_whose_port_is_taken_starts_on_another(self):
+        taken, up = mock.Mock(), mock.Mock()
+        taken.poll.return_value, up.poll.return_value = 1, None
+        for children, found in (([(taken, 1), (up, 2)], (up, 2)), ([(up, 3)], (up, 3)),
+                                ([(taken, n) for n in range(redis_clock.STARTS)], (taken, redis_clock.STARTS - 1))):  # not for its port
+            with self.subTest(children=len(children)), mock.patch.object(redis_child, "ready", side_effect=lambda process, port: process is up):
+                start = mock.Mock(side_effect=children)
+                self.assertEqual(redis_clock.elsewhere(start)("directory"), found)
+                self.assertEqual(start.call_count, len(children))
 
     def test_redis_beside_another_date_gets_the_runners_stream_ids_at_the_real_rate_too(self):
         with mock.patch.dict(os.environ, {clock.CLOCK: "1.0 1 1"}):

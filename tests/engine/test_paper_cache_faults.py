@@ -18,6 +18,7 @@ import uuid
 from engine import redis_child
 from engine.config import Refusal
 from engine.paper_redis import CacheUnavailable, NativeCache
+from tests.live_loopback.redis_clock import elsewhere
 
 IDENTITY, TRADER = "fault-identity", "TRADER-001"
 
@@ -31,6 +32,7 @@ def journal(output: Path, line: str) -> None:
 class CacheFaultTests(unittest.TestCase):
     def setUp(self):
         self.output = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.object(redis_child, "start", elsewhere(redis_child.start)))  # modules run beside it
         self.cache = NativeCache(self.output, IDENTITY, TRADER)
         self.addCleanup(lambda: self.cache.close())
         journal(self.output, "warmup")
