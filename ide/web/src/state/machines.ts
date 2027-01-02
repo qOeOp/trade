@@ -22,9 +22,9 @@ export const machines = atom<readonly Machine[] | null>(null);
 export const useMachines = () => useAtom(machines) ?? NONE;
 const NONE: readonly Machine[] = [];
 export const machineOf = (name: string) => machines.get()?.find((m) => m.name === name);
-/** The "Remote machines" dialog: open on its list, or on registering one; `back` opens again the dialog that gave way to it,
- *  once it closes. */
-export const machinesDialog = atom<{ page: "list" | "register"; back?: () => void } | null>(null);
+/** The "Remote machines" dialog: open on its list, or on registering one; `back`: the version whose "Run paper" opens
+ *  again once it closes. */
+export const machinesDialog = atom<{ page: "list" | "register"; back?: string } | null>(null);
 
 // What each machine says while this page's own server does not answer: nothing newer than it last said.
 export const LOST = { code: "EXEC_PAGE_UNAVAILABLE", message: "This page's own server does not answer, so no machine can be read." };

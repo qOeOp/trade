@@ -22,7 +22,7 @@ export function useRunOn(candidate: string): (place: Place) => string | null {
  *  take the start now, before it is asked. */
 export function RunOn({ candidate, value, onChange, disabled }: { candidate: string; value: Place; onChange: (place: Place) => void; disabled: boolean }) {
   const all = useMachines(), here = useListingAt(null), why = useRunOn(candidate), now = useNow(5000);
-  const register = <TextButton className="-mx-1" disabled={disabled} onClick={() => { startDialog.set(null); machinesDialog.set({ page: "register", back: () => startDialog.set(candidate) }); }}>Register a machine…</TextButton>;
+  const register = <TextButton className="-mx-1" disabled={disabled} onClick={() => { startDialog.set(null); machinesDialog.set({ page: "register", back: candidate }); }}>Register a machine…</TextButton>;
   if (!all.length) return <p className="flex items-center gap-1 text-fg-muted"><span className="mr-3 text-fg-faint">Runs on</span>{HERE} · {register}</p>;
   const state = (place: Place, machine?: Machine) => {
     const blocked = why(place), free = (machine ? machine.paper.value : here)?.memory?.free;

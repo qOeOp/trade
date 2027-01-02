@@ -4,6 +4,7 @@ import { ApiError } from "../../lib/transport";
 import { ACTIVE } from "../../model/chain";
 import { useAtom } from "../../state/atom";
 import { confirmMachine, machinesDialog, proposeMachine, readMachine, removeMachine, useMachines, type Machine, type Proposed } from "../../state/machines";
+import { startDialog } from "../../state/paper";
 import { useNow } from "../../ui/hooks/useNow";
 import { FieldLabel, FormButton, TextField } from "../../ui/Field";
 import { PanelDialog } from "../../ui/PanelDialog";
@@ -105,9 +106,9 @@ function Register({ onDone, onBack }: { onDone: () => void; onBack: (() => void)
   );
 }
 
-function Machines({ page, back }: { page: "list" | "register"; back?: () => void }) {
+function Machines({ page, back }: { page: "list" | "register"; back?: string }) {
   const all = useMachines(), now = useNow(5000), [adding, setAdding] = useState(page === "register"), [removed, setRemoved] = useState<{ name: string; line: string | null } | null>(null);
-  const close = () => { machinesDialog.set(null); back?.(); };
+  const close = () => { machinesDialog.set(null); if (back) startDialog.set(back); };
   return (
     <PanelDialog close={close} title={adding ? "Register a remote machine" : "Remote machines"}
                  note={adding ? "Another computer of yours that runs Paper and Live, reached over SSH." : "Computers of yours that runs can start on, beside this one."}>
