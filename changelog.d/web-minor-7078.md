@@ -1,0 +1,1 @@
+- Fixed — ide: "Connect DoltHub" in About this deployment closes it before its own page opens, and "Not replayed" in the history table reads at the contrast of the words beside it (#7078)

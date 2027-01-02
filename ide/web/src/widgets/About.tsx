@@ -28,13 +28,13 @@ function Row({ name, children }: { name: string; children: ReactNode }) {
   return <><dt className="text-fg-faint">{name}</dt><dd className="min-w-0 break-words text-fg-muted">{children}</dd></>;
 }
 
-function Ledger({ about }: { about: About }) {
+function Ledger({ about, leave }: { about: About; leave: () => void }) {
   const gap = ledgerGap(about), place = about.ledger?.remote ? placeOf(about.ledger.remote) : null, fault = copyFault(about);
   return (
     <>
       <Row name="Ledger">
         {gap ?? (place?.href ? <External href={place.href}><Mono>{place.name}</Mono></External> : <Mono>{place?.name}</Mono>)}
-        {about.ledger?.running && !about.ledger.remote && !about.refusal && <> · <Pressable onClick={() => openLedgerPage("dolthub")} className="text-fg hover:underline">Connect DoltHub</Pressable></>}
+        {about.ledger?.running && !about.ledger.remote && !about.refusal && <> · <Pressable onClick={() => { leave(); openLedgerPage("dolthub"); }} className="text-fg hover:underline">Connect DoltHub</Pressable></>}
       </Row>
       {about.ledger?.commit && <Row name="Ledger commit"><Mono>{shortSha(about.ledger.commit)}</Mono></Row>}
       {fault && <Row name="Public copy"><Fault tone="fail">{fault.long}</Fault></Row>}
@@ -76,8 +76,9 @@ export function ReleaseStatus() {
   </span>;
 }
 
-/** What this deployment runs and where to go next. It only reads: every value is changed in the deployment. */
-function AboutBody() {
+/** What this deployment runs and where to go next. It only reads: every value is changed in the deployment. `leave`
+ *  closes it, before a page of its own opens. */
+function AboutBody({ leave }: { leave: () => void }) {
   const reading = useAbout(), behind = reading.kind === "ready" ? releaseBehind(reading.about) : null;
   return (
     <div className="space-y-3 text-dense">
@@ -88,7 +89,7 @@ function AboutBody() {
             <External href={commitHref(reading.about.build)}><Mono>{shortSha(reading.about.build)}</Mono></External>
           </Row>
           {behind && <Row name="Released"><Fault tone="misses">{behind.long}</Fault></Row>}
-          <Ledger about={reading.about} />
+          <Ledger about={reading.about} leave={leave} />
         </>}
         {reading.kind === "reading" && <>
           <Row name="Version"><Skeleton className="w-24" /></Row>
@@ -117,7 +118,7 @@ export function AboutDialog({ open, onClose }: { open: boolean; onClose: () => v
   useRead(open);
   return (
     <PanelDialog open={open} close={onClose} title="About this deployment" note="Read only. These are set in the deployment's configuration.">
-      <AboutBody />
+      <AboutBody leave={onClose} />
     </PanelDialog>
   );
 }
