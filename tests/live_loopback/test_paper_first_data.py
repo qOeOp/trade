@@ -2,6 +2,7 @@
 stream fails (#7040)."""
 from __future__ import annotations
 
+import re
 import time
 import unittest
 
@@ -23,7 +24,7 @@ class PaperFirstDataTests(unittest.TestCase):
         start = run.wait(lambda: run.lines("waiting"), "input start")[0]["until_ns"]
         run.wait(lambda: time.time_ns() > start + SECOND, "warm-up")
         run.venue.bar(HELD, TERMS["price"], volume=2)
-        run.wait(lambda: run.lines("order", type="OrderInitialized", instrument_id=IID), "the entry", 90)
+        run.wait(lambda: re.search(r"^probe bar \d+ 2 ", run.said(), re.M), "the bar of the entry", 90)
         return run, start
 
     @staticmethod
@@ -33,7 +34,7 @@ class PaperFirstDataTests(unittest.TestCase):
     def test_an_entry_waits_for_it_and_goes_out(self):
         run, start = self.begin()
         run.wait(lambda: time.time_ns() > start + 75 * SECOND, "some seconds of waiting", 60)
-        self.assertEqual([event["type"] for event in run.lines("order", instrument_id=IID)], ["OrderInitialized"])
+        self.assertEqual(run.lines("order"), [])  # one that waits has no event yet
         self.lost = False
         run.wait(lambda: self.opened(run), "the entry that waited", 90)
         self.assertEqual(run.lines("entry_not_sent"), [])
