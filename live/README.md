@@ -287,8 +287,8 @@ start holds the run to the market's. `live compare` replays on the market's: a d
 entries and those waiting to be sent are denied natively, exits go on. The source cancels its own resting entries.
 
 A connection older than 23 hours is renewed natively (`reconnect_socket`) before Binance cuts it: any while nothing is open; while the
-run holds, its market data alone, one at a time, in minutes 10 to 49 of the hour, with no entry open and no order on its way. Entries
-are closed for about 40 seconds after it, so a source that decides at other minutes than around the hour can lose one then. `live compare` attributes
+run holds, its market data alone, one at a time, in minutes 10 to 49 of the hour and seconds 20 to 25, with no entry open and no order on its way. Entries
+are closed for about 40 seconds after each, and a pool of 513 contracts has about 8; so a source that decides at other minutes than around the hour can lose one then. `live compare` attributes
 what the gate delayed, withdrew or denied to the cause `entry_gate`
 ([entry hold](../docs/plans/live-entry-hold-20261113.zh.md)). A socket down for a minute, a check not passed in ten, ten minutes of comparisons without a usable read
 (`account_unread`, then `account_read`), entries
