@@ -14,7 +14,7 @@ import time
 from engine.config import is_leverage
 from engine.live_errors import REFUSALS, LiveRefusal
 from engine.live_venue import EVIDENCE_TOLERANCE
-from ledger import db, paper as paper_records
+from ledger import db, execution, paper as paper_records
 from shared.errors import Refusal
 from live import admission, authority, configuration, credentials, dossier, key, notify, passphrase, prices, reconcile
 from live import release, runs, state, views, wallet_replay
@@ -125,22 +125,23 @@ def candidate(config: configuration.Configuration, ref: str) -> dict:
     replay (ledger.paper.last_research_symbols) the market's current month holds, or that month's pool when it replayed the
     pool (`pool`; market.universe.offered), and Binance trades (`last_symbols`), and
     the rest (`outside` that month; `not_trading` with Binance's status, None when it did not answer), as Paper offers
-    them (paper.preparation.defaults); all None without a research replay. While the
+    them (paper.preparation.defaults), and the leverage it traded at (`last_leverage`, None for one a run cannot take); all None without a research replay. While the
     current month's universe can neither be read nor computed (market.universe.begun), every contract of that replay is offered
     and `outside` is None: a preparation then refuses LIVE_UNIVERSE (_universe), and the page's other rows are still read."""
     from market.universe import offered
     head = _head(config, ref)
     with db.read_as_of(_profile(config), head["research_at"]) as reader:
         last = paper_records.last_research_symbols(reader, head["source_sha256"])
+        traded = last and admission.leverage({"input_coverage": execution.recorded_coverage(reader, last["trial_id"])})
     if last is None:
-        return {**head, "last_symbols": None, "pool": False, "outside": None, "not_trading": None}
+        return {**head, "last_symbols": None, "last_leverage": None, "pool": False, "outside": None, "not_trading": None}
     try:
         held, absent = offered({"root": str(config.market_root)}, last, time.time_ns())
     except Refusal:
         held, absent = last["symbols"], None
     stopped = prices.not_trading(held)
     return {**head, "last_symbols": [symbol for symbol in held if symbol not in (stopped or {})], "pool": last["pool"],
-            "outside": absent, "not_trading": stopped}
+            "last_leverage": traded if is_leverage(traded) else None, "outside": absent, "not_trading": stopped}
 
 
 def evidence_view(config: configuration.Configuration, evidence: Evidence, ref: str, symbols: list[str],

@@ -239,8 +239,20 @@ test("replay evidence is read at the run's leverage, and waits for a valid one",
   assert.deepEqual([row(cols, "evidence").mark, row(cols, "evidence").reason], ["fail", "Waits for a valid leverage."]);
   assert.notEqual(row(cols, "paper").reason, "Waits for a valid leverage.", "Paper reconciliation does not depend on the leverage");
   assert.match(row(columns(view(), null, { edits: { leverage: "5" } }), "evidence").reason, / at 5×, /);
-  assert.equal(model.launchLeverage(view(), { leverage: "126" }), null);
-  assert.equal(model.launchLeverage(view(), {}), "3");
+  assert.equal(model.launchLeverage(view(), source(found), { leverage: "126" }), null);
+  assert.equal(model.launchLeverage(view(), source(found), {}), "3");
+});
+
+test("the leverage is the last research replay's, 3x without one, and a typed one stays (#7061)", () => {
+  const at = (over, edits = {}) => { const read = source(found, over), item = row(columns(view(), null, { source: read, edits }), "leverage");
+    return [item.value, item.mark, item.source, model.launchValues(view(), read, edits).leverage]; };
+  assert.deepEqual(at({ lastLeverage: "5" }), ["5", "pass", "Last research replay of this candidate", "5"]);
+  assert.deepEqual(at({ lastLeverage: null }), ["3", "pass", "Default 3×", "3"]);
+  assert.deepEqual(at({ lastLeverage: "5" }, { leverage: "3" }), ["3", "pass", "Last research replay 5×", "3"]);
+  assert.deepEqual(at({ lastLeverage: "5" }, { leverage: "" }).slice(0, 2), ["", "fail"], "emptied to type another");
+  const reading = { read: "reading", sourceHash: null, entryClass: null, lastSymbols: null, lastLeverage: null };
+  assert.deepEqual(at(reading).slice(0, 3), [null, "wait", ""], "no default stands where the replay's is about to");
+  assert.deepEqual(at(reading, { leverage: "3" }).slice(0, 2), ["3", "pass"]);
 });
 
 test("the Paper reconciliation says it is comparing, why none matches, or which run does; it holds back Start, not the account check (#3894)", async () => {
@@ -365,8 +377,8 @@ test("a row says what is asked for it: being read, no answer, or neither where i
   const unread = (read) => columns(view(), null, { source: { ...source(null), read, sourceHash: null, entryClass: null, lastSymbols: null, outside: null, history: null, paper: null } });
   for (const [read, said] of [["reading", "reading"], ["unknown", "silent"]]) {
     const cols = unread(read);
-    assert.deepEqual(asked(cols), { candidate: said, contracts: said });
-    for (const id of ["candidate", "history", "contracts", "evidence", "paper"]) assert.equal(row(cols, id).mark, "wait", `${read} ${id}`);
+    assert.deepEqual(asked(cols), { candidate: said, contracts: said, leverage: said });
+    for (const id of ["candidate", "history", "contracts", "leverage", "evidence", "paper"]) assert.equal(row(cols, id).mark, "wait", `${read} ${id}`);
     for (const id of ["history", "evidence", "paper"]) assert.equal(row(cols, id).reason, "Read after the candidate.");
   }
   const at = (state, asking) => columns(view(), null, { source: source({ ...found, state, asking }, { history: { ...passed, state: state === "found" ? "passed" : state, asking }, paper: { state: state === "found" ? "reconciled" : state, paperId: 7, reasons: [], asking } }) });

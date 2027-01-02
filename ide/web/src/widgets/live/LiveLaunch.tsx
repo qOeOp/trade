@@ -39,7 +39,7 @@ export function LiveLaunch({ version }: { version: string | null }) {
   const read = useLiveSource(version), symbols = launchSymbols(read, edits);
   // A replay from the wallet the account check read, asked from the Replay at wallet row (live/wallet_replay.py).
   // It belongs to the version, contracts and leverage it was asked for: another choice asks nothing.
-  const leverage = launchLeverage(view, edits), asking = `${read?.candidate}/${leverage}/${symbols?.join()}`;
+  const leverage = launchLeverage(view, read, edits), asking = `${read?.candidate}/${leverage}/${symbols?.join()}`;
   const [replay, setReplay] = useState<{ wallet: string; n: number; asking: string } | null>(null);
   const history = useLiveHistory(read), paper = useLivePaper(read, symbols);
   const evidence = useLiveEvidence(read, symbols, leverage, replay?.asking === asking ? replay : null);
@@ -57,7 +57,7 @@ export function LiveLaunch({ version }: { version: string | null }) {
   useEffect(() => setExcused((names) => names.filter((name) => unread.includes(name))), [unread.join()]);  // it answered: a later silence is asked again
   const checking = useLiveAction(), starting = useLiveAction();
   const input = { view, source, edits, checked, checking: checking.busy, reading, environment, ...others, excused: trusted };
-  const columns = launchColumns(input), values = launchValues(view, edits);
+  const columns = launchColumns(input), values = launchValues(view, source, edits);
   // Said once: a chosen machine that was not read says why in its line of Run on.
   const closed = unavailableReason(view) !== null, above = machine === null || view.availability === "ready" ? unavailableReason(view) : null;
   const canStart = ready(columns) && Boolean(actions.prepare && actions.start);
@@ -115,10 +115,10 @@ export function LiveLaunch({ version }: { version: string | null }) {
     showLiveRun(id);
   });
   /** A value back at its default (the Live settings', or the last research replay's contracts) is no edit, so Reset
-   *  limits shows only while a limit differs from it. */
+   *  limits shows only while a limit differs from it. A leverage typed stays one: a later read must not replace it. */
   const edit = (id: string, value: string) => update((base) => {
     const { [id]: _was, ...rest } = base.edits;
-    const standard = id === "contracts" ? source?.lastSymbols?.join(", ") : view.planFields.find((field) => field.id === id)?.value;
+    const standard = id === "leverage" ? null : id === "contracts" ? source?.lastSymbols?.join(", ") : view.planFields.find((field) => field.id === id)?.value;
     return { edits: value === standard ? rest : { ...rest, [id]: value } };
   });
   const limitsEdited = LIMITS.some((id) => id in edits);

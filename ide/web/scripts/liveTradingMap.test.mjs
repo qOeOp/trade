@@ -15,7 +15,7 @@ const run = () => ({
 });
 
 test("the launch page's candidate keeps Live's read, or why there is none, and its evidence exactly", () => {
-  const read = { candidate: "retest@1", research_at: "head", source_sha256: "actual", entry_class: "Actual", last_symbols: ["BTCUSDT"], pool: true, outside: ["OLDUSDT"], not_trading: { MOVRUSDT: "SETTLING" } };
+  const read = { candidate: "retest@1", research_at: "head", source_sha256: "actual", entry_class: "Actual", last_symbols: ["BTCUSDT"], last_leverage: "5", pool: true, outside: ["OLDUSDT"], not_trading: { MOVRUSDT: "SETTLING" } };
   const evidence = liveEvidencePresentation({ state: "found", tolerance: "0.1", research_at: "head",
     replays: [{ trial_id: 7, starting_balance_usdt: "95.000000000000000001" }] });
   assert.deepEqual(evidence, { state: "found", tolerance: "0.1", replays: [{ trialId: 7, balance: "95.000000000000000001" }], wallet: [], walletRefusal: null });
@@ -27,9 +27,9 @@ test("the launch page's candidate keeps Live's read, or why there is none, and i
     [["invalid", ["AUDIT_FAILED"], null, null], ["passed", [], 0.2, 0.1]]);
   assert.equal(replayed.walletRefusal, "LIVE_REPLAY_BUSY");
   assert.deepEqual(liveSourcePresentation("retest@1", read, evidence),
-    { candidate: "retest@1", read: "found", sourceHash: "actual", entryClass: "Actual", lastSymbols: ["BTCUSDT"], pool: true, outside: ["OLDUSDT"], stopped: ["MOVRUSDT"], evidence });
+    { candidate: "retest@1", read: "found", sourceHash: "actual", entryClass: "Actual", lastSymbols: ["BTCUSDT"], lastLeverage: "5", pool: true, outside: ["OLDUSDT"], stopped: ["MOVRUSDT"], evidence });
   for (const state of ["reading", "absent", "unknown"]) assert.deepEqual(liveSourcePresentation("retest@1", state, evidence),
-    { candidate: "retest@1", read: state, sourceHash: null, entryClass: null, lastSymbols: null, pool: false, outside: null, stopped: null, evidence: null });
+    { candidate: "retest@1", read: state, sourceHash: null, entryClass: null, lastSymbols: null, lastLeverage: null, pool: false, outside: null, stopped: null, evidence: null });
   assert.equal("purpose" in liveRunPresentation(run()), false, "a run has no purpose: the operator source catalog is gone");
 });
 
