@@ -265,7 +265,7 @@ def window(pack: Mapping) -> tuple[int, int]:
     start = warmed["at_ns"]
     end = max((row["ts_event"] for row in pack["market"] if row.get("kind") == "bar"), default=start) \
         + shared.MILLISECOND_NS
-    if end <= start + shared.MINUTE_NS:
+    if end < start + shared.MINUTE_NS:
         raise refuse("LIVE_COMPARE_EMPTY", "the run's source received no whole minute", missing=("bars",))
     return start, end
 
