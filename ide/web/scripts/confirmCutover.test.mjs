@@ -3,7 +3,6 @@
 // as an archive for good when it is not published; Paper's runs) and only then writes the confirmation.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { renderToStaticMarkup } from "react-dom/server";
 import { drawn, hooks, text, walk } from "./harness.mjs";
 import { namespace } from "./load.mjs";
 
@@ -79,6 +78,9 @@ test("a confirmation is sent once, its refusal shown until one is taken, and the
   assert.deepEqual([sent.at(-1), bar.length], ["back", 2]);
 });
 
+/** The text a tree reads with its own components drawn. */
+const read = (node) => Array.isArray(node) ? node.map(read).join("") : typeof node?.type === "function" ? read(node.type(node.props)) : node?.type ? read(node.props.children) : text(node);
+
 test("a withdrawn line with nothing newer: research has stopped already, before and after the confirmation, and a line that still needs its history test cannot be closed", async () => {
   const shown = async (withdrawn, cutover = null) => {
     const runner = hooks({ effects: "every" });
@@ -88,7 +90,7 @@ test("a withdrawn line with nothing newer: research has stopped already, before 
     const props = { version: "0.10.0", close() {} };
     runner.render(ConfirmCutover, props);
     await new Promise((resolve) => setTimeout(resolve, 0));
-    return renderToStaticMarkup(runner.settle(ConfirmCutover, props)).replace(/<[^>]*>/g, "");
+    return read(runner.settle(ConfirmCutover, props));
   };
   const moved = { version: "0.10.0", line: "v0.10" }, gone = /version 0\.9\.11 was withdrawn and line v0\.9 has no newer one, so research has stopped/;
   const before = await shown("0.9.11"), after = await shown("0.9.11", moved);
