@@ -81,7 +81,7 @@ class CutBatchTests(unittest.TestCase):
         proven not to be there, they leave nothing to reconcile (#6771)."""
         with Loopback(wallet="5000", symbols=SYMBOLS) as run:
             run.start()
-            run.ready()
+            run.opens()
             found = cut(run, 7)
         self.assertEqual((found["filled_at_cut"], found["stops_at_cut"], found["most_bare"]), (1 + GROUP, 1, GROUP), found)
         self.assertEqual((found["stopping"], found["exit"], found["left"]), (["protection_missing"], 0, [0, 0, 0]), found)
@@ -92,7 +92,7 @@ class CutBatchTests(unittest.TestCase):
         one by one, it says that its positions are unresolved; the entries behind the group are never sent."""
         with Loopback(wallet="5000", symbols=SYMBOLS) as run:
             run.start()
-            run.ready()
+            run.opens()
             found = cut(run, 100)
             self.assertTrue(run.named("unresolved"), found)
         self.assertEqual((found["most_bare"], found["left"][:2], found["exit"]), (GROUP, [1 + GROUP, 1], 1), found)

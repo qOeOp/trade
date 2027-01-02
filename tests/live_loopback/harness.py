@@ -240,6 +240,14 @@ class Loopback:
             time.sleep(0.1)
         return at
 
+    def opens(self) -> int:
+        """ready(), and the start's first minute gone by with its data (engine.live_bars.first_data): an entry decided from here
+        on, on no bar too, does not wait for it. Returns T in ns."""
+        at = self.ready()
+        while time.time_ns() < at + 62_000_000_000:
+            time.sleep(0.1)
+        return at
+
     def enter(self) -> None:
         """Warm up, then the probe's long entry (command 2): returns once its stop is working at the venue."""
         self.ready()

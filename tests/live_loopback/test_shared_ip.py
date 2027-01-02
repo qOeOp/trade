@@ -17,7 +17,7 @@ class SharedIpTests(unittest.TestCase):
         for run in runs:
             run.start()
         for run in runs:
-            run.ready()
+            run.opens()
         runs[0].wait(lambda: 5 < time.time() % 60 < 50, 70, "both to hear the next close")
         close = (int(time.time()) // 60 + 1) * 60
         for run in runs:

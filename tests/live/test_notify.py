@@ -544,6 +544,8 @@ class Sending(Base):
         self.assertIn("entries are open", texts[1])
         self.assertIn("a bar is missing from the feed, so entries are closed", texts[2])
         self.assertIn("starts again and warms up", texts[2])
+        gate[-1]["symbol"] = "ETHUSDT"
+        self.assertIn("missing from the feed (ETHUSDT, perhaps others too), so entries", notify.messages(run(gate=gate))[-1][1])
 
     def test_a_start_again_to_warm_up_is_noticed_once_and_so_is_the_reopening(self):
         restarts = [{"event": "warmup", "observed_ns": "1", "held": None},  # the first start: nothing to say

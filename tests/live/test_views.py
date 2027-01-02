@@ -271,6 +271,10 @@ class LiveViewTests(LiveViewFixture):
                               ("entries_closed", ["account_mode"])]
                              + [("entries_closed", ["disconnected"])] * 3)
 
+    def test_a_missing_bar_names_its_contract(self):
+        self.native("entries_closed", reason="bars_missing", bar_type="ETHUSDT-PERP.BINANCE-1-MINUTE-LAST-EXTERNAL")
+        self.assertEqual(self.gate()["gate"][-1]["symbol"], "ETHUSDT")
+
     def test_a_reopening_keeps_the_closing_it_answers_and_the_closings_after_it(self):
         # #4363, #5001: a reopening is told only after a closing that was, however many reconnects are between them.
         self.native("entries_closed", reason="unverified")

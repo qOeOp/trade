@@ -223,7 +223,8 @@ Each is denied natively and never sent, but for one Binance refuses (`entry_marg
 | `entry_during_market_exit` | its source is closing everything (`market_exit`) |
 | `entry_while_interrupted` | the run is being interrupted, to start again |
 | `entry_outside_membership` | its contract is outside the universe now, or Binance has scheduled its delisting |
-| `entry_while_contract_not_trading` | its contract is not `TRADING` |
+| `entry_before_first_data` | it was decided on no bar before the start's first data was complete |
+| `entry_while_contract_not_trading` | its contract is not `TRADING`, or trades again and has not delivered its first data |
 | `contract_status` | the same, for an entry that already waited when the contract stopped trading |
 | `entry_terms_changed` | Binance made its contract's tick finer, or lowered its minimum notional, since this start loaded them |
 | `entry_while_bars_missing` | a bar is missing and the run holds a position |
@@ -269,6 +270,11 @@ second failed warm-up ends the run ([decision](../docs/plans/live-bars-missing-r
 reduce-only orders left at Binance, the run waits with entries closed and cancels nothing; after ten minutes the user is told
 (`orphan_orders`). A bar pushed again is journalled as `bar_repeated` and never reaches the source; a longer kline received
 more than 60 seconds after its close is a `late_aggregate` row.
+
+**After a start** nothing is entered until every contract that Binance lists as trading has delivered its first mark price and its
+first minute: Nautilus asks for a stream once, so one whose connection failed never comes. An entry decided on a bar waits in the queue
+meanwhile, without the 60 seconds' limit above (`entry_held`, reason `first_data`); one decided on no bar, as in `on_start`, is denied natively (`entry_before_first_data`). A first minute read from Binance's REST (above) shows no stream unless its push follows, so the next one is waited for, 90 seconds from its close. Data still missing 90 seconds after the sources started is a missing bar; `entries_closed` and the notice
+name one such contract, and the run starts again. As after any missing bar, an entry that a flat run's source decides on no bar before that is refused and ends the run (#7169).
 
 **A contract not trading** (`contract_status`) closes entries on that contract alone: they are denied natively, positions and
 their exchange stops stay, and the others trade on. Its status is read every minute, and entries reopen as after a reconnect.
