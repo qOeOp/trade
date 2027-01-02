@@ -1,0 +1,1 @@
+- Fixed — IDE: the research page opens its lineage on the selected version every time. When the page first laid the canvas out without its panels, the version could end up out of view below them (#7178).

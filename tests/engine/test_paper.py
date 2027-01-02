@@ -21,7 +21,7 @@ from unittest import mock
 
 from nautilus_trader.adapters.binance import BinanceBar
 from nautilus_trader.common import SocketState
-from nautilus_trader.model import (BarType, CustomData, FundingRateUpdate, InstrumentId, MarkPriceUpdate, OrderSide, OrderStatus, OrderType, Price,
+from nautilus_trader.model import (BarType, Currency, CustomData, FundingRateUpdate, InstrumentId, MarkPriceUpdate, Money, OrderSide, OrderStatus, OrderType, Price, Quantity,
                                    TriggerType)
 from nautilus_trader.trading import Strategy
 
@@ -950,10 +950,17 @@ class PauseTests(unittest.TestCase):
         cases = (("an order cannot wait for T", None, None, ["refusal", "entry_not_sent", "stop_requested"]),
                  (None, CacheUnavailable("gone"), None, ["refusal"]),
                  (None, None, ("TRADES_NOT_SERVED", ["R1"]), ["refusal"]),
+                 (None, None, "on_bar", []),
+                 (None, None, "fill_model", []),
                  (None, None, None, []))
+        self.addCleanup(strategy_runtime.clear_failures)
         for why, dead, breach, journalled in cases:
             with self.subTest(why or dead or breach):
                 paper_journal.STOP.clear()
+                paper_journal.STOP_REASON.clear()
+                strategy_runtime.clear_failures()
+                if raised := breach in ("on_bar", "fill_model"):
+                    strategy_runtime.execution_failure(breach, RuntimeError("boom"), self.source)
                 session = SimpleNamespace(backend=mock.Mock(**{"health.side_effect": dead}), ready=not why, refused=why,
                                           held=False, supported=True, holding=False, saved={"sources": {}},
                                           callback=nullcontext, try_cut=mock.Mock())
@@ -964,9 +971,12 @@ class PauseTests(unittest.TestCase):
                 with mock.patch.object(paper_journal, "SESSION", session), \
                         mock.patch.object(paper_journal, "journal") as journal, \
                         mock.patch.object(paper.paper_terms, "QUEUE", [entry]), \
-                        mock.patch.object(paper.strategy_runtime, "breaches", return_value=breach), \
+                        mock.patch.object(paper.strategy_runtime, "breaches", return_value=None if raised else breach), \
                         mock.patch.object(paper.checkpoint, "dirty"):
                     self.recorder.on_stop_timer(None)
+                if raised:
+                    self.assertEqual(paper_journal.STOP_REASON, [
+                        "PAPER_RECORDER_FAILED" if breach == "fill_model" else "PAPER_STRATEGY_FAILED"])
                 self.assertEqual([call.args[0] for call in journal.call_args_list], journalled)
                 self.assertEqual(send.call_count, 0 if why or dead or breach else 1)
 
@@ -1441,7 +1451,7 @@ class SnapshotTests(unittest.TestCase):
         replay values the minute at its MARK bar's close (audit runs 52 to 54: 0.004 BTC at 63,813.67, the next
         minute's first mark, instead of 63,819.52, the minute's last)."""
         recorder = paper_recorder.Recorder(paper_recorder.RecorderConfig([str(IID)], {}))
-        from nautilus_trader.model import PositionSide, Quantity
+        from nautilus_trader.model import PositionSide
         position = SimpleNamespace(id="P-1", instrument_id=IID, quantity=Quantity.from_str("2"), side=PositionSide.LONG,
                                    avg_px_open=Decimal(100),
                                    realized_pnl="0 USDT",
@@ -1459,7 +1469,7 @@ class SnapshotTests(unittest.TestCase):
     def test_a_settlement_row_has_the_mark_before_it_and_exact_quantities(self):
         """#5171: a feed back 781 s after a settlement journalled the MARK of the reconnect as the settlement's and the
         float signed_qty of a position built from 0.1 and 0.2 (0.30000000000000004); the snapshot as well."""
-        from nautilus_trader.model import PositionSide, Quantity
+        from nautilus_trader.model import PositionSide
         settlement = DAY + 8 * 3600 * 10**9
         recorder = paper_recorder.Recorder(paper_recorder.RecorderConfig([str(IID)], {}))
         position = SimpleNamespace(id="P-1", instrument_id=IID, signed_qty=0.1 + 0.2, quantity=Quantity.from_str("0.300"),
@@ -1665,17 +1675,18 @@ class EventFieldTests(unittest.TestCase):
 class TermsTests(unittest.TestCase):
     MARKET = {"price_increment": "0.10", "size_increment": "0.001", "min_notional": "50"}
 
-    def check(self, *, missing: bool = False, **changes):
-        """`missing`: the loader gave no instrument for the contract."""
-        from nautilus_trader.model import Currency, Money, Quantity
+    def check(self, *, missing: bool = False, resumed: bool = False, held: tuple = (), **changes):
+        """`missing`: the loader gave no instrument for the contract; `held`: a resumed run's open orders on it."""
         loaded = {"price_increment": Price.from_str("0.10"), "size_increment": Quantity.from_str("0.001"),
                   "min_notional": Money(50, Currency.from_str("USDT")), "margin_init": Decimal("0.1"),
                   "margin_maint": Decimal("0.1"), **changes}
-        recorder = paper_recorder.Recorder(paper_recorder.RecorderConfig([str(IID)], {str(IID): self.MARKET}))
+        self.market = dict(self.MARKET)
+        recorder = paper_recorder.Recorder(paper_recorder.RecorderConfig([str(IID)], {str(IID): self.market}))
         self.addCleanup(paper_journal.STOP.clear)
         self.addCleanup(paper_journal.STOP_REASON.clear)
-        cache = SimpleNamespace(instrument=lambda iid: None if missing else SimpleNamespace(**loaded))
+        cache = SimpleNamespace(instrument=lambda iid: None if missing else SimpleNamespace(**loaded), orders_open=lambda instrument_id: list(held))
         with mock.patch.object(paper_recorder.Recorder, "cache", new_callable=mock.PropertyMock, return_value=cache), \
+                mock.patch.object(paper_journal, "SESSION", SimpleNamespace(saved={"cut_ns": 1} if resumed else None)), \
                 mock.patch.object(paper_journal, "journal") as journal:
             recorder._check_terms()
         return journal
@@ -1694,6 +1705,34 @@ class TermsTests(unittest.TestCase):
                 journal.assert_called_once_with("refusal", code="TERMS_CHANGED", instrument_id=str(IID), changed=[text])
                 paper_journal.STOP.clear()
                 paper_journal.STOP_REASON.clear()
+
+    def test_a_resumed_run_goes_on_with_a_finer_tick_and_with_no_other_change(self):
+        """#6933: what it holds keeps its stops, and its entries trade on the new terms."""
+        finer = {"price_increment": Price.from_str("0.01")}
+        for changes, stops in ((finer, False), ({"min_notional": Money(5, Currency.from_str("USDT"))}, True),
+                               ({"price_increment": Price.from_str("1.00")}, True), ({"size_increment": Quantity.from_str("0.0001")}, True),
+                               ({"min_notional": Money(100, Currency.from_str("USDT"))}, True), ({"min_notional": None}, True),
+                               ({**finer, "margin_init": Decimal("0.05")}, True)):
+            with self.subTest(changes=changes):
+                self.assertEqual(self.check(resumed=True, **changes).called, stops)
+                self.assertEqual(paper_journal.STOP_REASON, ["TERMS_CHANGED"] * stops)
+                paper_journal.STOP.clear()
+                paper_journal.STOP_REASON.clear()
+
+    def test_a_resumed_runs_entries_are_read_against_the_terms_it_loaded(self):
+        self.check(resumed=True, price_increment=Price.from_str("0.01"))
+        self.assertEqual(self.market, {**self.MARKET, "price_increment": "0.01"})
+
+    def test_an_order_off_the_loaded_tick_stops_a_resume(self):
+        """A tick that became finer, then the market's again in a pause: an order on the finer one has no such price.
+        Nautilus takes an activation price off the tick at any time."""
+        order = SimpleNamespace(client_order_id="O-1", price=None, trigger_price=Price.from_str("99.37"))
+        waiting = SimpleNamespace(client_order_id="O-2", trigger_price=Price.from_str("99.30"), activation_price=Price.from_str("99.37"))
+        journal = self.check(resumed=True, held=(waiting, order))
+        self.assertEqual(journal.call_args.kwargs["changed"], ["price_increment: O-1 at 99.37, exchange 0.10"])
+        paper_journal.STOP.clear()
+        paper_journal.STOP_REASON.clear()
+        self.assertFalse(self.check(resumed=True, held=(order,), price_increment=Price.from_str("0.01")).called)
 
     def test_a_contract_the_loader_gave_no_instrument_for_stops_the_run(self):
         journal = self.check(missing=True)
@@ -1786,13 +1825,40 @@ class EntryTermsTests(unittest.TestCase):
             self.tick()
         return order, get
 
-    def test_an_entry_after_a_tick_change_is_not_sent_and_stops_the_run(self):
-        _, get = self.submit(self.exchange("0.01"))
+    def test_a_finer_tick_or_a_smaller_minimum_costs_the_entry_alone(self):
+        """#6933; the owner, 2027-01-02: as in Live (#6931)."""
+        smaller = self.exchange("0.10")
+        smaller["symbols"][1]["filters"][2]["notional"] = "5"
+        for answer, change in ((self.exchange("0.01"), "price_increment: loaded 0.10, exchange 0.01"),
+                               (smaller, "min_notional: loaded 50, exchange 5")):
+            with self.subTest(change=change):
+                self.journal.reset_mock()
+                self.ended.reset_mock()
+                order, _ = self.submit(answer)
+                self.sent.assert_not_called()
+                self.ended.assert_called_once_with(mock.sentinel.canceller, order, paper.paper_terms.ENTRY_GATE)
+                self.journal.assert_called_once_with("entry_not_sent", code="TERMS_CHANGED", instrument_id=str(IID), client_order_id="O-1",
+                                                     reason=f"Binance changed the contract's terms ({change})")
+                self.assertFalse(paper_journal.STOP.is_set())
+
+    def test_a_step_change_a_higher_minimum_or_an_answer_without_one_stops_the_run(self):
+        for index, name, value in ((1, "stepSize", "0.0001"), (2, "notional", "100"), (2, "notional", None)):
+            with self.subTest(name=name, value=value):
+                answer = self.exchange("0.01")
+                answer["symbols"][1]["filters"][index][name] = value
+                self.submit(answer)
+                self.sent.assert_not_called()
+                self.assertEqual(paper_journal.STOP_REASON, ["TERMS_CHANGED"])
+                paper_journal.STOP.clear()
+                paper_journal.STOP_REASON.clear()
+
+    def test_an_entry_after_a_coarser_tick_is_not_sent_and_stops_the_run(self):
+        _, get = self.submit(self.exchange("1.00"))
         self.sent.assert_not_called()
         self.assertEqual(paper_journal.STOP_REASON, ["TERMS_CHANGED"])
         self.journal.assert_called_once_with("refusal", code="TERMS_CHANGED", instrument_id=str(IID),
                                              client_order_id="O-1",
-                                             changed=["price_increment: market 0.10, exchange 0.01"])
+                                             changed=["price_increment: loaded 0.10, exchange 1.00"])
         self.assertEqual(get.call_args.args, ("https://fapi.binance.com/fapi/v1/exchangeInfo", None))
 
     def test_an_entry_on_the_markets_terms_is_sent(self):
@@ -2049,7 +2115,7 @@ class EntryTermsTests(unittest.TestCase):
         return ended, native
 
     def test_a_cancelled_entrys_terms_still_refuse_and_stop_the_run(self):
-        ended, _ = self.cancelled(self.exchange("0.01"))
+        ended, _ = self.cancelled(self.exchange("1.00"))
         ended.assert_called_once()
         self.assertEqual(paper_journal.STOP_REASON, ["TERMS_CHANGED"])
 

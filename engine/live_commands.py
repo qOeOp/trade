@@ -8,7 +8,7 @@ from collections.abc import Callable
 from nautilus_trader.model import Currency, OrderStatus, TimeInForce, Venue
 from nautilus_trader.trading import Strategy
 from engine import live_absent, live_brake, live_connection, live_held, live_observation, live_settlement, live_terms, unsent
-from engine.live_errors import LiveRefusal as Refusal
+from engine.live_errors import EntryRefusal, LiveRefusal as Refusal
 from engine.live_venue import moment, require_admission, require_account_mode, require_clock, require_flat
 from engine.order_rules import ENTRY_EQUITY_MULTIPLE, VENUE, exposure, native_cache, usdt_equity
 from engine.config import symbol_of
@@ -306,12 +306,19 @@ def _dispatch(session: Session, shared: tuple[dict, str] | None = None) -> tuple
                                  [*dict.fromkeys(symbol_of(item.order.instrument_id) for item in session.pending_entries)][::-1])
         if pending not in session.pending_entries:
             return waits  # Binance changed its contract's terms: denied natively
-        equity = require_admission(snapshot, session.manifest, session.brake.budget, flat=False, symbols=[symbol], terms=terms)
+        small = None
+        try:
+            equity = require_admission(snapshot, session.manifest, session.brake.budget, flat=False, symbols=[symbol], terms=terms)
+        except EntryRefusal as exc:
+            small, equity = exc, exc.equity
+            live_brake.observe(session, snapshot, time.monotonic())
+            if session.stopping:
+                return waits  # at the brake's line this read closes everything
         require_entry(session, pending.order)
         if session.persistence_late or session.interrupting:
             return waits  # found by this check: the entry waits and reads the account again (engine.live_connection), or goes with the run
         past = past_limit(session, pending, equity, live_brake.wallet(snapshot))
-        if past is None:
+        if past is None and not (small and small.detail == "entry_minimum_too_large"):  # no order of that contract is within it
             require_entry_size(session, pending.order, equity)
         if live_observation.expired(pending):
             deny_first(session, "entry_hold_expired", "entry_hold_expired")
@@ -345,6 +352,9 @@ def _dispatch(session: Session, shared: tuple[dict, str] | None = None) -> tuple
                 return waits
             raise Refusal("LIVE_CONNECTION_UNVERIFIED", "Binance's positions or orders differ from the native cache "
                                                         f"in {pending.disagreed} reads, so no entry is sent: {differences}")
+        if small:  # the owner, 2027-01-02 (#6933)
+            deny_taken(session, small.detail, str(small))
+            return pending, (snapshot, observation)
         try:
             behind_ms = require_clock(snapshot)  # each read for entries has the venue's time too (design §3.9)
         except Refusal as exc:

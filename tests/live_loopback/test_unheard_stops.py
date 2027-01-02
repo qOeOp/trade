@@ -69,8 +69,9 @@ class UnheardStopTests(unittest.TestCase):
         self.booked_after(lambda venue: contextlib.nullcontext(), 27)
 
     def test_nor_does_an_outage_of_the_sockets_too_end_it(self):
-        """No comparison runs while a socket is down, so none fails."""
-        self.booked_after(refused, 40)
+        """No comparison runs while a socket is down, so none fails. 30 s outlast the spacing of two flat reads; the drawdown
+        brake, whose turn and repeats can add 20 s to an outage, ends a run unread for a minute, so 40 s were too long (#7020)."""
+        self.booked_after(refused, 30)
 
     def booked_after(self, sockets, seconds):
         with Loopback() as run:

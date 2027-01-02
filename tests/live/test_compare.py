@@ -780,7 +780,7 @@ class Compare(unittest.TestCase):
                      "orders": [{"role": "ENTRY", "side": "SELL", **fills}]}]
         self.assertEqual([item["cause"] for item in equity.equity_differences(
             [(START + MINUTE, Decimal("100000.5"))], {START + MINUTE: Decimal("100000")}, compared,
-            {}, (), {"XRPUSDT": {START + MINUTE: Decimal("0.93241752")}}.get, {"XRPUSDT": 4})],
+            {}, (), {"XRPUSDT": {START + MINUTE: Decimal("0.93241752")}}.get, {"XRPUSDT": [(0, 4)]})],
             ["unexplained"])
 
         mark_closes = {0: "0.9340", 1: "0.93241752", 2: "0.93314173", 3: "0.93302071"}

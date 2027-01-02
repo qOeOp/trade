@@ -75,6 +75,11 @@ def fingerprint(known_hosts: str) -> str:
     return "SHA256:" + base64.b64encode(hashlib.sha256(key).digest()).decode().rstrip("=")
 
 
+def host_key(fingerprint: str) -> str:
+    """A machine's part of a lock, container or working-copy name, from its host key (`fingerprint`)."""
+    return hashlib.sha256(fingerprint.encode()).hexdigest()[:12]
+
+
 @dataclass(frozen=True)
 class Remote:
     name: str

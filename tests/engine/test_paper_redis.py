@@ -112,6 +112,25 @@ class NativeReadbackTests(unittest.TestCase):
         self.assertNotEqual(NativeCache._native([order("0.000", "MAKER")]),
                             NativeCache._native([order("0.000", "MAKER", "CANCELED")]))
 
+    def test_a_positions_price_decimals_are_not_compared_and_its_fills_are(self):
+        """#6933: a resume may load its contract with more decimals, on which Redis rebuilds it."""
+        from nautilus_trader.core import UUID4
+        from nautilus_trader.model import (AccountId, ClientOrderId, CryptoPerpetual, Currency, LiquiditySide, OrderFilled, OrderSide,
+                                           OrderType, Position, PositionId, Price, Quantity, StrategyId, TradeId, TraderId, VenueOrderId)
+        from tests.engine.test_settlement import CONTRACT
+        finer = CryptoPerpetual.from_dict(CONTRACT.to_dict() | {"price_precision": 3, "price_increment": "0.001"})
+        event = UUID4()
+
+        def position(contract, price):
+            return Position(contract, OrderFilled(
+                TraderId("P-1"), StrategyId("S-1"), contract.id, ClientOrderId("O-1"), VenueOrderId("1"), AccountId("B-1"), TradeId("1"),
+                OrderSide.BUY, OrderType.MARKET, Quantity.from_str("0.002"), Price.from_str(price), Currency.from_str("USDT"),
+                LiquiditySide.TAKER, event, 1, 1, False, PositionId("P-1")))
+        held = position(CONTRACT, "76000.00")
+        self.assertNotEqual(held.to_dict(), position(finer, "76000.00").to_dict())
+        self.assertEqual(NativeCache._native([held]), NativeCache._native([position(finer, "76000.00")]))
+        self.assertNotEqual(NativeCache._native([held]), NativeCache._native([position(finer, "76000.01")]))
+
     def test_same_event_uuid_with_changed_payload_refuses(self):
         a, changed = {"event_id": "a", "balance": "100"}, {"event_id": "a", "balance": "99"}
         with self.assertRaises(checkpoint.Refusal):

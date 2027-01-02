@@ -254,6 +254,7 @@ def build_node(planned: list[PaperInputs], loaded: LoadedStrategy, proxy_url: st
     recorder = Recorder(RecorderConfig([item.instrument_id for item in planned], terms))
     recorder.delisting, recorder.settlements = delisting.Poll(functools.partial(klines.contracts, proxy_url),
                                                                journal=paper_journal.journal), settlements
+    recorder.hand = functools.partial(settlement.hand, session.backend.port)
     node.add_actor(recorder)
     if recorder.trader_id is None:  # the node registers this instance itself; one it does not would record nothing
         raise Refusal("NATIVE_EXECUTION_FAILED", "the node did not register the paper recorder")

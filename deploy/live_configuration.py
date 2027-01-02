@@ -27,7 +27,7 @@ EXECUTION = "live-execution-v1"
 LOCAL = "live-demo-v1"
 # A workstation's research-only control (deploy/compose.yaml `live`): it reads remote Live's research for the IDE
 # (candidates, evidence and replays at a wallet, the closing history test, Paper reconciliation and a run's material,
-# live.dossier) and takes no account action. Its snapshot is a compose config; its root is its own data directory.
+# live.dossier), compares the registered remote machines' Live runs (live.remote) and takes no account action. Its snapshot is a compose config; its root is its own data directory.
 ADMISSION = "live-admission-v1"
 RELEASE_STATE = Path("/var/lib/trade-release")
 ROOT = "live-root"  # beside live/, whose revision directories pruning removes
@@ -93,13 +93,13 @@ def local_snapshot(path: Path) -> dict:
 
 def admission_snapshot(path: Path) -> dict:
     """The snapshot at `<directory>/configuration.json` of a workstation's research-only control: its reader is that
-    directory's own; its root and socket are absolute paths of its own, never a release state's."""
+    directory's own; its root, socket and registered remote machines are absolute paths of its own, never a release state's."""
     value = read_object(path)
-    if (set(value) != HOST_FIELDS | {"format", "runtime", "socket"} or value["format"] != ADMISSION
+    if (set(value) != HOST_FIELDS | {"format", "runtime", "socket", "machines"} or value["format"] != ADMISSION
             or not isinstance(value["runtime"], str) or not RUNTIME.fullmatch(value["runtime"])
             or value["research_ledger"] != str(path.parent / READER)):
         raise RuntimeError("Live research configuration does not match its directory")
-    for name in ("root", "socket", "market_root"):
+    for name in ("root", "socket", "market_root", "machines"):
         found = absolute(value[name])
         if found == RELEASE_STATE or RELEASE_STATE in found.parents:
             raise RuntimeError("Live research configuration names a release state")

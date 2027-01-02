@@ -44,11 +44,12 @@ repeat, before any account slot is taken. **Start** takes the run's `source_sha2
 | the runner's clock against the venue's: at most 1000 ms ahead and 2500 ms behind | `LIVE_CLOCK`; an answer without a usable server time `LIVE_ACCOUNT_RESPONSE` |
 | the account read is at most 30 seconds old when judged | `LIVE_OBSERVATION_STALE` |
 
-- **Replay at wallet** on the launch page makes that evidence: the control replays the newest passed sealed run of the source
-  over its own window, on the Live run's contracts at the market's latest day, from the wallet the account check read, on
-  the execution image (`live/wallet_replay.py`). That run is one of its research or its closing test, and only a candidate
-  the closing test judged passing is replayed, its line closed or not. A contract that only listed after that window
-  has no bar in it and takes no part in the replay. The replay shows that this image trades
+- **Replay at wallet** on the launch page makes that evidence: the control replays the newest passed sealed run of the
+  source, whichever environment it ran in, over its own window in `bars`, on the Live run's contracts at the market's
+  latest day, from the wallet the account check read, on the execution image (`live/wallet_replay.py`). That run is one
+  of its research or its closing test, and only a candidate the closing test judged passing is replayed, its line closed
+  or not. A contract that only listed after that window has no bar in it and takes no part in the replay. A source that
+  subscribes to trades fails it (`TRADES_NOT_SERVED`), as it would in Live. The replay shows that this image trades
   these contracts from this wallet: change or choose no strategy by it. Nothing is stored but the passed attempt's
   `evidence` entry in the manifest of the run prepared after it: a run prepared without evidence is prepared again.
 - **Gate A** needs a sealed Paper run whose status is `complete`, of the same `source_sha256` on the same contract set and
@@ -124,7 +125,7 @@ usable server time is an incomplete one (below); one whose read finds its contra
 (`contract_status`). One left too little time by its expiry or its hold is denied alone as well (`entry_hold_expired`; GTD, below).
 No order is sent again, no order event is fabricated and no dispatch queue persisted.
 
-Six more are denied alone, and you get a notice (at most one a minute for each cause): the strategy misses the entry, so long and
+These are denied alone as well, and you get a notice (at most one a minute for each cause): the strategy misses the entry, so long and
 short may be uneven for a time.
 
 - `entry_account_incomplete`: Binance's answer to the entry's account read was incomplete (`LIVE_ACCOUNT_RESPONSE`).
@@ -147,6 +148,15 @@ short may be uneven for a time.
   such a post-only entry until its price is met. `live compare` names the difference `entry_gate`. If the replay's never fills,
   the two agree on that entry, and a trade the source then makes in one of them alone stays `unexplained`. A post-only entry that
   would trade as it is submitted is rejected in a replay too, and fails it.
+- `entry_price_outside_band` (`-4016`, `-4024`), `entry_counterparty_outside_band` (`-4131`), `entry_over_position_limit` (`-2027`),
+  `entry_under_minimum` (`-4164`): Binance refused the entry for one of these reasons (the table below). The source gets `OrderRejected`. A
+  stop or a close refused so still ends the run, as does any other code: one about the key, the account or its modes, and an unknown one.
+- `entry_wallet_low`, `entry_minimum_too_large`: the account is too small for the entry. The USDT wallet is under 85% of what the run
+  first started with, while open gains keep equity above the brake line; or the contract's smallest order is worth more than 3 times
+  equity. The same read is judged by the drawdown brake first: at its line the run closes everything, as before. Whatever else of
+  the read ended the run still does, such as another order on the account or an entry over 3 times equity for another reason. While the wallet
+  stays low every entry is denied, and the old positions stay open with their stops. A start still refuses both. `live compare` names a
+  difference from any of these `entry_gate`, as for the others; `entry_denied` in the run's events says which one it was.
 
 An entry whose own account read fails within its 30 seconds (`LIVE_ACCOUNT_UNAVAILABLE`: Binance answers an HTTP error or
 refuses the connection; a 5xx, a 429 or a lost connection is tried three times), or has not ended by then
@@ -203,7 +213,7 @@ claim hostile-code isolation for the source.
 
 ### Entries denied alone
 
-Each is denied natively and never sent, but for one Binance refuses (`entry_margin_insufficient`, `entry_trigger_passed`, `entry_would_trade`) and one that never arrived (`entry_never_arrived`, of which its source hears nothing); its source is told (`OrderDenied`), and the run goes on. `entry_denied` names it in `detail`:
+Each is denied natively and never sent, but for one Binance refuses (those with a code below) and one that never arrived (`entry_never_arrived`, of which its source hears nothing); its source is told (`OrderDenied`), and the run goes on. `entry_denied` names it in `detail`:
 
 | Detail | When |
 |---|---|
@@ -216,6 +226,12 @@ Each is denied natively and never sent, but for one Binance refuses (`entry_marg
 | `entry_would_trade` | Binance refused a post-only entry, since it would have traded at once (`-5022`; `OrderRejected`) |
 | `entry_never_arrived` | it was sent, and Binance holds no such order: proven twice, a minute apart (`engine/live_absent.py`) |
 | `entry_over_with_lost` | it passes 3 times equity only because an entry of its contract that never arrived (`entry_never_arrived`) still counts |
+| `entry_price_outside_band` | Binance refused it: its limit price is above the contract's band (`-4016`) or below it (`-4024`; `OrderRejected`) |
+| `entry_counterparty_outside_band` | Binance refused it: the best opposite price is outside the contract's band (`-4131`; `OrderRejected`) |
+| `entry_over_position_limit` | Binance refused it: more than the account's leverage allows on the contract (`-2027`; `OrderRejected`) |
+| `entry_under_minimum` | Binance refused it: less than the contract's minimum notional (`-4164`; `OrderRejected`) |
+| `entry_wallet_low` | the USDT wallet is under the cash floor, 85% of the first one, and equity is above the brake line |
+| `entry_minimum_too_large` | the contract's minimum order is over 3 times equity, and equity is above the brake line |
 | `entry_clock_skew` | its account read found only the clock over its limit |
 | `entry_hold_expired` | too little time was left for it: by its GTD expiry, by its 60 seconds, or because Redis kept answering late |
 | `entry_hold_bar` | it was held, and another bar of the type it was decided on came |

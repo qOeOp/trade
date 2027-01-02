@@ -3,6 +3,7 @@ and the runner's watcher of the STOP file, the duration and the runtime failures
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import functools
 import time
 from dataclasses import dataclass
@@ -61,6 +62,7 @@ def watch(args, started_ns: int) -> None:
 
 
 RECORDER_FAILED = "PAPER_RECORDER_FAILED"
+STRATEGY_FAILED = "PAPER_STRATEGY_FAILED"  # an exception in the source, which stops a Live run too (the owner, 2027-01-02)
 
 
 def guarded(callback):
@@ -84,7 +86,7 @@ def guarded(callback):
 @dataclass
 class RecorderConfig:
     instrument_ids: list
-    terms: dict  # instrument ID -> the market's terms at the run's market day (paper start's inputs/terms.json)
+    terms: dict  # instrument ID -> the market's terms at the run's market day (paper start's inputs/terms.json); the entries' read holds the same dicts
 
 
 class Recorder(DataActor):
@@ -107,6 +109,7 @@ class Recorder(DataActor):
         self.sockets: dict[tuple[str, str], float | None] = {}  # (client, endpoint) -> connected since; None: down
         self.delisting: delisting.Poll | None = None  # Binance's contract rows, bound to the run's proxy (build_node)
         self.settlements: settlement.Settlements | None = None  # of the contracts Binance delists (build_node)
+        self.hand: Callable[[Any], None] = lambda instrument: None  # a contract on its finer tick, to the Sandbox (build_node)
 
     def on_start(self):
         self.subscribe_socket_state()  # at once: rc7 hands on the startup's events, the first connections among them
@@ -200,9 +203,10 @@ class Recorder(DataActor):
             paper_journal.market("funding_settlement", **record)
 
     def _check_terms(self) -> None:
-        """TERMS_CHANGED: each loaded contract has the market's terms and the rates its leverage is set from."""
+        """TERMS_CHANGED: each loaded contract has the market's terms, or a resumed run a finer tick (which
+        then is its entries' too), and the rates its leverage is set from."""
         for iid in self.instrument_ids:
-            changed = paper_terms.loaded(self.terms[str(iid)], self.cache.instrument(iid))
+            changed = paper_terms.loaded(self.terms[str(iid)], self.cache.instrument(iid), self.cache.orders_open(instrument_id=iid) if paper_journal.SESSION.saved else None)
             if changed:
                 paper_journal.journal("refusal", code="TERMS_CHANGED", instrument_id=str(iid), changed=changed)
                 paper_journal.request_stop("TERMS_CHANGED")
@@ -328,6 +332,10 @@ class Recorder(DataActor):
             paper_journal.journal("refusal", code=code, subscriptions=subscriptions)
             paper_journal.request_stop(code)
             return  # the next tick runs the stop sequence
+        if strategy_runtime.FAILURES and not paper_journal.STOP.is_set():
+            first = strategy_runtime.FAILURES[0]["stage"]  # the fill model is the runner's own (engine.fill)
+            paper_journal.request_stop(RECORDER_FAILED if first == "fill_model" else STRATEGY_FAILED)
+            return  # as above; no entry that waits for its terms is sent any more
         if paper_terms.QUEUE:  # a callback of the run: it sends orders (Session.callback), unless refused (Session.submitted)
             with session.callback():
                 paper_terms.release(paper_journal.journal, paper_journal.request_stop,
@@ -338,6 +346,8 @@ class Recorder(DataActor):
             rows = self.delisting.tick(lambda source, status: source._paper_status(status), self.settlements.every())
             if rows is not None:
                 paper_klines.listed(rows, time.time_ns())
+                for instrument in paper_terms.finer(map(self.cache.instrument, self.instrument_ids), rows):
+                    self.hand(instrument)
                 self._delisted(self.settlements.observe(rows))
             self.settlements.tick(self, self._cancel)
         elif self._settling():
