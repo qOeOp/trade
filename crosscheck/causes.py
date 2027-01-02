@@ -167,6 +167,10 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
     `unbooked`: the settlements a Paper run's account did not book, `steps` its contracts' size increments
     (_unbooked_size)."""
     unbooked = list(unbooked)
+    gate = gate or {}
+    # The entries a gate ended, and those denied alone after Binance refused them, excused on purpose (#6845, #6873); not one withdrawn
+    # after its venue had it, which could refuse it as the replay's did (#7055).
+    gated = {*gate.get("denied", ()), *gate.get("withheld", ()), *gate.get("missing", ()), *({*gate.get("withdrawn", ())} - {*gate.get("sent", ())})}
     agreed: dict[str, int] = {}  # the decision of the contract's latest agreeing group
     parted: dict[str, int] = {}  # the contract's first difference since its previous agreeing group
     # Its first group since a whole agreement that differs in a fee or its funding alone: what was traded agrees, and only
@@ -178,7 +182,7 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
         symbol = symbol_of(group["instrument"])
         first, last = span(group)
         for row in group["orders"]:
-            if row.get("refused_alone") and any(row["run"]["order"] in (gate or {}).get(kind, ()) for kind in ("denied", "withdrawn", "withheld", "missing")):
+            if row.get("refused_alone") and row["run"]["order"] in gated:
                 del row["refused_alone"]  # its entry gate (_gated) ended it
         if group["class"] == "same":
             agreed[symbol] = max(first, agreed.get(symbol, start))
@@ -227,7 +231,7 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
                  **{name: any(evidence[f"{kind}_{name}"] for kind in fed.KINDS) for name in fed.VALUES},
                  "warmup": evidence["warmup"],
                  "contract_terms": bool(evidence["terms"]),
-                 "window_end": alone(group, ("run_only", "replay_only")) and arose(group) >= end - MINUTE_NS, "entry_gate": _gated(group, gate or {}),
+                 "window_end": alone(group, ("run_only", "replay_only")) and arose(group) >= end - MINUTE_NS, "entry_gate": _gated(group, gate),
                  "held": held is not None and last >= held, "unbooked_funding": owed is not None,
                  "missing_bar": _waited(group, inputs.get("down") or {})}
         cause = next((name for name in CAUSES if known.get(name)), "unexplained")

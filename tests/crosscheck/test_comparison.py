@@ -612,6 +612,16 @@ class Attribution(unittest.TestCase):
             found = compared(denied, [{**entry[0], "client_order_id": "r-E"}], gate=gate)
             self.assertEqual(rerun.divergence(found) is not None, refused)
 
+    def test_an_entry_withdrawn_after_it_was_sent_hides_no_refusal_of_the_replays(self):
+        """#7055: Binance had taken the entry the gate then withdrew, and the replay's was refused."""
+        entry = bracket("p", close_of(1), close_of(1), "P")[:1]
+        run = [*entry, {"type": "OrderCanceled", "client_order_id": "p-E", "instrument_id": BTC, "ts_event": close_of(2)}]
+        replay = [{**entry[0], "client_order_id": "r-E"}, {"type": "OrderRejected", "client_order_id": "r-E", "instrument_id": BTC, "ts_event": close_of(1)}]
+        # Ended unsent, held or given up, no venue was asked: the replay's refusal says nothing about the run.
+        for gate, refused in (({"withdrawn": ["p-E"], "sent": ["p-E"]}, True), ({"withdrawn": ["p-E"]}, False), ({"withheld": ["p-E"]}, False), ({}, True)):
+            with self.subTest(gate=gate):
+                self.assertEqual(rerun.divergence(compared(run, replay, gate=gate)) is not None, refused)
+
     def test_a_live_stop_exchanged_while_its_entry_fills_in_parts_is_the_replays_one_stop(self):
         t, ms = close_of(1), 10**6
 
