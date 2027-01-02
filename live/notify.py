@@ -469,7 +469,7 @@ def _compare_messages(run: dict, name: str) -> list[tuple[str, str]]:
         listed = [row.get("at") or "?" for row in record.get("unexplained") or [{}]]
         # Named by what it tells: a failed day's findings stay fresh until a day passes, and are told once.
         result.append((f"{run_id}:compare:{listed[0]}:{listed[-1]}:{record['unexplained_count']}",
-                       f"{name}: {f'replayed to the end of {day}' if current == 'done' else f'its replay to the end of {day} did not pass, and is made again with the next day'}; {record['unexplained_count']} of its decisions differ "
+                       f"{name}: {f'replayed to the end of {day}' if current == 'done' else f'its replay to the end of {day} did not pass'}; {record['unexplained_count']} of its decisions differ "
                        f"from the replay's with no known cause, or have an order that only one side had refused (the first at {listed[0]}). The run goes on; "
                        f"`live compare` shows each one."
                        + (" Demo prices are not the archive's: this is no evidence of consistency." if demo(run)
