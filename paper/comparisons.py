@@ -180,7 +180,7 @@ class Requested:
         one registered later under the same name."""
         if machine is None:
             return self.root / str(paper_id)
-        from paper.remote import host_key
+        from shared.exec_ssh import host_key
         return self.root / "remote" / host_key(self._registered(machine).fingerprint) / str(paper_id)
 
     def compare(self, paper_id: int, preliminary: bool = False, machine: str | None = None) -> dict:

@@ -487,6 +487,7 @@ class RemoteLiveTests(Sockets):
         self.local = answering(self, self.directory / "admission.sock", {
             "/api/live/candidates/s/2/material/3/BTCUSDT": (200, {"ok": True, "data": MATERIAL}),
             "/api/live/candidates/s/2/paper/BTCUSDT": (200, {"ok": True, "data": RECONCILED}),
+            "/api/live/machines/box/runs/r/compare": (200, {"ok": True, "data": {"compare": {"day": "2026-11-11", "state": "done"}}}),
             "/api/live/candidates/s/2": (200, {"ok": True, "data": {"candidate": "s@2"}})})
         listen(self, self.directory / "api.sock", live)
         forced_command(self, self.directory / "api.sock")
@@ -548,6 +549,14 @@ class RemoteLiveTests(Sockets):
                 status, value = self.post(path, body)
                 self.assertEqual((status, value["error"]["code"]), (400, "EXEC_REQUEST"))
         self.assertEqual((self.host, self.local), ([], []))
+
+    def test_a_runs_view_carries_this_computers_comparison_and_is_shown_without_one(self):
+        """An execution-only host compares nothing (live.remote)."""
+        for server, found in ((self.server, {"day": "2026-11-11", "state": "done"}), (self.page(None), None)):
+            with self.subTest(found=found):
+                result = ask(self, server, "GET", "/api/exec/remote/box/live/runs/r")
+                value = json.loads(result.read())["data"]
+                self.assertEqual((result.status, value["symbols"], value.get("compare")), (200, ["BTCUSDT"], found))
 
     def test_candidate_reads_stay_on_this_computer(self):
         result = ask(self, self.server, "GET", "/api/exec/live/candidates/s/2")

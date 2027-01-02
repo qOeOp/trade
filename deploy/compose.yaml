@@ -393,6 +393,8 @@ services:
       - ${TRADE_DATA}/live-admission:${TRADE_DATA}/live-admission
       # /tmp's mode (1777) on a new volume, which TRADE_UID can then write: its socket's directory, made 0700.
       - trade-live-socket:/tmp
+      # The remote machines, over which it reads their Live runs for the daily comparison (live/remote.py).
+      - ${TRADE_DATA}/remote:/run/trade/remote:ro
     networks: [default, docker-api-live]
     depends_on:
       ledger:
@@ -420,6 +422,7 @@ services:
       # The temporary roots of live's replays (live/daily.py working), which name their inputs volumes.
       - --mount-root=${TRADE_DATA}/live-admission/root/wallet-replay-tmp
       - --mount-root=${TRADE_DATA}/live-admission/root/paper-compare-tmp
+      - --mount-root=${TRADE_DATA}/live-admission/root/remote-compare-tmp
     volumes:
       - ${DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock
       - ${TRADE_DATA}/live-admission:${TRADE_DATA}/live-admission:ro
@@ -470,7 +473,8 @@ configs:
     content: |
       {"format": "live-admission-v1", "root": "${TRADE_DATA}/live-admission/root",
        "research_ledger": "/run/trade/live/profiles/research.json", "market_root": "${TRADE_DATA}/market",
-       "runtime": "${TRADE_RUNTIME_IMAGE:?run deploy/images.py, README.md here}", "socket": "/tmp/live/control.sock"}
+       "runtime": "${TRADE_RUNTIME_IMAGE:?run deploy/images.py, README.md here}", "socket": "/tmp/live/control.sock",
+       "machines": "/run/trade/remote"}
 
 volumes:
   trade-dolt-data:

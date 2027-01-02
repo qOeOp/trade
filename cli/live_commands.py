@@ -89,6 +89,12 @@ def live_compare_daily(args):
     return daily.run(args.root, args.market_root, args.today)
 
 
+def live_compare_remote(args):
+    from live import remote
+    _killed_first()
+    return remote.run(args.root, args.market_root, args.machines, args.machine, args.today)
+
+
 def _killed_first() -> None:
     """A replay or comparison child, not the control that asked for it, is what the kernel kills on OOM (#4840)."""
     with suppress(OSError):  # no /proc (macOS): no OOM killer to steer
@@ -183,6 +189,16 @@ COMMANDS = [
         "running, done, waiting, failed, empty, or unreadable} (a run's own refusal is kept in its record, never "
         "raised); funding from Binance's published funding rates, each replay on its run's own image"), ROOT,
          MARKET_ROOT,
+         option("--today", required=True, help="the UTC day the comparison runs on, such as 2026-11-13")),
+    command(live_compare_remote, "live", "compare-remote", "compare a registered remote machine's Live runs' latest day with "
+         "its replay (the research-only control's daily comparison; live.remote)", (
+        "remote-compare.lock, remote-compare-tmp/ (removed after the pass) and remote/<host key>/ under the root: each run's "
+        "copy, read over SSH, and its compare.json; nothing on a machine, and never a database, credential, order or venue "
+        "connection",
+        "state (done, or busy while another pass runs), compared {run_id: the state of the record written}, unread {run_id: why "
+        "it was not read}; each replay on its run's own image"), ROOT, MARKET_ROOT,
+         option("--machine", required=True, help="the machine's registered name"),
+         option("--machines", required=True, type=Path, help="the directory of the registered machines"),
          option("--today", required=True, help="the UTC day the comparison runs on, such as 2026-11-13")),
     command(live_paper_compare, "live", "paper-compare", "compare one sealed Paper run with its replay for Live admission (the "
          "control's comparison container; live.reconcile)", (

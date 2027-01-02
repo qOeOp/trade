@@ -63,7 +63,7 @@ class Daily(unittest.TestCase):
         compared.start()
         self.addCleanup(compared.stop)
 
-    def compare(self, root, run_id, market, at, output, timeout, number, since, until, held=None):
+    def compare(self, root, run_id, market, at, output, timeout, number, since, until, held=None, stages=None):
         self.calls.append((number, since, until, timeout))
         self.held.append(held)
         found = self.results.get(number, {})
@@ -82,7 +82,7 @@ class Daily(unittest.TestCase):
     def day(self, today: str = TODAY) -> dict | None:
         record = daily.compare_run(self.root, {}, self.pack.run_id, clock.day_ns(date.fromisoformat(today)), self.root / "out")
         if record is not None:
-            daily._write(self.root, self.pack.run_id, record)
+            daily.write_record(self.root, self.pack.run_id, record)
         return record
 
     def test_a_running_run_compares_every_trading_start_in_the_week_to_yesterday_cut_at_its_end(self):
@@ -114,7 +114,7 @@ class Daily(unittest.TestCase):
     def test_the_record_is_replaced_durably(self):
         record = daily.compare_run(self.root, {}, self.pack.run_id, clock.day_ns(date.fromisoformat(TODAY)), self.root / "out")
         assert_durable_replace(self, self.root / "runs" / self.pack.run_id / daily.RECORD,
-                               lambda: daily._write(self.root, self.pack.run_id, record))
+                               lambda: daily.write_record(self.root, self.pack.run_id, record))
 
     def test_a_trading_start_outside_the_week_or_after_the_cut_is_not_replayed(self):
         kept = self.root / daily.HELD / self.pack.run_id
@@ -147,7 +147,7 @@ class Daily(unittest.TestCase):
                          ("LIVE_IDENTITY_CHANGED", None, 2))
         directory = self.root / "runs" / self.pack.run_id
         stopped = {**daily.read_record(directory), "day": "2026-11-13", "state": "running", "failures": 2}
-        daily._write(self.root, self.pack.run_id, {key: value for key, value in stopped.items() if key != "format"})
+        daily.write_record(self.root, self.pack.run_id, {key: value for key, value in stopped.items() if key != "format"})
         killed = self.day("2026-11-14")
         self.assertEqual((killed["state"], killed["code"], killed["failures"]), ("failed", "stopped", 3))
         self.results = {}
