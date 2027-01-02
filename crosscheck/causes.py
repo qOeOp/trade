@@ -263,7 +263,11 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
         rest = [row for i, row in enumerate(group["orders"]) if not i or row["class"] not in ("run_only", "replay_only") or arose({**group, "orders": [row]}) < end - MINUTE_NS]
         if all(row["stage"] not in ("decision", "fill") for row in rest):
             rest = group["orders"]  # that exit alone, or with a fee (arose): `window_end` names it
-        came = _from_money(group | {"orders": rest}, money + owed_to, (steps or {}).get(symbol), (ticks or {}).get(symbol, Decimal(0)))
+        given = money + owed_to, (steps or {}).get(symbol), (ticks or {}).get(symbol, Decimal(0))
+        came = _from_money(group | {"orders": rest}, *given)
+        if came is None and group["class"] == "differs" and (own := [  # it parts in the earliest decision that no price paid brings about
+                i for i, row in enumerate(group["orders"]) if row["stage"] == "decision" and _from_money(group | {"orders": [group["orders"][0], row][not i:]}, *given) is None]):
+            group["first"] = min(own, key=lambda i: min(side["init_ns"] or 0 for side in (group["orders"][i]["run"], group["orders"][i]["replay"]) if side))
         money += _money(group)
         if came and len(rest) < len(group["orders"]):
             came = "apart"

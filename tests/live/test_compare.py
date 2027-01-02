@@ -544,8 +544,10 @@ class Compare(unittest.TestCase):
         other = trade("R", "R-1", "0.00004")[:2]
         kept = order("R-S", "STOP_LOSS", "SELL", close_of(3), price=None, trigger="95.0", kind="STOP_MARKET")
         for run, replay, dated in (([stop, refused(7)], [*other, kept], [7]),  # refused at its trigger, long after it was sent
-                                   ([target | {"ts_init": close_of(7)}], other, [7]),  # an exit of its own
-                                   ([target | {"ts_init": close_of(5)}, stop, refused(8)], [*other, kept], [5, 8])):  # both
+                                   ([target | {"ts_init": close_of(7)}], other, [8]),  # an exit of its own, a minute after it (#7102)
+                                   # the same after a stop that only moved with the entry's fill, which is nothing to tell (#6944)
+                                   ([stop | {"trigger_price": "94.9"}, target | {"ts_init": close_of(7)}], [*other, kept], [8]),
+                                   ([target | {"ts_init": close_of(5)}, stop, refused(8)], [*other, kept], [6, 8])):  # both
             with self.subTest(dated=dated):
                 shutil.rmtree(self.root / "out", ignore_errors=True)
                 with gzip.open(reports, "wt") as stream:
@@ -567,7 +569,8 @@ class Compare(unittest.TestCase):
                                        (pack.orders[:2], [both], [], (1, 0)), (pack.orders[:2], [both], [stop], (1, 0)),
                                        # Parted at the entry first, so the day does not read it as its window's end.
                                        ([pack.orders[0] | {"price": "99.0"}, pack.orders[1]], [sized], [], (1, 0)),
-                                       ([pack.orders[0], pack.orders[1] | {"last_px": "99.9"}], [], [], (1, 0))):
+                                       # After a fill at another price the day reads it by hand.
+                                       ([pack.orders[0], pack.orders[1] | {"last_px": "99.9"}], [], [], (0, 1))):
             with self.subTest(days=days, run=len(run), more=len(more), entry=entry[1]['last_px']):
                 with gzip.open(reports, "wt") as stream:
                     stream.writelines(json.dumps(event) + "\n" for event in [*entry, *run])
