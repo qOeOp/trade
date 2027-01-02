@@ -17,13 +17,12 @@ from unittest.mock import Mock, patch
 
 from deploy import generation, setup
 from deploy.images import write_env
-from deploy.names import EARLIER, PROJECT, container
+from deploy.names import BEFORE_0_10, LEDGER_BEFORE_0_10, PROJECT, container
 from deploy.paper_host import CONTROLLER_PROBE
 from deploy.release_host import IDENTITY
 from deploy.update import FIRST_START, HELPER, read_env
 from engine.config import RUNTIME_CONTRACT
 from engine.paper_checkpoint import FORMAT
-from entry import docker_api
 
 DIGEST = "@sha256:" + "a" * 64
 REVISION, NEWER = "1" * 40, "2" * 40
@@ -58,7 +57,7 @@ class Engine:
         self.images: list[dict] = []
         self.volumes: list[str] = []  # dangling anonymous ones
         self.mounted: list[str] = []  # the ledger container's anonymous volumes
-        self.project = PROJECT  # whose the containers are
+        self.earlier: list[str] = []  # containers of the project before 0.10
         self.barriers: list[int] = []  # the calls made before each take of Paper's lifecycle lock
         self.after_barrier = lambda: None
         self.broken = ""  # the revision whose definition's ledger exits again when it is started
@@ -76,9 +75,9 @@ class Engine:
     def inspect(self, kind: str, ids: list[str]) -> list[dict]:
         if kind == "image":
             return self.images
-        return [{"Name": f"/{container(name, self.project)}", "State": {"Status": item["state"]}, "Image": f"sha256:{name}",
+        return [{"Name": f"/{container(name)}", "State": {"Status": item["state"]}, "Image": f"sha256:{name}",
                  "Mounts": [{"Type": "volume", "Name": volume} for volume in self.mounted if name == "ledger"],
-                 "Config": {"Labels": {"com.docker.compose.project": self.project,
+                 "Config": {"Labels": {"com.docker.compose.project": PROJECT,
                                        "com.docker.compose.service": name,
                                        "com.docker.compose.config-hash": item["hash"],
                                        "com.docker.compose.project.environment_file": item["env"]}}}
@@ -86,29 +85,24 @@ class Engine:
 
     def result(self, *args: str) -> SimpleNamespace:
         """An open run's own image, asked what it writes; Docker fails while `writes` is None."""
-        self.known(args)
         if FIRST_START in args:
             return SimpleNamespace(returncode=int(self.first is None), stdout=json.dumps(self.first), stderr="")
         return SimpleNamespace(returncode=int(self.writes is None), stdout=self.writes or "", stderr="Cannot connect to the Docker daemon")
 
-    def known(self, args: tuple[str, ...]) -> None:
-        """Only the containers of the project in place are there to be named."""
-        if self.project == EARLIER and (wrong := {container(name) for name in (*setup.FIRST, "ledger")} & {*args}):
-            raise AssertionError(f"docker {' '.join(args)[:200]}: {wrong} of the new project, which has none yet")
-
     def __call__(self, *args: str, check: bool = True) -> str:
         self.calls.append(args)
-        self.known(args)
         if args[:1] == ("info",):
             return json.dumps({"OSType": "linux", "Architecture": self.architecture, "MemTotal": self.memory, "NCPU": 4,
                                "OperatingSystem": self.system})
         if args[:2] == ("ps", "-aq") and f"label={HELPER}" in args:
             return "\n".join(self.helpers)
-        if args == ("inspect", "--format", "{{.State.Status}}", container("docker-api", self.project)):
+        if args == ("inspect", "--format", "{{.State.Status}}", container("docker-api")):
             return self.proxy
+        if args[:2] == ("ps", "-aq") and args[-1] == f"label=com.docker.compose.project={BEFORE_0_10}":
+            return "\n".join(self.earlier)
         if args[:2] == ("ps", "-aq"):
             return "\n".join(self.containers) if args[-1] in (
-                "-aq", f"label=com.docker.compose.project={self.project}") else ""
+                "-aq", f"label=com.docker.compose.project={PROJECT}") else ""
         if args[0] == "ps" and "label=trade.runtime.contract" in args:
             return "\n".join(self.replays)
         if args[0] == "ps" and ("label=trade.paper.role=runner" in args or "label=trade.paper.ledger" in args):
@@ -125,8 +119,8 @@ class Engine:
         if args[:3] == ("inspect", "--format", IDENTITY):
             return json.dumps({"id": args[3], "restarts": int(self.restarts and any("up" in call for call in self.calls))})
         if args[:3] == ("inspect", "--format", "{{.State.Status}}"):
-            return self.containers.get({container(name, self.project): name for name in ("paper", "ledger")}[args[3]], {}).get("state", "")
-        if args == ("inspect", "--format", "{{.RestartCount}}", container("ledger", self.project)):
+            return self.containers.get({container(name): name for name in ("paper", "ledger")}[args[3]], {}).get("state", "")
+        if args == ("inspect", "--format", "{{.RestartCount}}", container("ledger")):
             return "0"
         if args == ("inspect", "--format", "{{.Config.Image}}", RUNNER):
             return "ghcr.io/qoeop/trade-runtime" + DIGEST + "\n"
@@ -410,61 +404,34 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(cutover.return_value.run.call_args.args[0], journal)
         self.assertEqual(os.readlink(self.data / "deploy" / "current"), NEWER)
 
-    def test_a_deployment_of_the_earlier_names_moves_by_a_cutover_alone_which_stops_its_own_project(self):
-        """#5928: a release of its own line would start an empty ledger beside the one in use."""
-        self.prepare()
-        self.docker.project = EARLIER
-        self.docker.calls.clear()
-        with patch.object(setup, "Cutover") as cutover:
-            cutover.return_value.pending.return_value = None
-            cutover.return_value.assess.return_value = ({}, "same")
-            _, state = self.prepare(release("0.8.6", NEWER), task="t2")
-            self.assertEqual(cutover.call_args.kwargs["project"], EARLIER)
-        self.assertEqual((state["code"], self.ups(every=True)), ("EARLIER_NAMES", []), state)
-        self.assertEqual(os.readlink(self.data / "deploy" / "current"), REVISION)
-        self.assertFalse((self.data / "deploy" / NEWER).exists(), "nothing written")
-        with patch.object(setup, "Cutover") as cutover:
-            cutover.return_value.pending.return_value = self.left("v0.9")
-            (self.data / setup.CONFIRMED).parent.mkdir(exist_ok=True)
-            (self.data / setup.CONFIRMED).write_text(json.dumps({"version": "0.9.0", "line": "v0.9", "from_line": "v0.8"}))
-            self.docker.listing["starting"] = 1  # asked of the project in place: the new one's Paper is not there yet
-            self.assertEqual(self.prepare(release("0.9.0", NEWER), task="t3")[1]["code"], "BUSY")
-            cutover.return_value.run.assert_not_called()
-            self.docker.listing["starting"] = 0
-            self.prepare(release("0.9.0", NEWER), task="t4")
-        _, now, before, _ = cutover.return_value.run.call_args.args
-        self.assertEqual([call[call.index("-p") + 1] for call in (now, before)], [PROJECT, EARLIER])
-
-    def test_a_plugin_that_would_lose_the_renamed_services_does_not_start_the_confirmed_move(self):
-        """A 0.9 entry starts it once the user confirmed, and would answer SERVICES_NOT_READY for good after it."""
-        self.prepare()
-        self.docker.project = EARLIER
-        (self.data / setup.CONFIRMED).parent.mkdir(exist_ok=True)
-        (self.data / setup.CONFIRMED).write_text(json.dumps({"version": "0.9.0", "line": "v0.9", "from_line": "v0.8"}))
-        self.docker.containers["ledger"]["state"] = "exited"
-        self.docker.calls.clear()
-        with patch.object(setup, "Cutover") as cutover:
-            cutover.return_value.pending.return_value = None
-            cutover.return_value.assess.return_value = ({}, "cutover")
-            cutover.return_value.begin.side_effect = lambda _: self.left("v0.9")
-            _, state = self.prepare(release("0.9.0", NEWER), task="t2")
-            self.assertEqual((state["code"], self.ups(every=True)), ("PLUGIN_UPDATE", []), state)
-            self.assertIn("/plugin update atelier@atelier", state["message"])
-            self.assertNotIn("pull", {call[0] for call in self.docker.calls})
-            cutover.return_value.begin.assert_not_called()
-            self.assertTrue((self.data / setup.CONFIRMED).exists(), "the updated plugin goes on with it")
-            with patch.dict(os.environ, dict([docker_api.FOLLOWS.split("=")])):
-                self.prepare(release("0.9.0", NEWER), task="t3")
-            cutover.return_value.run.assert_called_once()
-        first = self.ups()[0]
-        self.assertEqual((first[2], first[-1]), (EARLIER, "ledger"), "the old ledger starts as the old project's, to be read")
-
-    def test_no_ledger_starts_beside_an_earlier_one_whose_containers_are_gone(self):
-        self.docker.volumes = ["trade-ide_trade-dolt-data"]  # `docker compose down`, and another data directory
-        _, state = self.prepare(release("0.9.0", NEWER))
-        self.assertEqual((state["code"], self.ups(every=True)), ("EARLIER_NAMES", []), state)
-        self.assertIn("trade-ide_trade-dolt-data", state["message"])
-        self.assertFalse(self.env.exists(), "nothing written")
+    def test_a_deployment_of_before_0_10_is_sent_to_0_10_and_left_as_it_is(self):
+        """If this fails, an empty ledger starts beside the one in use, or the entry does not learn which line's newest
+        finishes a cutover from 0.9 to 0.10: its services are down by then."""
+        old, new, later = release("0.9.1"), release("0.10.0", NEWER), release("0.11.0", "4" * 40)
+        self.prepare(old)
+        self.docker.containers.clear()
+        ledger, journal = [LEDGER_BEFORE_0_10], self.data / "deploy" / generation.JOURNAL
+        for name, self.docker.earlier, self.docker.volumes, named, phase in (
+                ("no cutover begun", ["trade-ide-ledger-1"], ledger, old, None),
+                ("its containers are gone", [], ledger, old, None),
+                ("a cutover that archived nothing", ["trade-ide-ledger-1"], ledger, old, "archiving"),
+                ("the same by 0.10.0, which named its images first", ["trade-ide-ledger-1"], ledger, new, "archiving"),
+                ("archived, the new ledger not up yet", ["trade-ide-mcp-1"], ["atelier-dolt-data"], new, "archived")):
+            write_env(self.env, {key: named[key] for key in setup.IMAGES})
+            journal.unlink(missing_ok=True)
+            if phase:
+                self.left("v0.10", phase)
+            held = {path: path.read_bytes() for path in self.data.rglob("*") if path.is_file()}
+            for check in (True, False):
+                with self.subTest(name, check=check):
+                    self.docker.calls.clear()
+                    _, state = self.prepare(later, check=check, task="t2")
+                    self.assertEqual((state["state"], state["code"], state["line"]), ("refused", "EARLIER_NAMES", "v0.10"), state)
+                    for step in ("move to the newest 0.10 first", "/?confirm=cutover&version=0.10.N", "docker compose -p trade-ide stop"):
+                        self.assertIn(step, state["message"])
+                    self.assertEqual({call[:2] for call in self.docker.calls} - {("ps", "-aq"), ("volume", "ls")},
+                                     {("info", "--format")}, "Docker is only read")
+                    self.assertEqual({path: path.read_bytes() for path in self.data.rglob("*") if path.is_file()}, held)
 
     def test_a_move_starts_from_the_release_things_stand_on(self):
         """The one the env file names: the installed release, or the one a move that did not finish left. If this fails,
@@ -563,13 +530,6 @@ class SetupTests(unittest.TestCase):
                  {"0.8.6": moves, "0.9.0": ends, "0.9.1": ends, "0.9.2": ends, "0.10.0": "CONFIRM_IN_IDE"}),
                 ("0.8.5", "0.8.5", "0.8.5", "archiving", "runs", "v0.9",
                  {"0.8.5": moves, "0.8.6": moves, "0.9.0": ends, "0.9.1": ends, "0.9.2": ends, "0.10.0": "CONFIRM_IN_IDE"}),
-                # Left by 0.10.0 or earlier, which named its images first: what stood before is put back.
-                ("0.8.5", "0.8.5", "0.9.1", "archiving", "runs", "v0.9",
-                 {"0.8.6": moves, "0.9.0": ends, "0.9.1": ends, "0.9.2": ends, "0.10.0": "CONFIRM_IN_IDE"}),
-                ("0.8.5", "0.8.7", "0.9.1", "archiving", "stopped", "v0.9", {"0.8.6": older, "0.8.7": moves, "0.9.1": ends}),
-                (None, "0.8.5", "0.9.1", "archiving", None, "v0.9", {"0.8.6": moves, "0.9.1": ends}),
-                ("0.8.5", "0.8.5", "0.9.1", "archive begun", None, "v0.9",
-                 {"0.8.6": refused, "0.9.1": ends, "0.9.2": ends, "0.10.0": refused}),
                 ("0.8.5", "0.8.5", "0.8.5", "archiving", "stopped", "v0.9", {"0.8.6": moves, "0.9.1": ends}),
                 ("0.8.5", "0.8.5", "0.8.5", "archiving", None, "v0.9", {"0.8.6": moves, "0.9.1": ends}),
                 # Its archive began, or is done.
@@ -641,7 +601,7 @@ class SetupTests(unittest.TestCase):
                     self.assertEqual(os.readlink(current) if current.is_symlink() else None,
                                      of[version]["revision"] if done else installed and of[installed]["revision"])
                     if not done:
-                        kept = of[named if phase != "archiving" else stood]
+                        kept = of[named]
                         self.assertEqual(read_env(self.env), {"TRADE_RESEARCH_ORIGIN": generation.LOCAL,
                                                               **{key: kept[key] for key in setup.IMAGES}})
 
@@ -829,18 +789,16 @@ class SetupTests(unittest.TestCase):
     def test_names_an_interrupted_compose_left_changed_are_given_back(self):
         """As Compose leaves them: the new container beside the old one, or alone, still under its first name."""
         ledger, ide, paper = (container(name) for name in ("ledger", "ide", "paper"))
-        old = container("ledger", EARLIER)
         for held, wanted in (({ledger: "exited", f"0a1b_{ledger}": "created", paper: "running"}, [("rm", f"0a1b_{ledger}")]),
                              ({f"0a1b_{ledger}": "running", f"2c3d_{ide}": "exited"},
                               [("rename", f"0a1b_{ledger}", ledger), ("rename", f"2c3d_{ide}", ide)]),
                              ({f"0a1b_{ledger}": "created", f"2c3d_{ledger}": "exited"},
                               [("rename", f"2c3d_{ledger}", ledger), ("rm", f"0a1b_{ledger}")]),
-                             ({f"0a1b_{old}": "running"}, [("rename", f"0a1b_{old}", old)]),
                              ({ledger: "running", ide: "running"}, [])):
             with self.subTest(held=held):
                 docker = Mock(side_effect=lambda *args, **_: "id" if args[-1].endswith(f"={PROJECT}") else "")
                 docker.inspect.side_effect = lambda kind, ids: ids and [{"Name": f"/{name}", "State": {"Status": state}} for name, state in held.items()]
-                self.assertEqual(setup.renamed(docker, EARLIER if f"0a1b_{old}" in held else PROJECT), bool(wanted))
+                self.assertEqual(setup.renamed(docker), bool(wanted))
                 self.assertEqual([call.args for call in docker.call_args_list if call.args[0] != "ps"], wanted)
         with patch.object(setup, "renamed", return_value=False) as renamed:
             self.prepare(check=True)
@@ -1022,6 +980,15 @@ class SetupTests(unittest.TestCase):
             _, state = self.prepare(release(version, NEWER), task=f"t-{version}")
             self.assertEqual((state["code"], self.ups(every=True)), ("LEDGER_UNCHECKED", []), state)
             self.assertIn("no volume trade-ide_trade-dolt-data", state["message"])
+        # 0.10.0's cutover named its images and archived nothing: the ledger that is gone is still 0.9's.
+        began = release("0.10.0", "4" * 40)
+        (self.data / "deploy" / began["revision"]).mkdir()
+        (self.data / "deploy" / began["revision"] / setup.RELEASE).write_text(json.dumps(began))
+        write_env(self.env, {key: began[key] for key in setup.IMAGES})
+        self.left("v0.10")
+        (self.data / setup.CONFIRMED).unlink()
+        _, state = self.prepare(release("0.10.1", NEWER), task="t-began")
+        self.assertIn("no volume trade-ide_trade-dolt-data", state["message"])
         self.assertFalse((self.data / "deploy" / NEWER).exists(), "nothing written")
 
     def test_a_ledger_that_runs_but_never_turns_healthy_is_moved_on_from(self):

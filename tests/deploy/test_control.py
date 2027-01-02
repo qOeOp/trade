@@ -36,7 +36,7 @@ class Docker(WebHost):
 
     def docker(self, *args, check=True, timeout=120):
         if args[:3] == ("ps", "-aq", "--filter") or args[:2] == ("volume", "ls"):
-            return ""  # names.in_place: no deployment of the earlier names
+            return ""  # names.before_0_10: none here
         self.calls.append(args)
         if args[0] in {"pull", "rm"}:
             return ""

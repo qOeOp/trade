@@ -272,30 +272,6 @@ class Workstation(Answers):
         return SimpleNamespace(returncode=1 if refused else 0, stdout="", stderr=self.refusal if refused else "")
 
 
-class EarlierWorkstation(Workstation):
-    """The same with the old deployment under the names of before 0.10. Until the look for a first start under way, the
-    first step once the archive is made, a call that uses a new name fails: there is nothing of that name yet. The calls are
-    recorded by the new names, which the tests ask for."""
-    archived = False
-    names = {**{names.container(key, names.EARLIER): names.container(key) for key in ("ledger", "paper", "docker-api")},
-             names.volume("dolt-data", names.EARLIER): generation.VOLUME,
-             f"label=com.docker.compose.project={names.EARLIER}": f"label=com.docker.compose.project={names.PROJECT}"}
-
-    def said(self, args: tuple[str, ...]) -> tuple[str, ...]:
-        self.archived = self.archived or FIRST_START in args
-        new = {*self.names.values(), names.network("default")}
-        if not self.archived and (wrong := new & {*args} or "src=" + names.volume("paper-controller") in ",".join(args)):
-            raise AssertionError(f"docker {' '.join(args)[:200]}: {wrong} before the archive")
-        return tuple(self.names.get(arg, arg) for arg in args)
-
-    def __call__(self, *args: str, check: bool = True) -> str:
-        out = super().__call__(*self.said(args), check=check)
-        return out.replace(generation.VOLUME, names.volume("dolt-data", names.EARLIER)) if args[:2] == ("volume", "ls") else out
-
-    def result(self, *args: str):
-        return super().result(*self.said(args))
-
-
 class DoltHub:
     """DoltHub's API on the research repository's main: its state, the line tag on its history, every request."""
 
@@ -330,7 +306,7 @@ class CutoverTests(unittest.TestCase):
         self.hub = DoltHub("data")
         self.now = 0.0
         self.cutover = Cutover(self.docker, self.env, self.data, ADMITTED, SERVICE, opener=self.hub,
-                               sleep=self.sleep, clock=lambda: self.now, agreed=lambda: self.agreed, project=self.project)
+                               sleep=self.sleep, clock=lambda: self.now, agreed=lambda: self.agreed)
         self.agreed = True
         self.running = {"ledger": {"state": "running"}}
         patcher = patch("deploy.update.lifecycle_barrier", lambda command: self.docker.barrier(command))
@@ -466,9 +442,7 @@ class CutoverTests(unittest.TestCase):
     def test_the_schema_check_is_the_release_host_s_and_any_other_failure_names_its_database(self):
         self.docker.unread = {"research"}
         self.cutover.assess(self.running)
-        checks = [tuple(arg.replace(names.network("default", self.project), names.network("default"))
-                        .replace(names.volume("paper-controller", self.project), names.volume("paper-controller")) for arg in call)
-                  for call in self.docker.calls if "check" in call and call[0] == "run"]
+        checks = [call for call in self.docker.calls if "check" in call and call[0] == "run"]
         self.assertEqual([call[-1] for call in checks], ["research", "paper"])
         host = PaperHost(Config(state=Path("/nonexistent"), data=self.data))
         host.docker = Mock(side_effect=lambda *args, **_: "1000:1000" if args[0] == "inspect" else "")
@@ -488,7 +462,7 @@ class CutoverTests(unittest.TestCase):
         for definition in (Path(__file__).resolve().parents[2] / "deploy/compose.yaml", current):
             with self.assertRaisesRegex(RuntimeError, "has data .* but no container") as refused:
                 self.cutover.assess({"other": {"state": "running"}})
-            self.assertIn(f"docker compose -p {self.project} --env-file {self.env.resolve()} -f {definition.resolve()} "
+            self.assertIn(f"docker compose -p {names.PROJECT} --env-file {self.env.resolve()} -f {definition.resolve()} "
                           "--profile mcp up -d ledger", str(refused.exception))
             current.parent.mkdir(parents=True, exist_ok=True)
             current.write_text("services: {}\n")
@@ -762,87 +736,6 @@ class CutoverTests(unittest.TestCase):
             self.cutover.run(journal, ["compose"], ["compose"], lambda: None)
         self.assertIn(generation.VOLUME, self.docker.volumes, "nothing was archived")
 
-    def test_a_ledger_of_the_earlier_names_is_archived_and_its_leavings_go_once_the_new_one_runs(self):
-        """0.9 → 0.10 (#5928): interrupted anywhere, the next run ends it, and the old volume goes only archived."""
-        old, agent = names.volume("dolt-data", names.EARLIER), "trade-ide_trade-ide-agent"
-        renamed = {names.container(key, names.EARLIER): names.container(key) for key in ("ledger", "paper", "docker-api")}
-
-        class Earlier(Workstation):
-            broken = ""
-
-            def known(self, args: tuple[str, ...]) -> None:
-                """Until the old volume is archived, the new project's names find nothing."""
-                if old in self.volumes and (wrong := {*renamed.values()} & {*args}):
-                    raise AssertionError(f"docker {' '.join(args)[:200]}: {wrong} before the archive")
-
-            def __call__(self, *args: str, check: bool = True) -> str:
-                self.known(args)
-                if args[:2] == ("ps", "-aq"):
-                    return "c1 c2"
-                out = super().__call__(*(renamed.get(arg, arg) for arg in args), check=check)
-                self.calls[-1] = args
-                if (self.broken == "archive" and generation.ARCHIVER_SCRIPT in args) or (
-                        self.broken == "up" and "up" in args) or (
-                        self.broken == "volume rm" and args == ("volume", "rm", agent)):
-                    self.broken = ""
-                    raise RuntimeError("interrupted")  # once done, before what follows it
-                return out
-
-            def result(self, *args: str):
-                self.known(args)
-                answer = super().result(*(renamed.get(arg, arg) for arg in args))
-                self.calls[-1] = args
-                return answer
-
-        now, before = ["compose", "-p", names.PROJECT], ["compose", "-p", names.EARLIER]
-        for broken in ("", "archive", "up", "volume rm"):
-            with self.subTest(interrupted=broken):
-                self.setUp()
-                docker = Earlier(self.data, self.volume)
-                docker.volumes = {old, agent, "someone-elses"}
-                cutover = Cutover(docker, self.env, self.data, ADMITTED, SERVICE, opener=self.hub, sleep=self.sleep,
-                                  clock=lambda: self.now, project=names.EARLIER, agreed=lambda: True)
-                docker.open = {7: 2}
-                cutover.assess(self.running)
-                with redirect_stdout(io.StringIO()):
-                    journal = cutover.begin({})
-                self.assertEqual((docker.stops[:1], docker.open), ([7], {}), "the old project's Paper sealed its run")
-                self.assertIn(("stop", names.container("paper", names.EARLIER)), docker.calls)
-                docker.calls.clear()
-                docker.broken = broken
-                in_place = {names.EARLIER: self.running}
-                with patch("deploy.update.services", side_effect=lambda _, project: in_place.get(project, {})), \
-                        redirect_stdout(io.StringIO()):
-                    if broken:
-                        with self.assertRaisesRegex(RuntimeError, "interrupted"):
-                            cutover.run(journal, now, before, lambda: None)
-                        resumed = cutover.pending()
-                        assert resumed is not None
-                        self.assertEqual(resumed["phase"], "archiving" if broken == "archive" else "archived")
-                        self.assertEqual(old in docker.volumes, broken == "archive", "it goes once archived")
-                        journal = resumed
-                    cutover.run(journal, now, before, lambda: None)
-                archive = self.data / generation.ARCHIVE / journal["archive"]
-                self.assertTrue((archive / generation.VOLUME_TGZ).is_file())
-                self.assertTrue((archive / "dolt/service.json").is_file())
-                self.assertEqual(docker.volumes, {"someone-elses"})
-                self.assertFalse(cutover.journal.exists())
-                stops = [call for call in docker.calls if "stop" in call]
-                self.assertTrue(all(call[:3] == tuple(before) for call in stops), "the old project's are stopped")
-                self.assertIn(("exec", names.container("ledger", names.EARLIER), *PUBLISH[2:]), docker.calls)
-                self.assertIn(("exec", names.container("ledger", names.EARLIER), *LOOKS[2:]), docker.calls)
-                self.assertEqual((docker.told, docker.calls.count(LOOKS)), ([look("v0.5")], 1), "the new one says them")
-                self.assertLess(docker.calls.index((*now, "up", "--detach", "ledger")),
-                                docker.calls.index((*now, "create")))
-                self.assertLess(docker.calls.index((*now, "create")), docker.calls.index(("rm", "--force", "c1", "c2")),
-                                "an entry finds the data directory by the mcp container, the old one or the new")
-
-    def test_only_a_cutover_touches_a_deployment_of_the_earlier_names(self):
-        for how in ("first", "same", "update"):
-            self.assertIn("compose project trade-ide's", update.only_by_cutover(names.EARLIER, how) or "")
-            self.assertIsNone(update.only_by_cutover(names.PROJECT, how))
-        self.assertIsNone(update.only_by_cutover(names.EARLIER, "cutover"))
-
     def test_a_failed_last_publish_stops_the_cutover_before_the_ledger_stops(self):
         self.cutover.assess(self.running)
         journal = self.cutover.begin({})
@@ -1080,11 +973,6 @@ class CutoverTests(unittest.TestCase):
                 self.cutover.journal.write_text(json.dumps(value))
                 with self.assertRaisesRegex(RuntimeError, "not a cutover journal"):
                     self.cutover.pending()
-
-
-class EarlierNamesCutoverTests(CutoverTests):
-    """The same moves of a deployment of before 0.10: each step names the containers and volume of the right side."""
-    workstation, project = EarlierWorkstation, names.EARLIER
 
 
 def fill(data: Path) -> Path:

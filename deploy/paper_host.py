@@ -8,7 +8,7 @@ import select
 import subprocess
 
 from .durable import durable_json
-from .names import PROJECT, network, volume
+from .names import network, volume
 from .release_host import (DOCKER_API_NETWORK, LEDGER, PAPER_ROUTER, UNPRIVILEGED, DockerHost,
                            RUNTIME_REF, answered, contained, limits, printed_refusal, proxy, revision,
                            router, until_ready, upstream)
@@ -178,10 +178,10 @@ def runtime_default(args: list[str]) -> str:
     return ref
 
 
-def profiles(user: str, data: Path, project: str = PROJECT) -> list[str]:
+def profiles(user: str, data: Path) -> list[str]:
     """`docker` arguments of a container run as `user` with Paper's profiles (the research reader among them)."""
-    controllers = volume("paper-controller", project)
-    return ["--user", user, *UNPRIVILEGED, "--network", network("default", project), "--env", "TRADE_DOLT_HOST=ledger",
+    controllers = volume("paper-controller")
+    return ["--user", user, *UNPRIVILEGED, "--network", network("default"), "--env", "TRADE_DOLT_HOST=ledger",
             "--env", "TRADE_LEDGER_HOME=/run/trade/paper-profiles",
             "--mount", f"type=volume,src={controllers},dst=/run/trade/paper-profiles,readonly",
             "--mount", f"type=volume,src={controllers},dst={data / 'dolt'},readonly"]

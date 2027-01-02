@@ -321,7 +321,7 @@ class GenerationTests(unittest.TestCase):
         self.release = Release(self.host, self.github, live=IdleLive(self.host), paper=paper_release(self.host))
         self.controller = self.release.paper().host
         self.host.config = Config(state=self.host.state, research_origin=BASE)
-        self.host.docker = Mock(return_value="")  # the faked version() below, and names.in_place
+        self.host.docker = Mock(return_value="")  # the faked version() below, and names.before_0_10
         self.wanted = {"origin": BASE, "line": "v0.6", "research": 2, "paper": 1}
         self.where = {"remote": BASE, "tracked": ["main"], "line": "v0.5", "head": "h" * 32}
         for patched in (patch.object(generation, "version", side_effect=lambda *_: self.wanted),

@@ -24,8 +24,8 @@ import urllib.parse
 from entry.releases import Release, _left
 
 SOCKET = "/var/run/docker.sock"
-# The services' containers and network are found by the labels compose gives them, never by name: this entry also drives
-# the move from an earlier line, whose names were others. Its projects are deploy/names.py PROJECT and EARLIER.
+# The services' containers and network are found by the labels compose gives them, never by name. The projects are
+# deploy/names.py PROJECT and BEFORE_0_10: this entry still serves a deployment of 0.9 and starts the 0.10 setup that moves it.
 PROJECT, SERVICE, NETWORK = (f"com.docker.compose.{label}" for label in ("project", "service", "network"))
 PROJECTS = ("atelier", "trade-ide")
 MCP = "mcp"  # the service whose labels name the data directory and its user the owner, and the network it answers on
@@ -35,7 +35,7 @@ IDE, IDE_PORT = "ide", "8765"  # the IDE's service and the port it publishes unl
 PULL_SECONDS = 300  # a pull may report nothing this long while it extracts a layer
 SETUP = "trade-setup"  # the setup container's fixed name (§4.2): while it runs, the services are being moved
 JOIN_SECONDS = 30  # a Docker API step, at most; less when the call has less time left (_left)
-FOLLOWS = "TRADE_ENTRY_FOLLOWS=1"  # tells deploy/setup.py that this entry finds services of another name after the move
+FOLLOWS = "TRADE_ENTRY_FOLLOWS=1"  # tells 0.10's deploy/setup.py, the last to ask, that this entry finds the services under both names
 KIND, KEPT = "trade.setup", ("prepare", "check")  # the setup container's label: the action of one kept to be read
 KEPT_SECONDS = 600  # how long an entry tool's ended setup is its outcome, unread, to everyone (_unread)
 START_SECONDS = 2 * JOIN_SECONDS  # a setup container's creation and start: two steps
