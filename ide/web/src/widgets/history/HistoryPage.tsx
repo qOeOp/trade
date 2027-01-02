@@ -53,24 +53,28 @@ type Shown = { lines: readonly HistoryLine[]; slots: Slots; metric: Metric; orde
  *  greyed while it has nothing to do. Many lines take long to draw open, so the bar answers a click first and the rows follow. */
 function Lines(p: Shown) {
   const { lines, off } = p, [opened, setOpened] = useState<ReadonlySet<string> | null>(null);
-  const first = openingLine(lines, (l) => leading(l, l.rows.filter((r) => !off(r))))?.line, open = useMemo(() => opened ?? new Set(first === undefined ? [] : [first]), [opened, first]);
-  const toggle = useCallback((name: string) => setOpened((now) => { const next = new Set(now ?? (first === undefined ? [] : [first])); if (!next.delete(name)) next.add(name); return next; }), [first]);
+  const first = openingLine(lines, (l) => leading(l, l.rows.filter((r) => !off(r))))?.line, open = openLines(opened, first);
+  const set = useCallback((name: string, on: boolean) => setOpened((now) => { const next = new Set(openLines(now, first)); if (on) next.add(name); else next.delete(name); return next; }), [first]);
+  const all = (label: string, idle: boolean, run: () => void) => <TextButton aria-disabled={idle || undefined} onClick={idle ? undefined : run}>{label}</TextButton>;
   return (
     <Box note={`${plural(lines.length, "line")} · each segment replayed from flat`} actions={<>
-      <TextButton disabled={lines.every((l) => open.has(l.line))} onClick={() => setOpened(new Set(lines.map((l) => l.line)))}>Expand all</TextButton>
-      <TextButton disabled={!lines.some((l) => open.has(l.line))} onClick={() => setOpened(new Set())}>Collapse all</TextButton></>}>
-      <Rows {...p} open={useDeferredValue(open)} toggle={toggle} />
+      {all("Expand all", lines.every((l) => open.has(l.line)), () => setOpened(new Set(lines.map((l) => l.line))))}
+      {all("Collapse all", !lines.some((l) => open.has(l.line)), () => setOpened(new Set()))}</>}>
+      <Rows {...p} opened={useDeferredValue(opened)} first={first} set={set} />
     </Box>
   );
 }
 
-const Rows = memo(function Rows({ lines, slots, metric, order, off, shortDays, picked, open, toggle }: Shown & { open: ReadonlySet<string>; toggle: (name: string) => void }) {
-  const texts = useMemo(() => pageTexts(lines), [lines]), summaries = useResearchLines().lines;
+/** The open lines: those the user left open, before that the first. */
+const openLines = (opened: ReadonlySet<string> | null, first: string | undefined): ReadonlySet<string> => opened ?? new Set(first === undefined ? [] : [first]);
+
+const Rows = memo(function Rows({ lines, slots, metric, order, off, shortDays, picked, opened, first, set }: Shown & { opened: ReadonlySet<string> | null; first: string | undefined; set: (name: string, on: boolean) => void }) {
+  const texts = useMemo(() => pageTexts(lines), [lines]), summaries = useResearchLines().lines, shownOpen = openLines(opened, first);
   return lines.map((line) => {
-    const rows = ordered(line.rows, order), shown = rows.filter((r) => !off(r));
+    const rows = ordered(line.rows, order), shown = rows.filter((r) => !off(r)), open = shownOpen.has(line.line);
     return <LineRow key={line.line} line={line} cols={slotted(line, slots)} texts={texts} near={leading(line, shown)} prefix={commonPrefix(line.rows.map((r) => r.candidate))}
                     groups={groups(shown)} metric={metric} shortDays={shortDays} picked={picked} hidden={verdictCounts({ ...line, rows: line.rows.filter(off) })}
-                    summary={summaries.find((s) => s.name === line.line)?.summary} open={open.has(line.line)} toggle={() => toggle(line.line)} />;
+                    summary={summaries.find((s) => s.name === line.line)?.summary} open={open} toggle={() => set(line.line, !open)} />;
   });
 });
 

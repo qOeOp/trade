@@ -19,7 +19,7 @@ async function bar(lines) {
   } }).namespace("widgets/history/HistoryPage.tsx");
   const html = renderToStaticMarkup(createElement(HistoryPage));
   return { open: [...html.matchAll(/<i>(.*?)<\/i>/g)].map((m) => m[1]),
-    off: [...html.matchAll(/<button([^>]*)>(Expand all|Collapse all)</g)].filter((m) => / disabled=""/.test(m[1])).map((m) => m[2]) };
+    off: [...html.matchAll(/<button([^>]*)>(Expand all|Collapse all)</g)].filter((m) => / aria-disabled="true"/.test(m[1])).map((m) => m[2]) };
 }
 
 test("Expand all is greyed once every line shown is open, Collapse all while none is", async () => {
