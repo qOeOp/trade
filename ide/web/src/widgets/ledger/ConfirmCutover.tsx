@@ -18,7 +18,7 @@ export const lineOf = (version: string) => {
 };
 
 /** What a move to a later line ends, said before it is confirmed: the ledger in use, its open research lines (`open`), and
- *  Paper's runs. `stopped`: no research starts any more, a closing history test included, which a closing needs. */
+ *  Paper's runs. `stopped`: no research starts any more, so a line that still needs its closing history test can no longer be closed. */
 export function Ends({ ledger, open, running, stopped = false }: { stopped?: boolean; ledger: RunningLedger; open: string[] | "reading" | null; running: string[] | null }) {
   return (
     <ul className="grid list-disc gap-2 pl-4">
@@ -30,7 +30,7 @@ export function Ends({ ledger, open, running, stopped = false }: { stopped?: boo
       </li>
       <li>{open === null || open === "reading" ? `A research line still open can be neither continued nor closed after the move (the lines ${open ? "are being read" : "cannot be read just now"}).`
         : open.length === 0 ? "No research line is open."
-        : <>{plural(open.length, "research line")} {open.length === 1 ? "is" : "are"} open and can be neither continued nor closed after the move: {open.join(", ")}. {stopped ? "Before it, only a line whose closing history test has finished can still be closed." : "Close what you want closed before you confirm."}</>}</li>
+        : <>{plural(open.length, "research line")} {open.length === 1 ? "is" : "are"} open and can be neither continued nor closed after the move: {open.join(", ")}. {stopped ? "One that still needs its closing history test can no longer be closed; close any other you want closed before you confirm." : "Close what you want closed before you confirm."}</>}</li>
       <li>{running === null ? "Any Paper run is stopped and sealed (Paper's runs cannot be read just now)."
         : running.length === 0 ? "No Paper run is running." : <>{plural(running.length, "Paper run")} {running.length === 1 ? "is" : "are"} stopped and sealed: {running.join(", ")}.</>}</li>
     </ul>

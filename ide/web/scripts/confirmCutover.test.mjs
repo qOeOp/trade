@@ -77,7 +77,7 @@ test("a confirmation is sent once, its refusal shown until one is taken, and the
   assert.deepEqual([sent.at(-1), bar.length], ["back", 2]);
 });
 
-test("a withdrawn line with nothing newer: research has stopped already, before and after the confirmation, and only a tested line can be closed", async () => {
+test("a withdrawn line with nothing newer: research has stopped already, before and after the confirmation, and a line that still needs its history test cannot be closed", async () => {
   const shown = async (withdrawn, cutover = null) => {
     const runner = hooks({ effects: "every" });
     const { ConfirmCutover } = await namespace("widgets/ledger/ConfirmCutover.tsx", { stubs: { ...stubs(), react: runner.react, "state/about": { useWithdrawn: () => withdrawn }, "ui/PanelDialog": { PanelDialog: ({ children }) => children },
@@ -91,7 +91,7 @@ test("a withdrawn line with nothing newer: research has stopped already, before 
   const moved = { version: "0.10.0", line: "v0.10" }, gone = /version 0\.9\.11 was withdrawn and line v0\.9 has no newer one, so research has stopped/;
   const before = await shown("0.9.11"), after = await shown("0.9.11", moved);
   for (const page of [before, after]) { assert.match(page, gone); assert.equal(page.split("was withdrawn").length, 2, "said once"); assert.doesNotMatch(page, /research goes on/); }
-  assert.match(before, /only a line whose closing history test has finished can still be closed/);
+  assert.match(before, /One that still needs its closing history test can no longer be closed; close any other/);
   assert.match(await shown(null), /Close what you want closed before you confirm.*newest version and research goes on as now/);
   assert.match(await shown(null, moved), /until then research goes on on line v0\.9\./);
 });
