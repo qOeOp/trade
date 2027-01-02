@@ -19,7 +19,7 @@ with `docker run` or `python -m engine.run` directly.
 | `tracks.py` | The kinds of signal data a replay streams, a row each ([Signal data](#signal-data)) |
 | `strategy.py` | Shared native allocation, callback/cache/clock evidence boundaries, subscription declarations and the process-local failure/source registry |
 | `fill.py` | What a minute offers a limit in Replay's bars execution, and the native fill model of Paper and quote execution |
-| `native_csv.py` | The CSV parsing contract for native reports inside the image and on the host, and the display line of their refusal reasons |
+| `native_csv.py` | The CSV parsing contract for native reports inside the image and on the host, an order's native state rebuilt from its events (`Replayed`), and the display line of their refusal reasons |
 | `report.py` | Native reports, `order_events.jsonl.gz`, `fill_volumes.csv`, the `exposures.csv.gz` writer and `summary.json` with its statistics |
 | `audit.py` | Independent audit of every run's native reports, submission timing, entry membership, stop protection and lifecycle terminations; its finding codes |
 | `audit_prices.py` | The audit's price checks: commissions at the receipt rate, fills within their market, stops within the account, open positions' final equity |

@@ -987,6 +987,19 @@ class UncoveredIntervalTests(unittest.TestCase):
         self.assertEqual(len(uncovered_intervals(pending, 10 + BAR_NS + 1)), 1)
         restored = pending + [event("OrderCancelRejected", "stop", 20)]
         self.assertEqual(uncovered_intervals(restored, 10 + BAR_NS + 1), [])
+        twice = pending + [event("OrderPendingCancel", "stop", 11), event("OrderCancelRejected", "stop", 20)]
+        self.assertEqual(uncovered_intervals(twice, 10 + BAR_NS + 1), [], "one refusal answers both, as natively")
+        asked = [item for item in base if (item["client_order_id"], item["type"]) != ("stop", "OrderAccepted")] + [
+            event(kind, "stop", at) for at, kind in enumerate(("OrderPendingCancel", "OrderAccepted", "OrderCancelRejected"), 1)]
+        self.assertEqual(uncovered_intervals(asked, 10 + BAR_NS), [], "accepted after the request")
+
+    def test_a_fill_after_a_stop_ended_or_was_asked_to_go_hides_no_gap(self):
+        base = [*placed("entry", 0, "BUY", "LIMIT", "3", False), filled("entry", 0, "BUY", "3"),
+                *placed("stop", 0, "SELL", "STOP_MARKET", "3", True)]
+        for kind in ("OrderCanceled", "OrderExpired", "OrderPendingCancel"):
+            with self.subTest(kind=kind):
+                interval, = uncovered_intervals([*base, event(kind, "stop", 10), filled("stop", BAR_NS, "SELL", "1")], 11 + BAR_NS)
+                self.assertEqual((interval["start_ns"], interval["open_at_end"]), (10, True))
 
 
 BURST = Path(__file__).with_name("paper_fill_burst.json")  # synthetic: one position, timed like a Paper Sandbox burst
