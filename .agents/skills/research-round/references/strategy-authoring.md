@@ -152,6 +152,10 @@ ratios, the premium index or the index price; [live-candidate.md](live-candidate
   the last bar stamped before the deadline where the lifetime must end on time; stamps sit 1 ms before the minute, so a whole-minute
   deadline reports one bar late. Never add a
   target the source lacks.
+- Send no entry from `on_order_denied`, or from `on_order_canceled` of an entry that was never accepted
+  and that the source did not cancel; decide again on a later bar, alike for both. An entry the runner
+  withholds (its contract not trading, for one) ends as `OrderCanceled` in Paper, where one sent again
+  repeats every second, and as `OrderDenied` in Live, where one sent again ends the run.
 - The audit refuses a run in which a position is larger than its resting stops (reduce-only, closing
   side, accepted and neither triggered nor filled) for longer than one one-minute bar.
   A triggered stop that still holds the whole of a side's only position counts while it fills every minute.

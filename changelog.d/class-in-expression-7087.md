@@ -1,0 +1,1 @@
+- Fixed — A source that binds a strategy class inside an expression, `(q := Strategy).submit_order(...)`, is refused at load: that passed the order rules (#7087).

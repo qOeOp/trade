@@ -414,6 +414,9 @@ FUNDING_INTERVAL = 1.25  # 240 of fundingRate's 500 requests in 5 minutes
 METRICS_INTERVAL = 0.6  # 500 of futures/data's 1000 requests in 5 minutes
 # Rows a request asks for at most: 499 klines weigh 2, 1500 weigh 10 (engine.rest_pace.kline_weight).
 PAGE = {"/fapi/v1/klines": 499, "/fapi/v1/markPriceKlines": 499, "/fapi/v1/fundingRate": 1000}
+# Of one contract's settlements: Binance allows 500 such requests in 5 minutes, and 100 that ask for more rows (#7029). A page for
+# all contracts needs more: 840 rows were stamped the same millisecond (2027-01-02, 00:00 UTC), and it must hold two times to go on.
+FUNDING_ROWS = 200
 
 
 def _rest(path: str, params: dict, patient: bool = True):
@@ -520,7 +523,7 @@ def rest_funding(symbol: str, start_ms: int, end_ms: int, patient: bool = True) 
     rows, cursor = [], start_ms
     while cursor < end_ms:
         page = _rest("/fapi/v1/fundingRate", {"symbol": symbol, "startTime": cursor, "endTime": end_ms - 1,
-                                              "limit": PAGE["/fapi/v1/fundingRate"]}, patient)
+                                              "limit": FUNDING_ROWS}, patient)
         if not isinstance(page, list):
             raise refuse("SOURCE_SHAPE", f"fundingRate for {symbol} did not answer a list", missing=(symbol,))
         if not page:
@@ -531,7 +534,7 @@ def rest_funding(symbol: str, start_ms: int, end_ms: int, patient: bool = True) 
                              missing=(symbol,))
             if start_ms <= int(item["fundingTime"]) < end_ms:
                 rows.append((int(item["fundingTime"]), str(item["fundingRate"])))
-        if len(page) < PAGE["/fapi/v1/fundingRate"]:
+        if len(page) < FUNDING_ROWS:
             break
         following = int(page[-1]["fundingTime"]) + 1
         if following <= cursor:

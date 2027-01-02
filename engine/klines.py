@@ -26,6 +26,7 @@ from engine import binance_ban, rest_pace, warmup
 REST_BASE = "https://fapi.binance.com"
 LIMIT = 499  # klines per request: the most that weighs 2 (engine.rest_pace.kline_weight), a sixth of 1 500's 10 per row
 FUNDING_LIMIT = 1000  # Binance's most settlements per request
+FUNDING_ROWS = 200  # of one contract's: Binance allows a fifth of the requests that ask for more (market.sources.FUNDING_ROWS)
 INTERVALS = {"1-MINUTE": "1m", "3-MINUTE": "3m", "5-MINUTE": "5m", "15-MINUTE": "15m", "30-MINUTE": "30m",
              "1-HOUR": "1h", "2-HOUR": "2h", "4-HOUR": "4h", "6-HOUR": "6h", "8-HOUR": "8h", "12-HOUR": "12h",
              "1-DAY": "1d"}
@@ -122,7 +123,7 @@ def settlements(instrument_id, at_ns: int, count: int, proxy_url: str | None, ge
     found: list = []
     end_ms = at_ns // NS_PER_MS
     while len(found) < count:
-        asked = min(FUNDING_LIMIT, count - len(found))
+        asked = min(FUNDING_ROWS, count - len(found))
         query = {"symbol": symbol, "endTime": end_ms, "limit": asked}
         rows = get(f"{base or REST_BASE}/fapi/v1/fundingRate?{urllib.parse.urlencode(query)}", proxy_url)
         page = sorted((int(row["fundingTime"]), str(row["fundingRate"])) for row in rows

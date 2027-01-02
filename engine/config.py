@@ -299,7 +299,7 @@ REFUSALS: dict[str, str] = {
     "SOURCE_REACH": "The source imports beyond the standard computation modules and the native strategy API, "
                     "executes or reads attributes by name, introspects dunders or frames, or assigns to an "
                     "imported object, or defines __new__ or names StrategyConfig (the runner allocates and configures the "
-                    "strategy).",
+                    "strategy), or reaches the cache, clock, order factory or shutdown through super() or a strategy class.",
     "SOURCE_EXECUTION_FAILED": "Executing the source as its own module raised.",
     "ENTRY_CLASS_INVALID": "The entry class is not one identifier declared in the source as a native Strategy.",
     "HOOK_MISSING": "replay_diagnostics or replay_integrity_findings is not callable.",
