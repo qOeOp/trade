@@ -55,7 +55,8 @@ LOST_SECONDS = 60  # a socket down this long is a notice (design §3.7)
 HELD_SECONDS = 600  # entries held closed this long by a failing check is a notice (design §3.2.4)
 # Reasons a check can clear; any other reason holds entries closed until the run ends.
 LATE = "persistence_late"  # the native cache has not confirmed a write in time (Session.persistence_late)
-RECOVERABLE = frozenset({"disconnected", "unverified", LATE})
+AWAITED = "first_data"  # a contract that trades has not delivered its first data since the start (live_bars.first_data)
+RECOVERABLE = frozenset({"disconnected", "unverified", LATE, AWAITED})
 # Reasons a check cannot clear for which an entry is denied natively and the run goes on (the user, 2026-11-13): a
 # missing bar, and the contract not TRADING at Binance, which reopens once it trades again and a check passes.
 DENIABLE = frozenset({"bars_missing", "contract_status"})
@@ -83,6 +84,8 @@ class Connection:
     last_compare: float | None = None
     bars: dict[tuple[str, str], int] = field(default_factory=dict)  # (instance's contract, bar type) -> its latest ts_event
     lost: set[tuple[str, int]] = field(default_factory=set)  # (bar type, close) of each longer kline that never came
+    awaited: dict[str, int] = field(default_factory=dict)  # contract without its first data (live_bars.first_data) -> last seen not trading
+    awaiting: bool = False  # entries wait for those of them that trade
     trading: frozenset[str] | None = None  # every contract Binance's latest list shows TRADING (tick)
     bar_since_reconnect: bool = True
     notified: set[str] = field(default_factory=set)
@@ -101,13 +104,21 @@ def socket_key(event) -> str:
     return f"{event.client_id} {event.endpoint}"
 
 
+def shut(session, symbol: str) -> bool:
+    """Entries on `symbol` alone are denied: it does not trade, or the run opened without it and its first data is not here."""
+    state = session.connection
+    return symbol in state.halted or not state.awaiting and symbol in state.awaited
+
+
 def reasons(session, symbol: str | None = None) -> set[str]:
-    """Why entries on `symbol` are closed: the run's reasons, LATE among them while the native cache's answer is, and
-    contract_status while that contract is not TRADING (None: the run's reasons alone)."""
+    """Why entries on `symbol` are closed: the run's reasons, LATE among them while the native cache's answer is, AWAITED
+    while first data is, and contract_status while that contract is not TRADING (None: the run's reasons alone)."""
     found = set(session.connection.closed)
     if session.persistence_late:
         found.add(LATE)
-    if symbol is not None and symbol in session.connection.halted:
+    if session.connection.awaiting:
+        found.add(AWAITED)
+    if symbol is not None and shut(session, symbol):
         found.add("contract_status")
     return found
 
@@ -248,10 +259,10 @@ def entry_fields(order) -> dict:
 
 def hold(session, pending) -> None:
     """Hold an admitted entry unsent while the gate is closed for recoverable reasons; no account observation runs. While
-    only the native cache's answer is late, at most engine.live_cache.STALL_SECONDS, it waits as any queued entry does,
-    without a deadline of its own."""
+    only the native cache's answer is late, at most engine.live_cache.STALL_SECONDS, or the start's first data is awaited
+    (live_bars.FIRST_DATA_NS), it waits as any queued entry does, without a deadline of its own."""
     symbol = symbol_of(pending.order.instrument_id)
-    if pending.deadline_ns is None and reasons(session, symbol) != {LATE}:
+    if pending.deadline_ns is None and reasons(session, symbol) not in ({LATE}, {AWAITED}, {LATE, AWAITED}):
         pending.deadline_ns = deadline(pending.order)
     if not pending.held:
         pending.held = True

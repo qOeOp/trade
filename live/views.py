@@ -22,7 +22,7 @@ from engine.live_stop import ENDED_EVENTS, MODES, begun_stop, first_stop
 from ledger import db, native_reports
 from live import daily, runs, state
 from live.compare import WITHDRAWING_REASONS
-from engine.config import SYMBOL
+from engine.config import SYMBOL, symbol_of
 from shared.failures import FAILURES, failure_records
 
 
@@ -456,7 +456,8 @@ def _gate(rows, sample: _Sample):
             reasons = []
         result.append((line, {"event": row["event"], "observed_ns": str(row["observed_ns"]),
                               "reasons": [reason for reason in reasons if reason in GATE_REASONS] if reasons else [],
-                              "symbol": _text(row.get("symbol"), SYMBOL), "held": held,
+                              "symbol": _text(symbol_of(row["bar_type"]) if isinstance(row.get("bar_type"), str) else row.get("symbol"), SYMBOL),
+                              "held": held,
                               "status": _text(row.get("status"), re.compile(r"[A-Z_]{1,40}\Z"))} | ({"detail": changes} if changes else {})))
     return [item for i, (line, item) in enumerate(result) if i >= len(result) - MAX_ROWS or line in sample.standing]
 

@@ -10,7 +10,7 @@ from nautilus_trader.core import UUID4
 from nautilus_trader.model import (AccountId, BarType, ClientId, OrderSide, OrderStatus, OrderType, PositionChanged,
                                    PositionClosed, PositionOpened, PositionSide, Quantity, StrategyId)
 from nautilus_trader.trading import Strategy, StrategyConfig
-from engine import binance_ban, live_brake, live_commands as commands, live_connection, live_held, live_observation, live_settlement
+from engine import binance_ban, live_bars, live_brake, live_commands as commands, live_connection, live_held, live_observation, live_settlement
 from engine.config import MINUTE_NS, symbol_of
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_records import contract, journal, keep, owned, pending_orders
@@ -134,6 +134,7 @@ class Observer(Strategy):
         # Source on_start may subscribe/request data, but cannot submit before admission.
         self.clock.set_timer("live-observe", timedelta(seconds=1), callback=self.tick)
         if self.session.mode == "run":
+            self.session.connection.awaited, self.session.connection.awaiting = dict.fromkeys(self.session.manifest["symbols"], 0), True
             for symbol in self.session.manifest["symbols"]:
                 self.subscribe_mark_prices(contract(symbol))
         if not self.session.check_storage() and not self.session.persistence_late:
@@ -238,6 +239,7 @@ class Observer(Strategy):
         if not session.observe_stop_intent():
             commands.end_canceled(session, self)
         if not session.observe_stop_intent():  # its source callbacks may stop the run
+            live_bars.first_data(session, self.cache, time.time_ns())
             commands.dispatch_entry(session)
             if session.mode == "run":
                 live_connection.tick(session, self, now)
