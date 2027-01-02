@@ -306,7 +306,7 @@ const testing = { useGates: () => (trials) => { const t = [...trials].reverse().
   const { ReplayTable } = await loader({ stubs: {
     "ui/Tip": { Tip: ({ content, children }) => createElement(Fragment, null, children, createElement("output", null, content)), InsideFocusable: { Provider: ({ children }) => children } },
     "state/shell": { useOnRunsPage: () => false }, "state/shown": { useShown: () => ({ stage: "backtest", trial: null }) }, "state/navigate": { showTrial: () => {} },
-    "state/linking": { hoverProps: () => ({}) },
+    "state/linking": { hoverProps: () => ({}) }, "icons/Icon": { Icon: () => null },
   } }).namespace("widgets/detail/ReplayTable.tsx");
 
   test("a header is cut at its column's edge, and the replays' short one keeps its full name for a screen reader and in the tooltip", () => {
