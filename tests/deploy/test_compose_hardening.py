@@ -11,8 +11,7 @@ from deploy.release_host import COMPOSE
 
 DEPLOY = Path(__file__).resolve().parents[2] / "deploy"
 ENV = ("TRADE_SERVICE_IMAGE=s\nTRADE_IDE_IMAGE=i\nTRADE_RUNTIME_IMAGE=r\nTRADE_UID=1\nTRADE_GID=1\nTRADE_DATA=/data\n"
-       "TRADE_RESEARCH_ORIGIN=o/r\nTRADE_GITHUB_CLIENT_ID=c\nTRADE_GITHUB_ORG=o\nTRADE_GITHUB_TEAM=t\n"
-       "TRADE_GITHUB_CLIENT_SECRET_FILE=/dev/null\nTRADE_OAUTH_COOKIE_SECRET_FILE=/dev/null\nTRADE_DOMAIN=d.test\n")
+       "TRADE_RESEARCH_ORIGIN=o/r\n")
 # The one capability a service keeps; deploy/compose.yaml says why.
 KEPT = {"ide": ["DAC_READ_SEARCH"], "docker-api": ["DAC_READ_SEARCH"], "docker-api-mcp": ["DAC_READ_SEARCH"],
         "docker-api-live": ["DAC_READ_SEARCH"]}
@@ -43,8 +42,12 @@ class Hardening(unittest.TestCase):
         """README.md step 5 runs `up` before install-exec.sh: neither the execution interface (its own profile, whose
         socket directory install-exec.sh makes) nor the workstation's Live control and its Docker API start there."""
         self.assertEqual(set(self.services(*COMPOSE, profiles=())),
-                         {"ledger", "docker-api", "ide-router", "paper-router", "oauth2", "edge"})
+                         {"ledger", "docker-api", "paper-router"})
         self.assertIn("exec", self.services(*COMPOSE, profiles=("exec",)))
+
+    def test_the_release_host_publishes_no_port(self):
+        self.assertEqual([name for name, service in self.services(*COMPOSE, profiles=("exec", "local-research-import")).items()
+                          if service.get("ports")], [])
 
     def test_the_setup_container_starts_every_service_the_workstation_runs_by_default(self):
         """A service it never names stays on the version before (#5914: live and docker-api-live)."""

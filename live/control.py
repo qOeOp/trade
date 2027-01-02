@@ -453,7 +453,7 @@ def check_key_locked(root: Path, run_id: str, now: float, code: str | None) -> N
 
 def execute(config: configuration.Configuration, action: str, target: str | None, body: dict, *,
             binding: release.Binding | None = None) -> tuple[int, dict]:
-    """Called only by `live web-command` for the paired Web, never a general command-line proxy."""
+    """Called only by `live web-command` for the Live control's HTTP API, never a general command-line proxy."""
     if config.admission_only and action not in ("history", "material"):  # it holds no account, key, run or chat
         return 403, error("LIVE_ADMISSION_ONLY", body.get("request_id") if isinstance(body, dict) else None)
     if action in notify.ACTIONS:

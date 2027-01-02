@@ -1,0 +1,63 @@
+#!/usr/bin/python3 -IS
+"""Ask an open Live run on this host to stop, when the workstation cannot (deploy/remote/README.md, "Live on this host").
+
+Run by the owner on the host, as root:
+    sudo /opt/trade-exec/live-stop            names the runs whose runner is up
+    sudo /opt/trade-exec/live-stop <run_id>   asks one of them to stop
+No passphrase: a stop never asks for one. It runs the product's own `live stop` in a one-off container of the image the
+committed release's Live control has, so it needs neither that control nor the execution interface to run and works at any
+moment of a release, while two controls run included. The run cancels its orders and ends flat or stays unresolved, as after
+Stop on the Live page; nothing is killed. Standard library only: the host's own python3 runs it.
+"""
+
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+STATE = Path("/var/lib/trade-release")
+ROOT = STATE / "live-root"  # deploy/live_configuration.py ROOT
+CONTROL = "trade-release-live-"  # deploy/live_host.py LIVE
+COMMITTED = re.compile(r"trade-release-web-([0-9a-f]{40}):8765")  # deploy/release_host.py route_config
+RUN = re.compile(r"[a-z0-9][a-z0-9-]{0,23}\Z")  # live/state.py RUN_ID
+
+
+def docker(*args: str) -> str:
+    found = subprocess.run(["docker", *args], capture_output=True, text=True, check=False)
+    if found.returncode:
+        raise SystemExit(f"live-stop: docker {args[0]} failed: {(found.stderr or found.stdout).strip()}")
+    return found.stdout
+
+
+def image() -> str:
+    """The service image of the committed release's Live control; of the newest one when the record names none here."""
+    names = [name for name in docker("ps", "-a", "--filter", f"name=^{CONTROL}", "--format", "{{.Names}}").split()
+             if name.startswith(CONTROL)]
+    if not names:
+        raise SystemExit("live-stop: this host has no Live control")
+    try:
+        found = COMMITTED.search((STATE / "router" / "active.json").read_text())
+    except OSError:
+        found = None
+    committed = CONTROL + found[1] if found else None
+    return docker("inspect", "--format", "{{.Config.Image}}", committed if committed in names else names[0]).strip()
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) > 1 or argv and not RUN.fullmatch(argv[0]):
+        raise SystemExit("usage: live-stop [<run_id>]")
+    if not argv:
+        up = docker("ps", "--filter", "label=trade.live.role=runner", "--format", '{{.Label "trade.live.run"}}').split()
+        print("\n".join(up) if up else "no Live run's runner is up")
+        return 0
+    answered = docker("run", "--rm", "--pull", "never", "--network", "none", "--read-only", "--cap-drop", "ALL",
+                      "--cap-add", "DAC_OVERRIDE", "--security-opt", "no-new-privileges", "--user", "0:0",
+                      "--tmpfs", "/tmp:rw,nosuid,size=64m", "--env", "HOME=/tmp", "--mount", f"type=bind,src={ROOT},dst={ROOT}",
+                      image(), "python", "-m", "cli.main", "live", "stop", "--root", str(ROOT), "--run-id", argv[0])
+    print(json.dumps(json.loads(answered), indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

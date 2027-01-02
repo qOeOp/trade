@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 from deploy.control import CONTROLS, CURRENT, HANDOFF, hand_off, running
 from deploy.release import Release, failure_summary
 from deploy.release_host import DEFINITION, EXTRACTOR, IMAGE_DEPLOY, INSTALLED, JOURNAL_FORMAT, SOURCE, Config
-from deploy.web_host import WebHost
+from deploy.exec_host import ExecHost
 
 A, B, C = (letter * 40 for letter in "abc")
 SERVICE = "ghcr.io/qoeop/trade-service@sha256:" + "e" * 64
@@ -24,7 +24,7 @@ LAUNCHER = Path(__file__).resolve().parents[2] / "deploy/remote/trade-release-ti
 MODULES = {"__init__.py": "", "release.py": "VERSION = 'b'\n", "control.py": "HANDOFF = 3\n"}
 
 
-class Docker(WebHost):
+class Docker(ExecHost):
     """Answers what a handoff asks of Docker; it can create a container but never starts one."""
 
     def __init__(self, state: Path, modules: dict | None = None, revision: str = B):

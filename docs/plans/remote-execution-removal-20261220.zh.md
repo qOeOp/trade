@@ -2,7 +2,7 @@
 
 [精简前的原文](https://github.com/qOeOp/trade/blob/2a8f7422fa0365cd864108eaab6127e0655e7088/docs/plans/remote-execution-removal-20261220.zh.md)。
 
-状态：E1 已合并（#5810），E2 至 E4 未实施。每一步都有前提（第 3 节），前提满足之前不开始。主机上的改动都由所有者执行（第 6 节）。
+状态：E1 已合并（#5810）；E2 由所有者批准（2027-01-02，「都同意」，#6965），部署部分已实施，手机页面另一个 PR；E3、E4 未实施。每一步都有前提（第 3 节），前提满足之前不开始。主机上的改动都由所有者执行（第 6 节）。
 
 上位设计：[`product-distribution-20261208.zh.md`](product-distribution-20261208.zh.md) 9.2、第 11 节第 5 步；[`ceremony-audit-20261212.zh.md`](ceremony-audit-20261212.zh.md) D1、D2、D5；[`remote-execution-ssh-20261220.zh.md`](remote-execution-ssh-20261220.zh.md) 第 8 节 E 行。所有者原话：
 
@@ -77,7 +77,9 @@ E1 和 E3 互不依赖，可以并行；E2 要等 E1。
 Web 撤掉之后，停止远程 Live 的路有两条：
 
 - 已登记的工作站经 SSH 发 `stop`（D2 起可用）。
-- 主机上：`sudo /opt/trade-exec/live-stop <run_id>`，与 `live-key` 同样经 `docker exec` 交给正在运行的 Live 控制自己的 `live web-command --action stop`，不要口令（停止从不要口令）。工作站坏了或丢了时用它。
+- 主机上：`sudo /opt/trade-exec/live-stop <run_id>`，不要口令（停止从不要口令）。工作站坏了或丢了时用它。
+
+实施时改了一处：原计划经 `docker exec` 交给正在运行的 Live 控制，发布交接中（两个控制）拒绝。那样升级当中或控制没在运行时就停不了，而停止必须随时可用。现在它用已提交版本的服务镜像起一个一次性容器，执行产品自己的 `live stop`：同一把账户锁、同一个 STOP 文件，不依赖任何控制在运行。
 
 Telegram 通知照旧，告诉所有者要不要去停。
 
@@ -88,7 +90,7 @@ Telegram 通知照旧，告诉所有者要不要去停。
 | R1 | E1 后停掉 Web | SSH 上 Paper 与 Live 的读、D2 的操作照常；发布的健康检查通过 |
 | R2 | E1 后的发布、切换、回滚 | 只看执行接口；Live 控制与发布版本配对，空闲等待和账户锁不变 |
 | R3 | E2 后从外网访问 80/443 | 没有监听（主机验收） |
-| R4 | E2 后的 `live-stop` | 停止一次运行；不要口令；发布交接中（两个控制）拒绝 |
+| R4 | E2 后的 `live-stop` | 停止一次运行；不要口令；发布交接中（两个控制）、控制没在运行时也能停 |
 | R5 | E3 后启动远程 Paper | 源码和成分来自本地的请求；主机上没有研究库也能启动 |
 | R6 | E3 后的数据代切换 | 只重建空的 Paper 库，不读 DoltHub |
 | R7 | E3 后完整模式的 Live 准备 | 不存在（远程只有只执行模式） |

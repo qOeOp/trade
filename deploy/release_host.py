@@ -1,5 +1,5 @@
 """The Docker boundary of the release plane: fixed names, routes, image admission and the pruning of every managed
-kind. WebHost (web_host.py) and PaperHost build on it, LiveHost holds the WebHost; Live reads its names and routes."""
+kind. ExecHost (exec_host.py) and PaperHost build on it, LiveHost holds the ExecHost; Live reads its names and record."""
 
 from dataclasses import dataclass
 import json
@@ -21,20 +21,19 @@ REVISION = re.compile(r"[0-9a-f]{40}\Z")
 # release.yml and the IDE page's ConfirmCutover.tsx keep copies of FORM; tests/test_version_form.py pins them to it.
 FORM = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
 VERSION = re.compile(FORM + r"\Z")
+# A release's name in the commit record (ExecHost's route), the journal and its Live control's `--release-web`. No container
+# has it: in 0.10.0 and earlier a Web did. The record keeps the form it had then, so that the execution interface and the Live
+# control of the version before, which run until the release has moved them, still read who is committed.
 WEB = "trade-release-web-"
 LEDGER = container("ledger")
 MARKET_IMPORT = container("market-import")
-ROUTER = container("ide-router")
 PAPER_ROUTER = container("paper-router")
 DOCKER_API = container("docker-api")
 EXEC = container("exec")  # the execution interface for the trade-exec SSH account (remote/compose.yaml `exec`)
 EXEC_SOCKET = "/run/trade-exec/api.sock"  # its socket, in its container
-OAUTH2, EDGE = container("oauth2"), container("edge")
 DOCKER_API_NETWORK = network("docker-api")
 BACKEND = network("default")
-FRONTEND = network("frontend")
 READERS = volume("ledger-readers")
-MARKET_STATUS = volume("market-import")  # market-import's volume, its status file for the Web status bar
 WARM_SECONDS, PROBE_SECONDS = 1800, 5  # how long a candidate may take to warm, and the interval between probes
 # CD serves the author's own deployment only: the source, image names and digest patterns below are the
 # author's repository and GHCR namespace, deliberately not settings (deploy/remote/README.md, Who this is for).
@@ -47,9 +46,8 @@ DOCKER_API_REF = re.compile(r"ghcr\.io/qoeop/trade-docker-api@sha256:[0-9a-f]{64
 KEPT_RELEASES = 2  # per kind of container: the routed version and the previous good one, to return to by hand
 # A release needs this much MemAvailable before it starts a candidate, and Paper admission keeps it free after a new
 # run's limit (paper/runs.py): starting a run never takes the host below it. A handoff runs a candidate Paper control
-# and Live control beside the routed ones, and a Live idle inspection (its own 256 MiB limit) during the barrier; the
-# Web is replaced in place (ceremony audit D1). Their measured peaks, cgroup memory.peak since the v0.6.15 handoff on
-# the release host (2026-12-08, docs/plans/derived-host-limits-20261208.zh.md), times HANDOFF_SAFETY, not their
+# and Live control beside the routed ones, and a Live idle inspection (its own 256 MiB limit) during the barrier. Their
+# measured peaks, cgroup memory.peak since the v0.6.15 handoff on the release host (2026-12-08, docs/plans/derived-host-limits-20261208.zh.md), times HANDOFF_SAFETY, not their
 # limits: the limits are ceilings far above what they hold (1024 and 768 MiB).
 HANDOFF_PEAK_MIB = {"paper control": 354, "live control": 587}
 HANDOFF_SAFETY = 1.5
@@ -88,7 +86,7 @@ def upstream(config: dict, server: str, port: int, prefix: str) -> str:
 
 
 def route_config(name: str) -> dict:
-    """The committed Web; with Live installed its own control owns the account."""
+    """The commit record of release `name` (WEB), whose Live control owns the account."""
     return router("ide", 8765, [proxy(name, 8765)])
 
 
@@ -97,7 +95,7 @@ def route_name(config: dict) -> str:
 
 
 def limits(memory: str, cpus: str) -> list[str]:
-    """Its own memory, without swap, a CPU share and a PID ceiling far above the ~25 a workstation's Web holds."""
+    """Its own memory, without swap, a CPU share and a PID ceiling far above what a control holds."""
     return ["--memory", memory, "--memory-swap", memory, "--cpus", cpus, "--pids-limit", "512"]
 
 
@@ -153,25 +151,24 @@ EXTRACTOR = "trade-release-control-extract"
 # The compose files of the host's whole project, as each version's service image carries them under deploy/, and the
 # files they name. The release recreates each long-lived service from its own version's files, passing only the image
 # variables (deploy/services.py; docs/plans/release-moves-ledger-mirror-20261116.zh.md).
-COMPOSE = ("compose.yaml", "remote/compose.yaml", "remote/cd.compose.yaml", "remote/paper-cd.compose.yaml")
+COMPOSE = ("compose.yaml", "remote/compose.yaml", "remote/paper-cd.compose.yaml")
 # What install-release.sh installs where the release service cannot write (/opt, /etc), by each version's copy.
 INSTALLED = (("remote/trade-release-tick", Path("/opt/trade-release/trade-release-tick")),
              ("remote/trade-release.service", Path("/etc/systemd/system/trade-release.service")),
              ("remote/trade-release.timer", Path("/etc/systemd/system/trade-release.timer")),
              ("remote/trade-release-failed.service", Path("/etc/systemd/system/trade-release-failed.service")))
-DEFINITION = (*COMPOSE, "remote/Caddyfile", "remote/oauth2-proxy.cfg", *(name for name, _ in INSTALLED))
+DEFINITION = (*COMPOSE, *(name for name, _ in INSTALLED))
 # The compose services of the service image: each one, its container, and whether its health check says the image
 # works (market-import's says whether the data lags, so it is only seen running).
 FOLLOWERS = (("ledger", LEDGER, True), ("market-import", MARKET_IMPORT, False), ("exec", EXEC, False))
 # Every long-lived compose service of the host the release keeps on the routed version's definition
 # (deploy/services.py), its container, and whether compose waits for its health check.
-SERVICES = (*FOLLOWERS, ("docker-api", DOCKER_API, False), ("ide-router", ROUTER, False),
-            ("paper-router", PAPER_ROUTER, False), ("oauth2", OAUTH2, False), ("edge", EDGE, False))
+SERVICES = (*FOLLOWERS, ("docker-api", DOCKER_API, False), ("paper-router", PAPER_ROUTER, False))
 CONFIG_HASH = "com.docker.compose.config-hash"  # the label compose gives a container: its service's `config --hash`
 # The variables deploy/compose.yaml takes those services' images from, and docker-api's (which defaults to its pin).
 SERVICE_IMAGE, DOCKER_API_IMAGE = "TRADE_SERVICE_IMAGE", "TRADE_DOCKER_API_IMAGE"
 FOLLOW_WAIT_SECONDS, FOLLOW_SETTLE_SECONDS = 600, 30
-# One image pull. A tick pulls up to three (service, IDE, runtime) and then may wait WARM_SECONDS for the
+# One image pull. A tick pulls up to two (service, runtime) and then may wait WARM_SECONDS for the
 # candidate: all of it must stay within trade-release.service's TimeoutStartSec (75 min),
 # or systemd ends a tick whose journal the next one rolls back and marks failed.
 PULL_TIMEOUT_SECONDS = 800  # all tries of one image together
@@ -211,7 +208,6 @@ def deployment_env(path: Path, run=subprocess.run) -> dict[str, str]:
 class Config:
     state: Path = Path("/var/lib/trade-release")
     data: Path = Path("/srv/trade")
-    domain: str = "trade.example.com"
     paper_memory: str = ""  # TRADE_PAPER_MEMORY for the Paper controllers it creates; empty: paper/runs.py's default
     research_origin: str = ""  # TRADE_RESEARCH_ORIGIN: the DoltHub repository each generation's is named after
     # TRADE_LIVE_EXECUTION_ONLY=1: its Live controls read no research ledger or market directory; the workstation
@@ -220,19 +216,19 @@ class Config:
 
     @classmethod
     def installed(cls, path: Path = ENV_FILE, run=subprocess.run) -> "Config":
-        """The host's TRADE_DOMAIN, TRADE_DATA, optional TRADE_PAPER_MEMORY and TRADE_RESEARCH_ORIGIN, from the env
+        """The host's TRADE_DATA, optional TRADE_PAPER_MEMORY and TRADE_RESEARCH_ORIGIN, from the env
         file compose and the installer read."""
         values = deployment_env(path, run)
-        domain, data = values.get("TRADE_DOMAIN", ""), Path(values.get("TRADE_DATA", ""))
-        if not re.fullmatch(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?", domain) or not data.is_absolute():
-            raise RuntimeError(f"{path} must set TRADE_DOMAIN to a host name and TRADE_DATA to an absolute path")
+        data = Path(values.get("TRADE_DATA", ""))
+        if not data.is_absolute():
+            raise RuntimeError(f"{path} must set TRADE_DATA to an absolute path")
         memory = values.get("TRADE_PAPER_MEMORY", "")
         if memory and not re.fullmatch(r"[1-9][0-9]{0,5}[mg]", memory):  # what paper/runs.py mib() accepts
             raise RuntimeError(f"{path} must leave TRADE_PAPER_MEMORY empty or set it to a size such as 3584m or 4g")
         execution_only = values.get("TRADE_LIVE_EXECUTION_ONLY", "")
         if execution_only not in ("", "1"):
             raise RuntimeError(f"{path} must leave TRADE_LIVE_EXECUTION_ONLY empty or set it to 1")
-        return cls(data=data, domain=domain, paper_memory=memory, research_origin=values.get("TRADE_RESEARCH_ORIGIN", ""),
+        return cls(data=data, paper_memory=memory, research_origin=values.get("TRADE_RESEARCH_ORIGIN", ""),
                    live_execution_only=execution_only == "1")
 
 
@@ -323,18 +319,16 @@ class DockerHost:
         return moment(json.loads(self.docker("inspect", "--format", "{{json .Created}}", name)))
 
     def follower(self, name: str) -> dict | None:
-        """A running compose service's image, creation time, compose configuration hash (CONFIG_HASH) and the host
-        source of each bind mount by its destination; None when it is absent or stopped."""
+        """A running compose service's image, creation time and compose configuration hash (CONFIG_HASH); None when it is
+        absent or stopped."""
         if not self.exists(name):
             return None
         template = ('{"running":{{json .State.Running}},"image":{{json .Config.Image}},"created":{{json .Created}},'
-                    f'"hash":{{{{json (index .Config.Labels "{CONFIG_HASH}")}}}},"mounts":{{{{json .Mounts}}}}}}')
+                    f'"hash":{{{{json (index .Config.Labels "{CONFIG_HASH}")}}}}}}')
         found = json.loads(self.docker("inspect", "--format", template, name))
         if not found["running"]:
             return None
-        return {"image": found["image"], "created": moment(found["created"]), "hash": found["hash"],
-                "mounts": {mount["Destination"]: mount["Source"] for mount in found["mounts"] or []
-                           if mount.get("Type") == "bind"}}
+        return {"image": found["image"], "created": moment(found["created"]), "hash": found["hash"]}
 
     def compose(self, files: list[str], *args: str, env: dict[str, str], timeout: int = 120) -> str:
         """`docker compose` on the host's project from the compose `files` (`definition`) and the env file, with `env`
@@ -447,8 +441,7 @@ class DockerHost:
                 raise HostCondition(f"protected container changed during release: {name}",
                                     "protected container changed")
 
-    # The router this host switches and the directory of its configurations (mounted at /etc/caddy/release).
-    ROUTER: str = ROUTER
+    # The directory of the configuration that says which release, or Paper controller, is committed (`active.json`).
     ROUTES: str = "router"
     ROUTE_MODE: int | None = None
     # The configuration that routes to a container (and any arguments it takes), and the container one routes to.
@@ -462,26 +455,11 @@ class DockerHost:
     def disk_config(self) -> dict:
         return json.loads((self.routes / "active.json").read_text())
 
-    def live_config(self) -> dict:
-        return json.loads(self.docker("exec", self.ROUTER, "wget", "-qO-", "http://127.0.0.1:2019/config/"))
-
     def write_route(self, file: str, config: dict) -> None:
         durable_json(self.routes / file, config, mode=self.ROUTE_MODE)
 
-    def reload(self, config: dict) -> None:
-        self.write_route("next.json", config)
-        self.docker("exec", self.ROUTER, "caddy", "reload", "--config", "/etc/caddy/release/next.json")
-
     def disk_route(self) -> str:
         return self.route_name(self.disk_config())
-
-    def live_route(self) -> str:
-        return self.route_name(self.live_config())
-
-    def switch(self, name: str) -> None:
-        self.reload(route_config(name))
-        if route_name(self.live_config()) != name:
-            raise RuntimeError("router did not load the intended upstream")
 
     def persist_route(self, name: str, *freeze: str | None) -> None:
         self.write_route("active.json", self.route_config(name, *freeze))

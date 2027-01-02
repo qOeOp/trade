@@ -13,7 +13,7 @@ from .control import NOTICED
 from .generation import JOURNAL
 from .live_configuration import ROOT
 from .durable import durable_json
-from .release_host import LEDGER, NOTICE_TEXT, SERVICES
+from .release_host import EXEC, LEDGER, NOTICE_TEXT, SERVICES
 from .telegram import RETRIED, Failure, settings, telegram
 
 
@@ -33,9 +33,9 @@ STALLED_NS = 1800 * 10**9
 LEDGER_LAG_SECONDS = 1800  # the ledger service retries a publish and Paper's backup every 5 minutes: six retries have failed
 # Free disk space: told below LOW, and again only after it was back above CLEAR, so a disk at the limit is one notice.
 LOW_BYTES, CLEAR_BYTES = 10 * 2**30, 15 * 2**30
-# What the routed Web serves beside its own pages, each read through the router every tick (doctor 20261116-03). The
-# Live control's listing carries the Live pages' mark prices (live/prices.py), in the Market overview's place.
-WEB_HEALTH = (("/api/live", "The Live control"), ("/api/paper/health", "The Paper controller"))
+# What the execution interface serves, each read through it every tick as the workstation reads it (doctor 20261116-03).
+# The Live control's listing carries the Live pages' mark prices (live/prices.py).
+HEALTH = (("/api/live", "The Live control"), ("/api/paper/health", "The Paper controller"))
 # What an unhealthy compose service's own health check says (deploy/compose.yaml), where it has words of its own.
 UNHEALTHY = {"ledger": "its check cannot read the research ledger",
              "market-import": "an import is stopped or lagging, or its status is a day old"}
@@ -43,15 +43,15 @@ UNHEALTHY = {"ledger": "its check cannot read the research ledger",
 
 class Notices:
     """Failures outside Live, sent to the chat the Live page bound (deploy/telegram.py): a release tick that failed;
-    an admitted version that waits for the host (deploy/release.py Release.waits); a routed Web that does not
-    answer, or whose Live control or Paper controller is not healthy behind it; a long-lived compose service
+    an admitted version that waits for the host (deploy/release.py Release.waits); an execution interface that
+    does not answer, or behind which the Live control or Paper controller is not healthy; a long-lived compose service
     (release_host.SERVICES) that exists and does not run, is unhealthy, was killed out of memory or restarted (not while
     a cutover's archive steps have some stopped); a Paper run that stopped and could not resume, that is running without a bar for STALLED_NS, that is
     held with a position no working stop protects (paper.serve unprotected), whose in-run comparison after a due UTC day
     boundary diverged from its replay, failed twice in a row or waited past a boundary (paper.parity), or that ended by itself (a refusal, a
-    runner exit, a stop the user did not ask for); a research ledger whose publish has failed
-    for LEDGER_LAG_SECONDS or whose origin history changed elsewhere (not while the admitted version waits for its new
-    data generation, whose line's ledger replaced main); a Paper database whose backup has failed as long; a host disk
+    runner exit, a stop the user did not ask for); a research mirror
+    whose origin's history was rewritten (not while the admitted version waits for its new
+    data generation, whose line's ledger replaced main); a Paper database whose backup has failed for LEDGER_LAG_SECONDS; a host disk
     with little free space; a compose service that does not follow the
     active version (deploy/services.py `drift`); and, once per version, the routed version against its admitted
     record (deploy/services.py `settled`).
@@ -81,9 +81,8 @@ class Notices:
         if summary is None:
             self.observe("unit", {})  # a failed unit (`ended`) may be told again once it fails again
         self.observe("release", {} if summary is None else {
-            f"release:{key or summary}": f"Release tick failed on the host: {summary}. Web and the Paper controller "
-                                  "each stay on the route they last committed; see journalctl -u "
-                                  "trade-release.service."})
+            f"release:{key or summary}": f"Release tick failed on the host: {summary}. The Live and Paper controllers "
+                                  "stay on the version last committed; see journalctl -u trade-release.service."})
 
     def ended(self, result: str | None, status: str | None) -> None:
         """trade-release.service ended failed (`OnFailure=`, trade-release-failed.service): systemd's MONITOR_SERVICE_RESULT
@@ -99,30 +98,30 @@ class Notices:
             "notices wait for a tick that succeeds; see journalctl -u trade-release.service.")})
 
     def watch(self, probe, condition, new_line=lambda: False) -> None:
-        """Read the routed Web's health, then Paper runs and the ledger's publication from the active Web, and the
-        compose services' containers. `probe(path, routed=False)` is the active Web's facts at `path`, read through
-        the router when `routed`; `condition(container)` is DockerHost.condition; `new_line()` says whether the
-        admitted version is of another line than the routed one (generation.new_line), asked only of a diverged
+        """Read Live's and Paper's health and the Paper runs through the execution interface, and the compose services'
+        containers, the ledger's among them with what its own check says of its origin and Paper's backup.
+        `probe(path)` is ExecHost.exec_probe; `condition(container)` is DockerHost.condition; `new_line()` says whether the
+        admitted version is of another line than the committed one (generation.new_line), asked only of a diverged
         ledger. While a cutover is at its archive steps (`archiving`) it stopped the ledger itself, so neither the
         Paper controller's health nor the services are read."""
         archiving = self.archiving()  # the cutover stopped the ledger itself: what it stopped is unknown this tick
         failing = {}
-        for path, name in WEB_HEALTH:
+        for path, name in HEALTH:
             if archiving and path == "/api/paper/health":
                 continue  # the Paper controller reads the ledger
             try:
-                value = probe(path, routed=True)
+                value = probe(path)
                 healthy = value["status"] == 200 and bool(value.get("ok", True))
             except Exception:
-                healthy = False  # a Web that does not answer is the fact, not an unknown
+                healthy = False  # one that does not answer is the fact, not an unknown
             if not healthy:
-                failing[f"web:{path}"] = (f"{name} does not answer healthy through the routed Web ({path}); its "
-                                          "part of the IDE is unavailable.")
-        if len(failing) == len(WEB_HEALTH):
-            failing = {"web:unreachable": "The routed Web does not answer on the host: its Live and Paper "
-                                          "health probes all fail, so the IDE is unavailable. See docker ps "
-                                          "and the active Web container's log."}
-        self.observe("web", failing)
+                failing[f"exec:{path}"] = (f"{name} does not answer healthy through the execution interface ({path}); "
+                                           "the workstation cannot use it.")
+        if len(failing) == len(HEALTH):
+            failing = {"exec:unreachable": "Neither Live nor Paper answers through the execution interface on the host, "
+                                           "so the workstation reaches neither. An open Live run goes on: stop one on the "
+                                           f"host with sudo /opt/trade-exec/live-stop. See docker ps and docker logs {EXEC}."}
+        self.observe("exec", failing)
         for service, container, _ in () if archiving else SERVICES:
             # Each on its own: one that Docker cannot show is unknown this tick (what was sent of it stays sent) and
             # hides no other.
@@ -131,6 +130,8 @@ class Notices:
         if not archiving:
             with contextlib.suppress(Exception):
                 self.observe("backup", self.backup(condition(LEDGER)))
+            with contextlib.suppress(Exception):
+                self.observe("ledger", self.origin(condition(LEDGER), new_line))
         try:
             paper = {}
             for run in probe("/api/paper/runs")["runs"]:
@@ -186,23 +187,6 @@ class Notices:
             self.observe("paper", paper)
         except Exception:
             pass  # unknown this tick: what was sent stays sent
-        try:
-            ledger = probe("/api/about")["ledger"]
-            if isinstance(ledger, dict):
-                behind = ledger.get("behind_seconds")
-                if ledger.get("diverged") is True and self.cutover(new_line):
-                    facts = {}  # main holds the new line's ledger; the old line's mirror holds no writes to publish
-                elif ledger.get("diverged") is True:
-                    facts = {"ledger:diverged": "The research ledger's origin history changed elsewhere; a "
-                                                "publish retry cannot settle it. New writes stay unpublished."}
-                elif ledger.get("unpublished") is True and type(behind) is int and behind >= LEDGER_LAG_SECONDS:
-                    facts = {"ledger:behind": f"The research ledger has not been published for {behind // 60} "
-                                              "minutes: its publish keeps failing (publish_failed)."}
-                else:
-                    facts = {}
-                self.observe("ledger", facts)
-        except Exception:
-            pass
 
     def service(self, service: str, container: str, found: dict | None) -> dict[str, str]:
         """What is wrong with one compose service's container (`found`: DockerHost.condition)."""
@@ -229,6 +213,19 @@ class Notices:
                 f"The {service} container has restarted {restarts} times since it was created; the next "
                 f"notice comes at {2 * step}.")
         return services
+
+    def origin(self, ledger: dict | None, new_line) -> dict[str, str]:
+        """A research mirror that can no longer follow its origin (`origin_diverged` of the ledger service's health
+        check). Raises when it cannot be told, so what was sent stays sent."""
+        if ledger is None:
+            return {}  # not deployed on this host
+        diverged = json.loads(ledger["output"])["origin_diverged"]
+        if type(diverged) is not bool:
+            raise LookupError
+        if not diverged or self.cutover(new_line):  # then main holds the new line's ledger
+            return {}
+        return {"ledger:diverged": "The research ledger's origin history changed elsewhere, so this host's mirror no "
+                                   "longer follows it: Paper reads the version it last fetched."}
 
     def backup(self, ledger: dict | None) -> dict[str, str]:
         """The Paper backup's delay, which the ledger service's health check prints (ledger/service.py check). Raises

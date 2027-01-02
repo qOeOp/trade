@@ -1,4 +1,4 @@
-"""Pull admitted versions into the isolated Web release plane: the public `deploy-ready` channel, which CI moves
+"""Pull admitted versions into the release plane of the execution host: the public `deploy-ready` channel, which CI moves
 only for the commit of the newest version tag (`main-ready`, every checked main build, is staging and never read here).
 
 The host runs only the control code inside the CI-built, digest-pinned service image `deploy-ready` names: each
@@ -20,8 +20,8 @@ from .live_host import LIVE, AccountLockBusy, AccountLockWaitExpired, LiveBusy, 
 from .paper_host import PAPER, PaperHost
 from .paper_release import PaperRelease, mark_failed
 from .durable import durable_json, sync_directory
-from .release_host import IMAGE_REF, SERVICE_REF, RUNTIME_REF, WEB, Config, read_journal, revision, until_ready
-from .web_host import WebHost
+from .release_host import SERVICE_REF, RUNTIME_REF, WEB, Config, read_journal, revision, until_ready
+from .exec_host import ExecHost
 from .refusals import DockerFailure, HostCondition, ReaderFailure, ReleaseRefusal
 from .notices import Notices
 from .names import EARLIER, PROJECT, in_place
@@ -29,7 +29,7 @@ from .services import Follow, drift, settled
 from .source import GitSource, SourceUnreachable
 
 
-KINDS = (WEB, PAPER, LIVE)  # the release containers of a version, pruned alike
+KINDS = (PAPER, LIVE)  # the release containers of a version, pruned alike
 
 
 def source_line(error: BaseException, outside: str | None = None) -> str | None:
@@ -96,11 +96,12 @@ def report_failure(phase: str, error: Exception) -> None:
 
 
 class Release:
-    """One version moves Web, its Live control and the Paper controller together under one journal: either all reach
-    it, or all stay on the previous version and `failed/<revision>` blocks it. The Web route is the commit; the Paper
-    controller is switched right after it, under the same Live account lock (deploy/paper_release.py)."""
+    """One version moves its Live control and the Paper controller together under one journal: either both reach it, or
+    both stay on the previous version and `failed/<revision>` blocks it. The commit record (ExecHost's route) is the
+    commit; the Paper controller is switched right after it, under the same Live account lock
+    (deploy/paper_release.py)."""
 
-    def __init__(self, host: WebHost, github: GitSource, live=None, paper: PaperRelease | None = None):
+    def __init__(self, host: ExecHost, github: GitSource, live=None, paper: PaperRelease | None = None):
         self.host = host
         self.github = github
         self.state = host.state
@@ -116,7 +117,7 @@ class Release:
         self.followed = Follow(self, report_failure)  # its reads of the compose services serve the later checks
 
     def stop_controls(self, kept: str) -> None:
-        """Inside the account lock, once the route is committed: stop every Live control but `kept`'s. A failure
+        """Inside the account lock, once the release is committed: stop every Live control but `kept`'s. A failure
         leaves one running, which the account no longer admits (live/release.py admission_locked); the next
         release stops it."""
         try:
@@ -126,7 +127,7 @@ class Release:
 
     def journal(self, candidate: str, previous: str) -> dict:
         revision(candidate)
-        self.host.checked(previous)
+        self.live.checked(previous)
         transaction = {"candidate": candidate, "previous": previous}
         durable_json(self.transaction, transaction)
         return transaction
@@ -136,16 +137,16 @@ class Release:
         sync_directory(self.state)
 
     def finish(self, candidate: str, held) -> None:
-        """Inside the Live account lock, once the Web route of `candidate` is committed: hand the Paper API to its
+        """Inside the Live account lock, once `candidate` is committed: hand the Paper API to its
         controller (a candidate that is routed already, or that Paper served before, changes nothing), remove the
         journal and stop every other Live control. Runs again when an interruption left the journal (`_recover`)."""
         self.paper().switch(PAPER + revision(candidate))
         held()
         self.clear()
-        self.stop_controls(candidate)  # the previous Web stopped before Live was seen idle: its control holds no run
+        self.stop_controls(candidate)  # Live was seen idle under this lock: the previous control holds no run
 
     def recover(self, failed: bool = True) -> None:
-        """Converge an interrupted release on one version. A journal whose Web route was committed rolls forward
+        """Converge an interrupted release on one version. A journal whose candidate was committed rolls forward
         (`finish`); any other rolls back to the previous version, and `failed` True marks the version. `failed` False (a
         host condition stopped the release, `waits`) leaves it unmarked; a journal found at the start of a tick (an
         interrupted release) marks it."""
@@ -161,22 +162,17 @@ class Release:
         transaction = read_journal(self.transaction, frozenset({"candidate", "previous"}))
         candidate, previous = transaction["candidate"], transaction["previous"]
         sha = revision(candidate)
-        self.host.checked(previous)
+        self.live.checked(previous)
         if self.host.disk_route() == candidate:
-            print(f"Web release {sha} committed; finishing its Paper controller and Live controls", flush=True)
-            self.host.start(candidate)
+            print(f"Release {sha} committed; finishing its Paper controller and Live controls", flush=True)
             # No idle question: Live was idle at the commit, and only the candidate's control is reachable since.
             with self.live.barrier(candidate, wait_for_lock=True) as held:
                 held()
                 self.finish(candidate, held)
             return
-        print(f"Rolling back uncommitted Web release {sha}", flush=True)
+        print(f"Rolling back uncommitted release {sha}", flush=True)
         self.paper().restore(PAPER + sha, PAPER + revision(previous))
         self.live.restore(previous)
-        if self.host.exists(candidate):
-            self.host.stop(candidate)
-        self.host.start(previous)
-        self.host.switch(previous)
         with self.live.barrier(candidate, wait_for_lock=True) as held:
             held()
             self.host.persist_route(previous)
@@ -184,7 +180,7 @@ class Release:
                 mark_failed(self.failed, sha)
             self.clear()
             self.stop_controls(previous)  # the candidate's control admitted no effect while the journal was open
-        print(f"Restored previous Web release {previous}", flush=True)
+        print(f"Restored previous release {revision(previous)}", flush=True)
 
     def unpause(self) -> None:
         """Open Paper's writes again where a tick killed inside a pause (Follow.hold, Generation.resume) left them
@@ -194,12 +190,6 @@ class Release:
             self.paper().host.normalize()
         except (RuntimeError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
             report_failure("paused", error)
-
-    def retire_webs(self, routed: str) -> None:
-        """Stop every Web but the routed one: nothing reads a Web the router left."""
-        for name in self.host.managed(WEB, running_only=True):
-            if name != routed:
-                self.host.stop(name)
 
     def apply(self, target: dict) -> None:
         admitted = self.admit(target)
@@ -228,7 +218,7 @@ class Release:
                 with self.live.barrier(WEB + owner, idle=True):
                     pass
             except AccountLockBusy:
-                print("A Live operation holds the account lock; keeping the current Web/control pair", flush=True)
+                print("A Live operation holds the account lock; keeping the current release", flush=True)
                 self.lock_held = True
                 return None
             except LiveBusy as busy:
@@ -237,15 +227,12 @@ class Release:
             except HostCondition as condition:
                 self.wait(sha, condition)
                 return None
-        image = target["image"]
         paper = self.paper()
         paper_plan = None
 
         def ready() -> bool:
-            """The other images are pulled and the Paper side refuses nothing, before any journal; False waits."""
+            """The runtime is pulled and the Paper side refuses nothing, before any journal; False waits."""
             nonlocal paper_plan
-            self.host.pull(image, IMAGE_REF, sha)
-            self.retire_webs(previous)  # a stale Web's memory is free before the release's memory wait
             try:
                 paper_plan = paper.prepare(target)
             except HostCondition as condition:
@@ -257,7 +244,7 @@ class Release:
         # Read before the journal (a failure here journals nothing), and before a wait, whose step uses the files.
         self.host.definition(target["service"], sha)
         # A new data generation first, the release follows next tick. It asks `ready` once the public ledger and Paper
-        # runners allow it, before it changes anything: until then no other image is pulled (qOeOp/trade#3494).
+        # runners allow it, before it changes anything: until then the runtime is not pulled (qOeOp/trade#3494).
         if self.generation().due(target, owner, ready) or not ready():
             return None
         self.live.prepare(owner, target)
@@ -277,23 +264,15 @@ class Release:
 
     def roll_out(self, target: dict, candidate: str, previous: str, protected: dict, paper: PaperRelease,
                  paper_plan) -> None:
-        """Start the candidate pair, switch to it, commit; a failure before the commit rolls back (`recover`)."""
-        sha, image = target["revision"], target["image"]
-        print(f"Preparing main Web release {sha}", flush=True)
+        """Start the candidate's controls, commit; a failure before the commit rolls back (`recover`)."""
+        sha = target["revision"]
+        print(f"Preparing release {sha}", flush=True)
         try:
             self.live.create(candidate, target["service"])
             self.live.start(candidate)
             self.live.warm(candidate)
             if paper_plan is not None:
                 paper.start(target, paper_plan)
-            self.host.create(candidate, image, live_socket=self.live.socket(candidate))
-            # In place (ceremony audit D1): the previous Web stops before the candidate starts, so the remote pages are
-            # out until it answers; a rollback starts the previous one again.
-            self.host.stop(previous)
-            self.host.start(candidate)
-            self.host.switch(candidate)
-            # Until `finish` the previous Paper controller serves, which the candidate Web may not read.
-            self.host.warm(candidate, protected, paper=paper_plan is None)
             self.live.health(candidate)
             with self.live.barrier(candidate, idle=True, wait_for_lock=True) as held:
                 held()
@@ -302,7 +281,7 @@ class Release:
                 held()
                 self.host.persist_route(candidate)  # the commit: from here an interruption rolls forward
                 self.finish(candidate, held)
-            print(f"Committed Web release {sha} as {image}", flush=True)
+            print(f"Committed release {sha}", flush=True)
         except Exception as error:
             # If recovery itself fails, retain the journal and every side for the next invocation/operator.
             report_failure("primary", error)
@@ -315,9 +294,8 @@ class Release:
                 self.wait(sha, error)
                 return
         try:
-            # The candidate's warm-up could not read Paper through it while Paper N-1 served: read the committed
-            # release once now as the trade-exec account does. Nothing rolls back after the commit, so a failure is
-            # only reported, in the service journal.
+            # Read the committed release once as the trade-exec account does. Nothing rolls back after the commit, so a
+            # failure is only reported, in the service journal.
             self.host.exec_health()
         except (RuntimeError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
             report_failure("routed", error)
@@ -347,8 +325,8 @@ class Release:
         return self._paper
 
     def install(self) -> None:
-        """A new host's first release: the admitted version's Paper controller, Live control and Web, with
-        both routes written for the routers the installer starts next. Nothing ran before, so nothing rolls back;
+        """A new host's first release: the admitted version's Paper controller and Live control, with the commit record
+        and the route of the Paper router, which the installer starts next. Nothing ran before, so nothing rolls back;
         after a failure, remove the containers it created and install again."""
         paper = self.paper().host
         if (self.host.routes / "active.json").exists() or (paper.routes / "active.json").exists():
@@ -357,39 +335,33 @@ class Release:
         sha = target["revision"]
         if target["image"] is None:
             raise RuntimeError("the newest deploy-ready version is not admitted; install after a version is admitted")
-        image = target["image"]
-        self.host.pull(image, IMAGE_REF, sha)
         paper.pull(target["service"], SERVICE_REF, sha)
         # The record pairs the runtime with the service and CI checked their build inputs (ceremony audit A3).
         if not self.github.ancestor(paper.pull(target["runtime"], RUNTIME_REF), sha):
             raise RuntimeError("admitted runtime was not built from main")
         self.github.ensure(target)
-        controller, web = PAPER + sha, f"{WEB}{sha}"
+        controller, name = PAPER + sha, f"{WEB}{sha}"
         self.live.prepare(None, target)  # creates the custody root and the control's snapshot
-        self.host.definition(target["service"], sha)  # install-release.sh starts the routers from these files
+        self.host.definition(target["service"], sha)  # install-release.sh starts the router from these files
         paper.persist_route(controller)  # the controller reads its own route to know it is the active one
         paper.create_controller(controller, target["service"], target["runtime"])
-        self.live.create(web, target["service"])
-        self.host.create(web, image, live_socket=self.live.socket(web))
+        self.live.create(name, target["service"])
         paper.start(controller)
-        self.live.start(web)
-        self.live.warm(web)
-        self.host.start(web)
-        self.host.persist_route(web)
-        print(f"Created the first release {sha}; start the routers, then verify it", flush=True)
+        self.live.start(name)
+        self.live.warm(name)
+        self.host.persist_route(name)
+        print(f"Created the first release {sha}; start the Paper router, then verify it", flush=True)
 
     def verify(self) -> None:
-        """The installed first release: Paper and Web readiness, then the committed release through the execution
-        interface. It changes nothing."""
+        """The installed first release: Paper's readiness, then the committed release through the execution interface.
+        It changes nothing."""
         paper = self.paper().host
-        controller, web = paper.disk_route(), self.host.disk_route()
-        if paper.live_route() != controller or self.host.live_route() != web:
+        controller, sha = paper.disk_route(), revision(self.host.disk_route())
+        if paper.live_route() != controller:
             raise RuntimeError("disk and loaded router state disagree")
-        protected = self.host.protected()
-        paper.warm_controller(controller, protected)
-        self.host.warm(web, protected)
+        paper.warm_controller(controller, self.host.protected())
         until_ready(self.host.exec_health, 60, 3, errors=(RuntimeError, ValueError, subprocess.TimeoutExpired))  # just started
-        print(f"Verified {web} and {controller}; automatic main releases can start", flush=True)
+        print(f"Verified release {sha} and {controller}; automatic releases can start", flush=True)
 
     def prune(self, target: dict | None = None) -> None:
         """Housekeeping after a settled tick: it must never fail or undo a release. `target` is the version this tick
@@ -398,23 +370,20 @@ class Release:
             return
         try:
             paper_host = self.paper().host
-            active = {self.host.disk_route(), paper_host.disk_route()}
+            routed = revision(self.host.disk_route())
+            active = {LIVE + routed, paper_host.disk_route()}
             runtimes = {paper_host.runtime(name) for name in paper_host.managed(PAPER)}
             revisions = {path.name for path in self.failed.iterdir()} if self.failed.exists() else set()
             failed = {prefix + sha for sha in revisions for prefix in KINDS}
             # A failed version older than the routed one can no longer be chosen (GitSource.choose): neither its
             # marker nor its newest container is needed any more.
-            routed = revision(self.host.disk_route())
             old = {sha for sha in revisions if sha != routed and self.github.ancestor(sha, routed)}
-            # A Live controller and its directory survive while its Web does: a return by hand needs both.
-            kept = {revision(name) for name in self.host.managed(WEB)}
-            active |= {LIVE + sha for sha in kept}
             runtimes |= self.live.runtimes()  # read before its directories are pruned
             self.cleaned = self.host.prune(KINDS, active, failed, runtimes,
                                            frozenset(prefix + sha for sha in old for prefix in KINDS),
-                                           frozenset(target[key] for key in ("image", "service", "runtime"))
+                                           frozenset(target[key] for key in ("service", "runtime"))
                                            if target else frozenset())
-            self.live.prune(kept)
+            self.live.prune()
             remaining = {revision(name, prefix) for prefix in KINDS for name in self.host.managed(prefix)}
             for sha in sorted(old - remaining):  # a running one, or one routed, stays with its marker
                 (self.failed / sha).unlink()
@@ -479,7 +448,6 @@ class Release:
             print("Recovered a pending release transaction; the next tick goes on from there", flush=True)
             return False
         active = self.host.disk_route()
-        self.host.checked(active)
         self.unpause()
         self.live.restore(active)
         self.generation().finish(revision(active))
@@ -488,7 +456,7 @@ class Release:
             self.apply(target)
         else:
             print(f"Nothing to release from deploy-ready (its newest version is running, withheld, "
-                  f"not ahead of it, or failed here before); keeping {active}", flush=True)
+                  f"not ahead of it, or failed here before); keeping {revision(active)}", flush=True)
         if not target:  # a tick that released something leaves the services to the next one
             self.follow(active)
         self.prune(target)
@@ -509,7 +477,7 @@ def main() -> None:
             notices.send()
         return
     config = Config.installed()
-    host = WebHost(config)
+    host = ExecHost(config)
     config.state.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (config.state / "lock").open("a") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -535,8 +503,8 @@ def main() -> None:
             release.verify()
 
 
-def tick(host: WebHost, notices: Notices) -> bool:
-    """One timer tick, then the failure notices of what it and the routed Web saw; True when it handed control over."""
+def tick(host: ExecHost, notices: Notices) -> bool:
+    """One timer tick, then the failure notices of what it and the execution interface saw; True when it handed control over."""
     github = GitSource(host.state)  # one fetch of the channel for the whole tick (GitSource.approved)
     release = None
     try:
@@ -556,7 +524,7 @@ def tick(host: WebHost, notices: Notices) -> bool:
             notices.released(failure_summary(error), getattr(error, "key", None))
         raise
     finally:
-        notices.watch(lambda path, routed=False: host.probe(host.disk_route(), path, routed), host.condition,
+        notices.watch(host.exec_probe, host.condition,
                       lambda: new_line(github, revision(host.disk_route())))
         notices.space(host.config.data, host.state)
         notices.drifted(lambda: drift(host, github, release.followed.present if release else None))

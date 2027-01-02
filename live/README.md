@@ -4,10 +4,9 @@
 account, delayed callbacks, fee model, funding adjustments or checkpoint protocol. It uses a private execution directory and
 never writes an execution into the research ledger or Paper database.
 
-A run is prepared, started and reconciled only from the Live page, through the paired control
-([Live on this host](../deploy/remote/README.md#live-on-this-host)), with a credential saved there; or from the workstation's
-Live page over SSH, on a registered machine whose control only executes
-([Live that only executes](../deploy/remote/README.md#live-that-only-executes)); or, for Binance Demo Trading only, through a
+A run is prepared, started and reconciled only from the workstation's Live page: over SSH, on a registered machine whose
+control only executes ([Live that only executes](../deploy/remote/README.md#live-that-only-executes)), with a credential saved
+on that machine; or, for Binance Demo Trading only, through a
 workstation's Demo-only control ([Demo on a workstation](#demo-on-a-workstation)). A workstation starts no run on the real
 account itself: its Live page offers the registered machines only, each with its state and whether its slot is free. Every
 effect requires the release's own control snapshot and current release authority, and all installed keys share one durable

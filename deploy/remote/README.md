@@ -11,7 +11,8 @@ Design rationale, history and dated decisions:
 
 ## How a version reaches the host
 
-The host runs the Web, its Live control and the Paper controller (no research: it stays on the workstation). A merge to
+The host runs the Live control and the Paper controller, and the workstation's IDE reaches both over SSH
+([Execution over SSH](#execution-over-ssh)): it serves no page, opens no port of its own and holds no research. A merge to
 `main` is not a release: only a version tag ([Releasing a version](#releasing-a-version)) moves this host, and each version is
 released by its own control code ([Release control code](#release-control-code)).
 
@@ -23,14 +24,14 @@ released by its own control code ([Release control code](#release-control-code))
   which is repeated after it, so the branch's newest record never goes back to an older version. A runtime carries forward only when its complete
   build inputs match; without a match a null image withholds admission
   ([runtime pairing](../../docs/plans/runtime-release-pairing.zh.md)).
-- **Tick.** `trade-release.timer` polls that public channel every two minutes, with no key or token. One version moves Web,
+- **Tick.** `trade-release.timer` polls that public channel every two minutes, with no key or token. One version moves the
   Live control and Paper controller together, or none of them, under one journal (`transaction.json`).
-- **Switch.** The candidate Paper controller warms unrouted beside the routed one. The Web is replaced in place, so the remote
-  pages are out until the candidate answers (seconds to minutes): it must answer its line list (`/api/lines`) and its service
-  health, and the protected containers (the ledger, the Docker API proxy, Paper runners) must be unchanged. The Web route is
-  the commit; the Paper API moves right after it, under the same Live account lock. A failure before the commit rolls the Web
-  back and marks the version failed; an interruption after it finishes the Paper switch on recovery. Nothing probes the public
-  sign-in or watches Paper data advance after the switch.
+- **Switch.** The candidate Live control and Paper controller start beside the committed ones, and both must answer; the
+  protected containers (the ledger, the Docker API proxy, Paper runners) must be unchanged. The commit is one file,
+  `/var/lib/trade-release/router/active.json`, which names the version (`trade-release-web-<commit>`, a name kept from when
+  the host had a Web); the Paper API moves right after it, under the same Live account lock. Some Live control runs at every
+  moment, so a stop is always answered. A failure before the commit goes back to the earlier version and marks the new one
+  failed; an interruption after it finishes the Paper switch on recovery. Nothing watches Paper data advance after the switch.
 - **What a release leaves alone.** Paper runner and egress containers, checkpoint originals and their image. 0.x keeps no
   compatibility between versions: a new controller does not read or migrate a run an earlier version left in another format;
   it stays on disk. The long-lived compose services follow later ([Compose services](#compose-services)).
@@ -40,7 +41,7 @@ The release plane reads these host paths; the install steps below make the first
 | Path | What it is | Made by |
 |---|---|---|
 | `/etc/trade/remote.env` | the deployment settings (`env.example`), read by every compose command | the operator, before installing |
-| `/opt/trade-app` | a checkout from which the operator installs the release plane (steps 3 to 6 below) and reinstalls its launcher, unit and timer; the release never reads it | the operator, before installing |
+| `/opt/trade-app` | a checkout from which the operator installs the release plane (steps 2 to 5 below) and reinstalls its launcher, unit and timer; the release never reads it | the operator, before installing |
 | `/opt/trade-release` | the launcher `trade-release-tick` and the bootstrap copy of `deploy/*.py` | `install-release.sh` |
 | `/var/lib/trade-release` | release state, including `router/active.json`, and each control's code and compose definition under `control/` | `install-release.sh`, then the release control |
 
@@ -53,9 +54,9 @@ Publication status: `systemctl list-timers trade-release.timer` and `journalctl 
 | an image pull fails | tries again after 10, 30 and 60 seconds, within 800 seconds in all, then fails; the notice names the image and kind of reason, Docker's words are in the journal |
 | `paper-transaction.json` from an earlier version exists | stops for the operator ([An earlier version's Paper journal](#an-earlier-versions-paper-journal)) |
 
-After a settled tick the two newest good containers of each kind (Web, Paper controller, Live control) and the newest failed
+After a settled tick the two newest good containers of each kind (Paper controller, Live control) and the newest failed
 one stay; older stopped ones, and images no container uses, are removed, except those of a version that waits. Running
-containers, the active routes, runs, ledger records and market inputs are never pruned.
+containers, the committed version, runs, ledger records and market inputs are never pruned.
 
 ### Withdrawing a version
 
@@ -155,7 +156,7 @@ Then, a step a tick, with Paper's writes paused:
 2. It starts the ledger from the version's own definition (an empty Paper database; the old one is not read), starts market
    import again if it ran, and checks that the version reads the new ledger.
 3. It removes every other archive it named, so only the previous generation's stays, and releases the version as any other;
-   until then the routed earlier version cannot read the new ledger.
+   until then the committed earlier version cannot read the new ledger.
 
 The market directory stays as it is, unless its members were recorded under another universe rule or the version's line stores
 held months differently (`market/directory.py` `stale`): then it is archived too, and market import, started even if it was
@@ -163,7 +164,7 @@ stopped, builds it anew from `TRADE_MARKET_ARGS`. Until it has, Paper refuses wi
 
 `/var/lib/trade-release/generation.json` records the step: every tick takes the next one before it recovers or releases
 anything, never archiving twice, and one that would archive again after a crash waits for the same conditions first. The
-journal stays until a version's Web release commits; until then a failed release rolls back to the earlier version, which
+journal stays until a version's release commits; until then a failed release rolls back to the earlier version, which
 cannot read the new ledger. Watch it with `journalctl -u trade-release.service` (`Starting line`,
 `Archived the ledger's data`, `Data generation cutover started`, `Data generation cutover done`) and the notices.
 
@@ -172,24 +173,23 @@ cannot read the new ledger. Watch it with `journalctl -u trade-release.service` 
 The long-lived compose services follow the version the release committed
 ([design](../../docs/plans/release-moves-ledger-mirror-20261116.zh.md)): on the first settled tick after a commit, each one
 that runs is compared with what that version's own compose definition creates and recreated when they differ. The definition is
-`deploy/compose.yaml`, `deploy/remote/*.yaml`, the `Caddyfile` and `oauth2-proxy.cfg` as the version's service image carries
+`deploy/compose.yaml` and `deploy/remote/*.yaml` as the version's service image carries
 them, copied into `control/<revision>/deploy/`, so a version's command, mounts and settings arrive with it and need no operator
 step. A service that differs only by what the env file changed since is left until a version recreates it, and one that is
-stopped or absent (market import before step 5 below) is never started.
+stopped or absent (market import before step 4 below) is never started.
 
 | Service | What a recreate interrupts |
 |---|---|
-| `ledger` (`ledger mirror`) | ledger reads of the Web, Paper controller and Live control, shortly; the databases survive in `$TRADE_DATA/dolt` and the `atelier-dolt-data` volume. A comparison running on the Paper page fails and can be started again |
+| `ledger` (`ledger mirror`) | ledger reads of the Paper controller and Live control, shortly; the databases survive in `$TRADE_DATA/dolt` and the `atelier-dolt-data` volume. A comparison running on the Paper page fails and can be started again |
 | `market-import` | its round |
 | `exec` | Paper and Live over SSH, for seconds |
 | `docker-api` | the Paper controller's Docker calls (`RUNTIME_UNAVAILABLE`); running runs go on, since their containers never call the proxy |
-| `ide-router`, `paper-router` | the IDE or its Paper API, for seconds |
-| `oauth2`, `edge` | login and HTTPS, for seconds |
+| `paper-router` | the Paper API, for seconds |
 
 - **When.** It waits, and the tick says why, until no Paper run is starting, stopping, or ended or unsealed, and Live is idle
   inside the account lock, held during the moves. Running Paper runs do not hold it back. The ledger must pass its health check
-  within 10 minutes and every other service still run 30 seconds later; then the routed Web and Paper controller must answer,
-  and the public API still refuse without login, within 3 minutes.
+  within 10 minutes and every other service still run 30 seconds later; then the Paper controller must answer, and the
+  execution interface read it, within 3 minutes.
 - **On a failure** each touched service whose image a variable names (`ledger`, `market-import`, `exec`, `docker-api`) goes
   back to the image it ran before, and the tick fails. A service changed only by its definition stays on it, since the previous
   one may be gone. A service put back is moved again an hour later, at most three moves a version; an operator's own recreate
@@ -200,21 +200,18 @@ stopped or absent (market import before step 5 below) is never started.
   with the second `compose` function under [Installing a host](#installing-a-host) (files under
   `/var/lib/trade-release/control/current/deploy/`).
 
-A `compose up` of the install's two files starts only the ledger, the Docker API proxy, OAuth2 Proxy and `edge` (`ide` and
-`paper` there are workstation-only); it never updates the Web or Paper. The env file keeps the image of the host's install:
-name the routed version's images in it the same way before any whole-project `compose up`, or compose puts the ledger back on
-the older image.
+A `compose up` of the install's two files starts only the ledger and the Docker API proxy (`ide` and `paper` there are
+workstation-only); it never updates Live or Paper. The env file keeps the image of the host's install: name the committed
+version's images in it the same way before any whole-project `compose up`, or compose puts the ledger back on the older image.
 
 ### Live control pairing
 
-Every release pairs a Live control with its Web, one that changes only Web paths included; the operator installs nothing for
-it. Each revision gets `live/<revision>/configuration.json` (what the host gives the control: the custody root, the research
+Every version brings its own Live control; the operator installs nothing for it. Each revision gets `live/<revision>/configuration.json` (what the host gives the control: the custody root, the research
 reader's profile, the market directory mounted read-only, the admitted runtime and its socket) and `live/<revision>/socket/`.
 See the [storage and locking decision](../../docs/plans/live-web-control.zh.md).
 
-- **Trust.** Web mounts only that socket directory, read-only; Paper and the browser never mount the custody root. The control
-  runs as root with every capability dropped but `DAC_READ_SEARCH`, with the host Docker socket, no TCP listener, no
-  frontend-network membership and a 768 MiB memory cap: a privileged Docker controller, not a hostile-code sandbox. A run's
+- **Trust.** The execution interface mounts only the socket directories, read-only; Paper never mounts the custody root. The control
+  runs as root with every capability dropped but `DAC_READ_SEARCH`, with the host Docker socket, no TCP listener and a 768 MiB memory cap: a privileged Docker controller, not a hostile-code sandbox. A run's
   runner and egress containers have no capabilities at all and write only their own root-owned run directories. No API key,
   secret or strategy file is staged on the host by an operator.
 - **Custody root.** `/var/lib/trade-release/live-root` (`LIVE_ROOT` below), the only Live root, outside `TRADE_DATA`, the Paper
@@ -228,10 +225,10 @@ See the [storage and locking decision](../../docs/plans/live-web-control.zh.md).
   `runs/`, and while its runner container still runs the account counts as unavailable, as it does for a run whose strategy or
   universe file is missing or changed until that run is proven over.
 - **During the update** reads and STOP remain available and new effect-producing Live requests wait for a committed owner.
-  Existing runners are never restarted for publication. Once the route is committed, still inside that lock, every other
+  Existing runners are never restarted for publication. Once the version is committed, still inside that lock, every other
   control is stopped. Pairing does not query a venue, read a key, arm a strategy or change account settings.
 
-Operators then use the **Live** page in the authenticated IDE ([`live/README.md`](../../live/README.md)). The page is only a
+Operators then use the **Live** page of the workstation's IDE ([`live/README.md`](../../live/README.md)). The page is only a
 controller: closing it does not stop a strategy. **Request stop** remains available while a start response is pending or
 observations cannot refresh. Wait for native terminal evidence and account reconciliation; a recorded control request alone
 does not prove a fill or a flat account. Use explicit request recovery for an uncertain response instead of submitting another
@@ -239,8 +236,7 @@ start.
 
 The page's settings dialog also sets up Telegram: create a bot with @BotFather, send it any message, then save its token. The
 control binds the one private chat that messaged the bot and keeps both in `LIVE_ROOT/notify/telegram.json` (0600). It then
-sends run starts and ends, fills, runs needing attention and a daily summary after 00:00 UTC, each run notice ending with the
-run's page (`https://<TRADE_DOMAIN>/?live=<run_id>`).
+sends run starts and ends, fills, runs needing attention and a daily summary after 00:00 UTC.
 
 ### Notices
 
@@ -250,13 +246,13 @@ The release tick sends to the same chat, from the host, what fails outside Live 
 |---|---|
 | the tick | it failed; one that timed out (75 minutes), was killed or failed outside its own notices is told by `trade-release-failed.service`, once until a tick succeeds |
 | the admitted version | it waits for a host condition, for Live that became busy during the release, or for its new data generation (Live included); each Paper run its cutover ends. A release that finds Live already busy waits without a notice: see the journal |
-| the routed Web | it does not answer, or its Live control's or Paper controller's health fails through the router |
-| each long-lived compose service (`ledger`, `market-import`, `exec`, `docker-api`, `ide-router`, `paper-router`, `oauth2`, `edge`) | its container exists and is not running, is unhealthy, was killed out of memory, or restarted (at 1, 2, 4, ... restarts); not while a cutover has some stopped |
+| the execution interface | it does not answer, or the Live control's or Paper controller's health fails through it |
+| each long-lived compose service (`ledger`, `market-import`, `exec`, `docker-api`, `paper-router`) | its container exists and is not running, is unhealthy, was killed out of memory, or restarted (at 1, 2, 4, ... restarts); not while a cutover has some stopped |
 | a Paper run | it stopped and could not resume; it ended by itself; it runs without a bar for 30 minutes; it is held with a position no working stop protects; its comparison with the replay diverged, failed twice in a row or waited past a boundary |
-| the research ledger | its publish has failed for 30 minutes, or its origin history changed elsewhere (not while the version of a new line waits) |
+| the research mirror | its origin history changed elsewhere (not while the version of a new line waits) |
 | the Paper database | its backup has failed for 30 minutes |
 | the disk of `TRADE_DATA` or the release state | less than 10 GiB free (again only after it was back above 15 GiB) |
-| the routed version, once each | `vX.Y.Z live: N/N services on <revision>` with the Web revisions kept for a return by hand, what the tick cleaned and the `failed/` markers, or each part that differs from the admitted record; an installed file that differs from the version's own copy |
+| the committed version, once each | `vX.Y.Z live: N/N services on <revision>` with the revisions kept for a return by hand, what the tick cleaned and the `failed/` markers, or each part that differs from the admitted record; an installed file that differs from the version's own copy |
 
 Each is sent once while it lasts and again only after it cleared; `/var/lib/trade-release/notices.json` records what was sent.
 While that file cannot be saved (a full disk), one message says so and later notices are only in the tick's log. Without a
@@ -264,9 +260,8 @@ saved token nothing is sent, and a host that is down or cannot reach Telegram se
 
 ## Installing a host
 
-This overlay puts the IDE and Paper behind Caddy HTTPS and OAuth2 Proxy. Only members of one GitHub team get in; neither
-organization membership, an email domain nor the page's CSRF token grants login. Only ports 80 and 443 are published. Paper,
-Dolt, OAuth2 Proxy and Docker remain internal.
+This overlay runs the ledger mirror, Paper and Live without a page: the workstation's IDE reaches them over the host's own SSH
+([Execution over SSH](#execution-over-ssh)). It publishes no port; Paper, Dolt and Docker remain internal.
 
 Use a native Linux **amd64** host (only amd64 images are admitted) with Docker Engine and the Compose plugin 2.28 or newer
 (`!reset`, `!override` and `config --environment`), `python3` 3.12 or newer and `git`; no `uv`. Ubuntu 26.04's packages
@@ -279,18 +274,9 @@ such as `4g`) in `/etc/trade/remote.env` only caps it further, from the next adm
 unless you want that. The example's 2 GiB ledger cap is a candidate, not a tested capacity result; do not change an existing
 deployment's cap without evaluating its load.
 
-1. Choose the server, retain its public IPv4, and point your `TRADE_DOMAIN` to it, and any `TRADE_DOMAIN_ALIASES`, which
-   redirect to it. Check inbound HTTPS and the container's actual public egress independently. Permit ports 80/443 for ACME and
-   HTTPS; do not expose 8765, 8767, 13330 or the Docker API.
-2. Register a GitHub OAuth App with homepage `https://<TRADE_DOMAIN>` and callback
-   `https://<TRADE_DOMAIN>/oauth2/callback`; it can stay on your own account. Make a GitHub organization (a free one is
-   enough) and a team in it, add the people allowed in, and set `TRADE_GITHUB_ORG` and `TRADE_GITHUB_TEAM` to the
-   organization's login and the team's slug, and `TRADE_GITHUB_CLIENT_ID` to the app's client ID. A new organization restricts
-   OAuth App access, and until it approves this app every login is refused: as its owner, open the organization's
-   **Settings**, **Third-party Access**, **OAuth app policy**, then **Review** and **Grant access** next to the app. People are
-   then added and removed on GitHub with no server change; a removed member's session lasts until it expires
-   (`cookie_expire`, 8 hours). Use this dedicated OAuth App, not an exchange API key or a GitHub personal access token.
-3. As root, put a checkout at `/opt/trade-app` and the settings at `/etc/trade/remote.env`, then set the
+1. Choose the server and retain its public IPv4. Let only SSH in; do not expose 8765, 8767, 13330 or the Docker API. Check the
+   container's actual public egress.
+2. As root, put a checkout at `/opt/trade-app` and the settings at `/etc/trade/remote.env`, then set the
    values in it. The commands below run from `/opt/trade-app`.
 
    ```sh
@@ -299,22 +285,12 @@ deployment's cap without evaluating its load.
    install -m 600 deploy/remote/env.example /etc/trade/remote.env
    ```
 
-   Put the OAuth client secret in the file `TRADE_GITHUB_CLIENT_SECRET_FILE` names (with an editor, not on a
-   command line), and a base64url-encoded random 32-byte cookie secret, with no trailing newline, in the
-   `TRADE_OAUTH_COOKIE_SECRET_FILE` one. Make both mode 0400 and owned by `TRADE_UID:TRADE_GID`. Keep them out of
-   Git, logs and the public ledger; OAuth2 Proxy alone mounts them. Keep `DOCKER_SOCK` at the example's
-   `/var/run/docker.sock`: the Docker API proxy mounts it, and the release control and the Live control use that path.
-
-   ```sh
-   python3 -c 'import base64, os, sys; sys.stdout.write(base64.urlsafe_b64encode(os.urandom(32)).decode())' \
-     > /srv/trade-private/oauth-cookie-secret
-   chown 1000:1000 /srv/trade-private/github-client-secret /srv/trade-private/oauth-cookie-secret
-   chmod 400 /srv/trade-private/github-client-secret /srv/trade-private/oauth-cookie-secret
-   ```
+   Keep `DOCKER_SOCK` at the example's `/var/run/docker.sock`: the Docker API proxy mounts it, and the release control and the
+   Live control use that path.
 
    Name the admitted images in that file: `python3 -m deploy.images --env /etc/trade/remote.env`
    ([Image versions](../README.md#image-versions)).
-4. Make the data directories under `TRADE_DATA`, owned by `TRADE_UID:TRADE_GID` (here the example's
+3. Make the data directories under `TRADE_DATA`, owned by `TRADE_UID:TRADE_GID` (here the example's
    `/srv/trade` and 1000). Docker would make a missing one owned by root, which the ledger cannot write,
    and a release cannot bind mount a missing market directory into the Paper controller and Live.
 
@@ -327,7 +303,7 @@ deployment's cap without evaluating its load.
    `TRADE_RESEARCH_ORIGIN` must name a research ledger already published from a workstation
    ([First start](../README.md#first-start)); `ledger mirror` fetches its `main` without a key, never publishes, and creates a
    separate, empty `paper` execution database (`ledger/paper.sql`).
-5. Start the ledger, the Docker API proxy, OAuth2 Proxy and `edge`. Relative compose paths are resolved against
+4. Start the ledger and the Docker API proxy. Relative compose paths are resolved against
    `deploy/compose.yaml`, the first compose file. `up` waits until the mirror has fetched the research ledger.
 
    ```sh
@@ -351,12 +327,13 @@ deployment's cap without evaluating its load.
    compose --profile local-research-import up -d --no-deps market-import
    ```
 
-6. Wait until `deploy-ready` admits a version: its newest record has a non-null image and names
-   that tag's commit (`git log -p origin/deploy-ready -- release.json`, `git tag --points-at <revision>`). If step 3
+5. Wait until `deploy-ready` admits a version: its newest record has a non-null image and names
+   that tag's commit (`git log -p origin/deploy-ready -- release.json`, `git tag --points-at <revision>`). If step 2
    named images before the version was admitted, run its `deploy.images` again. Then run `sh deploy/remote/install-exec.sh`
-   ([Execution over SSH](#execution-over-ssh), step 1) and `sh deploy/remote/install-release.sh`, as root from
-   `/opt/trade-app`. The second hands control to the admitted version, starts the execution interface and the internal routers,
-   waits until the first release is ready behind the login, and enables `trade-release.timer`. It stops at the first failure;
+   ([Execution over SSH](#execution-over-ssh), step 1), set the start passphrase if this host is to trade Live
+   ([Live that only executes](#live-that-only-executes), step 2), and run `sh deploy/remote/install-release.sh`, as root from
+   `/opt/trade-app`. The second hands control to the admitted version, starts the execution interface and the Paper router,
+   waits until the first release answers through them, and enables `trade-release.timer`. It stops at the first failure;
    remove the `trade-release-*` containers and the `router` and `paper-router` directories under `/var/lib/trade-release` it
    left, then run it again.
 
@@ -366,27 +343,45 @@ From then on, every compose command names the active control's definition:
 compose() {
   d=/var/lib/trade-release/control/current/deploy
   docker compose --env-file /etc/trade/remote.env -f $d/compose.yaml -f $d/remote/compose.yaml \
-    -f $d/remote/cd.compose.yaml -f $d/remote/paper-cd.compose.yaml --profile exec "$@"
+    -f $d/remote/paper-cd.compose.yaml --profile exec "$@"
 }
 ```
 
-### Login and HTTPS
+The internal Docker API proxy checks create bodies, but a controller it serves can still win a symlink race and bind mount a
+host path ([measured](../../docs/plans/paper-compose-deployment.zh.md)), so that controller remains a trust boundary. Before
+letting untrusted strategy authors start runs on a host, validate a rootless execution host: whoever reaches the execution
+interface is a trusted operator.
 
-Caddy manages certificates in its own volumes. Keep those volumes on updates. OAuth2 Proxy keeps encrypted sessions in secure
-HttpOnly cookies and does not pass provider tokens or user headers into the IDE. `/api/…` returns 401 when login expires, a
-full page navigation uses GitHub login, and an expired login does not stop a Paper process. After login, the same-origin/CSRF
-checks still apply to start, stop and resume.
+### A host that had a Web
 
-Do not enable skip-auth routes, wildcard GitHub membership or public origin ports. The internal Docker API
-proxy checks create bodies, but a controller it serves can still win a symlink race and bind mount a host path
-([measured](../../docs/plans/paper-compose-deployment.zh.md)), so that controller remains a trust boundary.
-Before exposing a host to untrusted strategy authors, validate a rootless execution host. Team membership does not isolate
-hostile users from one another; the team is for trusted operators only.
+Up to 0.10 the host served the IDE itself, behind OAuth2 Proxy and Caddy on ports 80 and 443. A release neither starts nor
+stops, nor removes, what an earlier version left of that: the old Web answers until you remove it, unless a release broken off
+halfway had stopped it. Its pages may already fail, since it is of the earlier version. To upgrade such a host:
 
-Acceptance requires: unauthenticated page/API/SSE denial, a GitHub user outside the team denied (a member of the organization
-outside the team included), a team member admitted, expired login does not stop runners, source/host/CSRF checks still hold,
-logs in the host journal, and a native checkpoint resume using the same run. Config validation alone is not an actual GitHub
-callback/HTTPS test.
+1. Before the release, as root from `/opt/trade-app` on the new version's tag: `sh deploy/remote/install-exec.sh`. It installs
+   [`live-stop`](#stopping-a-live-run-on-the-host), so a stop on the host works before, during and after the release. Check that the
+   workstation lists this host's Live and Paper runs over SSH.
+2. Still before the release, if this host trades Live: `TRADE_LIVE_EXECUTION_ONLY=1` must be in `/etc/trade/remote.env` and the
+   start passphrase set ([Live that only executes](#live-that-only-executes)). The old Web was the only other place to prepare or
+   start a run. Without the variable the new version's Live control refuses both, and a control's mode changes only with the next
+   version.
+3. Let the release run. It waits until Live is idle, as always. Then reinstall the launcher and units
+   ([Release control code](#release-control-code)).
+4. Once `journalctl -u trade-release.service` shows the version committed and the workstation reads Live and Paper, remove what
+   is left, by name:
+
+   ```sh
+   docker ps -a --filter name=trade-release-web- --format '{{.Names}}' | xargs -r docker rm -f
+   docker rm -f atelier-edge atelier-oauth2 atelier-ide-router
+   docker network rm atelier-frontend atelier-edge
+   ```
+
+   Then close ports 80 and 443, delete the GitHub OAuth App and the domain's record, and remove from `/etc/trade/remote.env`
+   every `TRADE_DOMAIN*`, `TRADE_GITHUB_*` and `TRADE_OAUTH_*` variable, with the two secret files they name. Caddy's volumes,
+   `atelier-remote-caddy-data` and `atelier-remote-caddy-config`, hold only its certificates.
+
+To go back below this version, the earlier version needs its Web, router and login again: keep the env file's variables, the
+secret files and Caddy's volumes until you are sure.
 
 ### Research mirror and Paper database
 
@@ -436,13 +431,13 @@ The release plane only moves forward along `main`, so a rollback is a new commit
 that version is admitted, the host can return to the previous version's kept containers by hand
 ([below](#returning-to-the-previous-version-by-hand)).
 
-1. Name what runs: the IDE's About (version and commit), or the Web container in
-   `/var/lib/trade-release/router/active.json` (`trade-release-web-<commit>`).
+1. Name what runs: the last `vX.Y.Z live` notice, or the commit in `/var/lib/trade-release/router/active.json`
+   (`trade-release-web-<commit>`).
 2. [Pause releases](#pausing-releases) while you work.
 3. Revert the bad merge on a branch (`git revert -m 1 <merge-commit>`), or revert back to the last good tag
    ([`CHANGELOG.md`](../../CHANGELOG.md)), merge it through the usual checks and ship that merge commit as a new
    version ([Releasing a version](#releasing-a-version)). Then `sudo systemctl start trade-release.timer`.
-4. Check the About dialog names the new commit, and `journalctl -u trade-release.service` shows it routed.
+4. Check that `journalctl -u trade-release.service` shows `Committed release` with the new commit.
 
 What a rollback does not undo: ledger records and the market directory only grow, and running Paper and Live runs keep the
 runtime image and controller they started with. A revision may not read what a later one wrote; a revert that needs the ledger
@@ -451,11 +446,11 @@ rewound is a destructive write for the user to decide.
 ### Returning to the previous version by hand
 
 The host keeps the previous version's containers, and the code already rolls a version back when it finds the journal open with
-the Web route on disk not on the candidate (`Release._recover`). To return by hand, put the host in that state and let the next
-tick's recovery do the rest: it hands the Paper API to the previous controller, starts the previous Web and Live control and
-routes the Web back under the account lock, writes `failed/<revision>` so the version is never selected again, and stops the
+the commit record not on the candidate (`Release._recover`). To return by hand, put the host in that state and let the next
+tick's recovery do the rest: it hands the Paper API to the previous controller, starts the previous Live control, sets the
+commit record back under the account lock, writes `failed/<revision>` so the version is never selected again, and stops the
 bad version's containers. After a data generation cutover the previous controller cannot read the new ledger, so this does not
-apply. Below, `NEW` is the bad version's commit and `OLD` the previous one.
+apply; nor does it to a version that had a Web ([A host that had a Web](#a-host-that-had-a-web)). Below, `NEW` is the bad version's commit and `OLD` the previous one.
 
 1. [Pause releases](#pausing-releases). If `/var/lib/trade-release/transaction.json` exists, a release is still open:
    start the timer, let the control recover it, and pause again.
@@ -464,16 +459,16 @@ apply. Below, `NEW` is the bad version's commit and `OLD` the previous one.
    stops the bad version's Live control; the previous control may not read a run a later version prepared. Stop such a run
    from the Live page and wait until it is resolved.
 3. Name the two versions. `NEW` is the revision in `/var/lib/trade-release/router/active.json`
-   (`trade-release-web-NEW`). `OLD` is the newest other Web container whose revision has no marker in
+   (`trade-release-web-NEW`). `OLD` is the newest other Live control whose revision has no marker in
    `/var/lib/trade-release/failed/`:
 
    ```sh
    ls /var/lib/trade-release/failed
-   docker ps -a --filter name=trade-release-web- --format '{{.CreatedAt}}  {{.Names}}' | sort -r
+   docker ps -a --filter name=trade-release-live- --format '{{.CreatedAt}}  {{.Names}}' | sort -r
    ```
 
-4. As root, from the running control's code, write the journal in the format `Release.journal` writes and point the
-   Web route on disk back at `OLD` (the loaded route stays on `NEW` until the recovery switches it):
+4. As root, from the running control's code, write the journal in the format `Release.journal` writes and set the
+   commit record back to `OLD`:
 
    ```sh
    cd "$(readlink -f /var/lib/trade-release/control/current)"
@@ -481,28 +476,29 @@ apply. Below, `NEW` is the bad version's commit and `OLD` the previous one.
    import fcntl, sys
    from deploy.paper_host import PAPER, PaperHost
    from deploy.durable import durable_json
+   from deploy.live_host import LIVE
    from deploy.release_host import WEB, Config, DockerHost
    new, old = sys.argv[1:3]
    config = Config.installed()
-   web, paper = DockerHost(config), PaperHost(config)
+   host, paper = DockerHost(config), PaperHost(config)
    with (config.state / "lock").open("a") as lock:
        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)  # as deploy.release main: never beside a tick
        if (config.state / "transaction.json").exists():
            raise SystemExit("transaction.json exists: a release is still open")
-       if web.disk_route() != WEB + new or paper.disk_route() != PAPER + new:
+       if host.disk_route() != WEB + new or paper.disk_route() != PAPER + new:
            raise SystemExit("the routes do not name NEW")
-       web.checked(WEB + old)
+       host.checked(LIVE + old, LIVE)
        paper.checked(PAPER + old)
        durable_json(config.state / "transaction.json", {"candidate": WEB + new, "previous": WEB + old})
-       web.persist_route(WEB + old)
+       host.persist_route(WEB + old)
    print("Journal written; start trade-release.timer")
    EOF
    ```
 
 5. Start the timer: `sudo systemctl start trade-release.timer`. The next tick, under the same control, prints
-   `Rolling back uncommitted Web release NEW` (the code's word for any open journal), `Paper API on controller OLD`,
-   `Restored previous Web release trade-release-web-OLD` and `Recovered a pending release transaction`; the one after
-   prints `Nothing to release from deploy-ready (…); keeping trade-release-web-OLD`. Check the About dialog names `OLD`.
+   `Rolling back uncommitted release NEW` (the code's word for any open journal), `Paper API on controller OLD`,
+   `Restored previous release OLD` and `Recovered a pending release transaction`; the one after
+   prints `Nothing to release from deploy-ready (…); keeping OLD`.
 
 If the recovery fails, the journal stays and every tick tries again, with a failure notice each time; read the reason in
 `journalctl -u trade-release.service`. Do not delete or edit a journal then: the code does not tell a half-done rollback from a
@@ -521,7 +517,7 @@ sends `{"method","path","body"}` as one line, the `trade-exec` account's forced 
 execution interface's socket `/var/lib/trade-exec/run/api.sock` (the compose service `exec`), and the answer comes back as one
 line. It forwards only `/api/live`, to the committed release's Live control, and `/api/paper`, to the Paper router. The release
 reads its health checks through it. Live is read-only there until the host's Live control only executes (below): until then
-every Live action answers `EXEC_LIVE_READ_ONLY`, and the Live page behind the sign-in is the only place to act. Nothing is
+every Live action answers `EXEC_LIVE_READ_ONLY`, and a run is stopped [on the host](#stopping-a-live-run-on-the-host). Nothing is
 retried; an answer that did not arrive whole is checked again by its request ID.
 
 The `trade-exec` account has no password, no terminal, no forwarding, no `~/.ssh/rc`, is in neither `docker` nor
@@ -543,7 +539,7 @@ that account's key. To install, as root from `/opt/trade-app`:
    d=/var/lib/trade-release/control/current/deploy
    TRADE_SERVICE_IMAGE=$(python3 -c 'import json, urllib.request; print(json.load(urllib.request.urlopen("https://raw.githubusercontent.com/qOeOp/trade/deploy-ready/release.json"))["service"])') \
      docker compose --env-file /etc/trade/remote.env -f $d/compose.yaml -f $d/remote/compose.yaml \
-     -f $d/remote/cd.compose.yaml -f $d/remote/paper-cd.compose.yaml --profile exec up -d --no-deps exec
+     -f $d/remote/paper-cd.compose.yaml --profile exec up -d --no-deps exec
    ```
 3. Register this host on the workstation ([Remote machines](../README.md#remote-machines)): run the one line it gives here. It
    adds the workstation's login key to `/etc/trade-exec/authorized_keys` and prints this host's fingerprint, which goes back
@@ -557,7 +553,8 @@ all fail to give a shell, a forward or a file; `echo x | ssh ...` answers 400; a
 
 A host whose Live is run from the workstation keeps no research ledger or market directory for it: the workstation reads each
 run's research checks (its source, closing history test, replay evidence and market terms) and Paper reconciliation, and sends
-them with the request; this host checks the account (key permissions, funds, one run at a time). Its API keys and the start
+them with the request; this host checks the account (key permissions, funds, one run at a time). No other mode can start a run:
+this host serves no page. Its API keys and the start
 passphrase are typed here, never on the workstation (the owner, 2026-12-20: 「在远程主机上输入」). In that order, as root:
 
 1. `sh deploy/remote/install-exec.sh` again: it adds `/var/lib/trade-exec/passphrase` (root's alone) and the commands
@@ -568,9 +565,9 @@ passphrase are typed here, never on the workstation (the owner, 2026-12-20: 「�
 3. `/opt/trade-exec/live-key save --environment live`: type the Binance API key and secret. They go only to the running
    Live control's own command on `docker exec`'s stdin; `live-key remove --environment live --ref <ref>` removes one.
    This control refuses key changes sent over SSH (`LIVE_KEY_ON_HOST`).
-4. Set `TRADE_LIVE_EXECUTION_ONLY=1` in `/etc/trade/remote.env`. The next release pairs a new Live control in this mode once
+4. Set `TRADE_LIVE_EXECUTION_ONLY=1` in `/etc/trade/remote.env` (`env.example` has it). The next release pairs a new Live control in this mode once
    Live is idle, and only then do Live actions over SSH stop answering `EXEC_LIVE_READ_ONLY`; a running run keeps its control
-   until then. From then on this host's Web page can no longer prepare a run or change a key.
+   until then.
 
 This host compares no run with its replay: the workstation reads each run's record over SSH and does it every day
 (`live/remote.py`), once its market holds the day; a day the workstation is off is compared when it is on again, within the week the comparison covers.
@@ -599,15 +596,28 @@ and replays only the next day; its state is under `LIVE_ROOT/compare-held/<run>/
 ([held replay](../../docs/plans/held-replay-daily-compare-20261222.zh.md)). A Live contract outside `TRADE_MARKET_ARGS` is
 never covered, so its comparison waits.
 
-The host's Web serves the execution plane only (`ide.py serve --execution-plane`): Paper, Live, the line list and each line's
-recommendation. The research graph and every read behind it answer 409 `RESEARCH_ON_WORKSTATION` (the paths:
-`ide/research_graph/serve.py` `RESEARCH_READS`), and there is no Market page; both are in the workstation's IDE. Run paper and
-Live's launch pick a version from the line list, the recommended one first. The Live pages mark open positions at the run's own
-venue's mark price, which the Live control reads every 10 seconds ([`live/prices.py`](../../live/prices.py)).
+The Live pages mark open positions at the run's own venue's mark price, which the Live control reads every 10 seconds
+([`live/prices.py`](../../live/prices.py)).
 
-`live status`, `logs` and `stop` stay on the command line for observation and STOP. Run them as a one-off container of the
+### Stopping a Live run on the host
+
+When the workstation cannot, `/opt/trade-exec/live-stop` (installed by `install-exec.sh`) stops a run from the host, as root:
+
+```sh
+sudo /opt/trade-exec/live-stop            # the runs whose runner is up
+sudo /opt/trade-exec/live-stop <run_id>   # ask one of them to stop
+```
+
+It asks for no passphrase and needs neither the workstation, the execution interface nor a running Live control: it writes the
+same request as **Request stop** with the product's own `live stop`, in a one-off container of the service image the committed
+version's Live control has. So it works at any moment of a release or a rollback. The run then cancels its orders, closes its
+positions and ends, or stays unresolved; nothing is killed. Wait for its end on the Live page or in its container's log.
+
+### Observing on the command line
+
+`live status` and `logs` stay on the command line. Run them as a one-off container of the
 admitted service image, named for the currently committed owner revision: read it from
-`/var/lib/trade-release/router/active.json` (the route's `@id` after `live-` when present, otherwise the routed Web's revision)
+`/var/lib/trade-release/router/active.json` (the commit after `trade-release-web-`)
 and pass it as `LIVE_REVISION`.
 
 ```sh
@@ -622,7 +632,7 @@ live() {
     --entrypoint python "$TRADE_SERVICE_IMAGE" -m cli.main live "$@"
 }
 live status --root "$LIVE_ROOT" --run-id RUN
-live stop --root "$LIVE_ROOT" --run-id RUN
+live logs --root "$LIVE_ROOT" --run-id RUN
 ```
 
 `status` and `logs` are pure observations: they do not release custody, archive logs or recycle containers.
@@ -658,7 +668,7 @@ A host whose control is 0.9.11 or later stays on 0.9 and hears of 0.10 in one no
 
 Its services are compose project `trade-ide`, and a control of 0.10 or later names them `atelier`
 ([`names.py`](../names.py)), so it would find neither the ledger nor its volume. Every tick of such a control is refused
-before it changes anything, with one Telegram notice; the routed version goes on serving, and no release reaches the
+before it changes anything, with one Telegram notice; the version it runs goes on serving, and no release reaches the
 host. A release that was interrupted right before is not recovered either. To end the runs below then, `docker start`
 the ledger (`trade-ide-ledger-1`) and Paper's way to Docker (`trade-ide-docker-api-1`) if stopped, then the Web and the Paper controller that
 `/var/lib/trade-release/router/active.json` and `/var/lib/trade-release/paper-router/active.json` name, then `docker
@@ -666,8 +676,8 @@ restart trade-ide-ide-router-1 trade-ide-paper-router-1`, which loads those rout
 had already removed the ledger's container, make none again: its Paper runs were sealed, and what it held is in
 `$TRADE_DATA/archive/` or, before that step, still in its volume. Notices about its `trade-ide` containers (health, memory, restarts, Paper's backup) stop too, and nothing but Docker's
 restart policy starts a stopped Live control again, so do not leave it so for long. An open Live run goes on, and a
-workstation of 0.10 still lists and stops it. There is no move in place: [install a new host](#installing-a-host), whose ledger mirror fetches `main`, and point
-the domain to it. End the old host's Live and Paper runs in the IDE first and
+workstation of 0.10 still lists and stops it. There is no move in place: [install a new host](#installing-a-host), whose ledger mirror fetches `main`, and register
+it on the workstation. End the old host's Live and Paper runs in the IDE first and
 [back up its Live root](#backing-up-the-live-root); its Paper database and run directories stay in its `TRADE_DATA`.
 
 ## Release control code
@@ -694,7 +704,7 @@ the tick once more under the new control, never a third time.
   to hand over to, it refuses a pending transaction.
 
 A version that changes the launcher, the units or the timer needs them reinstalled, since the release service cannot write
-`/opt` or `/etc`; once that version is routed a notice names each file that differs. [Pause releases](#pausing-releases),
+`/opt` or `/etc`; once that version is committed a notice names each file that differs. [Pause releases](#pausing-releases),
 update `/opt/trade-app` to its tag (`git fetch --tags && git checkout vX.Y.Z`) and run
 `sudo sh deploy/remote/install-release.sh control` from it. It refuses while the timer or a tick runs; otherwise it installs
 them and the bootstrap copy, reloads systemd and starts the timer.
@@ -703,7 +713,7 @@ them and the bootstrap copy, reloads systemd and starts the timer.
 
 Earlier controls kept a second journal, `/var/lib/trade-release/paper-transaction.json`, for the Paper controller alone. This
 control does not read it, so a tick that finds one stops before any recovery and says so. Hand the Paper API to the controller
-of the Web's revision on disk, then remove the file; the release journal, if one is open, is recovered by the next tick as
+of the committed version, then remove the file; the release journal, if one is open, is recovered by the next tick as
 usual.
 
 1. [Pause releases](#pausing-releases).
@@ -718,14 +728,14 @@ usual.
    from deploy.durable import sync_directory
    from deploy.release_host import Config, DockerHost, read_journal, revision
    config = Config.installed()
-   web, paper = DockerHost(config), PaperHost(config)
+   host, paper = DockerHost(config), PaperHost(config)
    with (config.state / "lock").open("a") as lock:
        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)  # as deploy.release main: never beside a tick
        pair = read_journal(config.state / "paper-transaction.json", frozenset({"candidate", "previous"}))
        paper.known({pair["candidate"], pair["previous"]})  # both Paper routes name a controller of the journal
-       controller = PAPER + revision(web.disk_route())
+       controller = PAPER + revision(host.disk_route())
        if controller not in pair.values():
-           raise SystemExit(f"the Web's revision has no controller in the journal: {pair}")
+           raise SystemExit(f"the committed version has no controller in the journal: {pair}")
        paper.start(controller)
        paper.warm_controller(controller, paper.protected())
        PaperRelease(paper, None).switch(controller)  # under the lifecycle barrier, when another one serves
@@ -737,7 +747,7 @@ usual.
    ```
 
    It stops before changing anything when either Paper route names a controller outside the journal's pair, or the
-   Web's revision is neither of them; read the routes in `/var/lib/trade-release/paper-router/` and ask before going
+   committed version is neither of them; read the routes in `/var/lib/trade-release/paper-router/` and ask before going
    on.
 3. Start the timer: `sudo systemctl start trade-release.timer`.
 
@@ -776,4 +786,4 @@ the version that fixes it. This is the operator's way out; it changes no code an
    hands over to the fixed version (`Handed release control from … to …`, `journalctl -u trade-release.service`); the
    launcher's second tick recovers a pending transaction or releases the fixed version under its own control.
 
-Routes and containers stay as the defective control left them; the fixed version is released over whichever version is routed.
+Routes and containers stay as the defective control left them; the fixed version is released over whichever version is committed.

@@ -29,8 +29,7 @@ FIRST = (
 # A pull request selects that workflow when it changes a repository module one of these imports (ci-paths.py), or a
 # Live loopback module whose tests need Redis does: runtime-image runs those tests (harness.needs_redis), not this script.
 SKIPPED_ELSEWHERE = {
-    "tests.deploy.test_release_proxy": "release-plane.yml (Caddy and OAuth2 Proxy)",
-    "tests.deploy.test_remote_auth": "release-plane.yml (Caddy and OAuth2 Proxy)",
+    "tests.deploy.test_release_proxy": "release-plane.yml (Caddy)",
     "tests.engine.test_paper_cache_faults": "runtime-image.yml (the execution image's Redis)",
 }
 

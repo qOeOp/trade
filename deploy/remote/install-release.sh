@@ -3,8 +3,8 @@
 # job is to hand control to the newest admitted version (`deploy-ready`, which CI moves only for a version tag). That
 # version's own control code and compose definition, copied out of its service image, do everything else.
 #
-#   install-release.sh          a new host, after the whole-project `up` of README.md: the first Paper controller,
-#                               Live and Web, then the timer
+#   install-release.sh          a new host, after the whole-project `up` of README.md: the first Paper and
+#                               Live controllers, then the timer
 #   install-release.sh control  with the timer stopped, after a version changed the launcher, the unit or the timer:
 #                               reinstalls them and the bootstrap copy
 set -eu
@@ -57,13 +57,10 @@ python3 -m deploy.release install
 d=/var/lib/trade-release/control/current/deploy
 compose() {
   docker compose --env-file /etc/trade/remote.env -f $d/compose.yaml -f $d/remote/compose.yaml \
-    -f $d/remote/cd.compose.yaml -f $d/remote/paper-cd.compose.yaml --profile exec "$@"
+    -f $d/remote/paper-cd.compose.yaml --profile exec "$@"
 }
 compose config --quiet
-# The routers read the routes `install` wrote; OAuth2 Proxy already forwards to the Web router. OAuth2 Proxy and
-# edge are made anew so their configuration files are those of the active control, not of this checkout.
-compose up -d --no-deps ide-router paper-router
-compose up -d --no-deps --force-recreate oauth2 edge
+compose up -d --no-deps paper-router  # it reads the route `install` wrote
 # The execution interface, which `verify` reads the release through (README.md, Execution over SSH).
 [ -d /var/lib/trade-exec/run ] || { echo 'install-release: run deploy/remote/install-exec.sh first' >&2; exit 1; }
 compose up -d --no-deps exec

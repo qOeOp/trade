@@ -14,8 +14,8 @@ from unittest.mock import patch
 
 from deploy import services
 from deploy.paper_host import CONTROLLER_PROBE, PaperHost, lifecycle_barrier, runtime_default
-from deploy.release_host import Config
-from deploy.web_host import ReaderFailure, WebHost
+from deploy.release_host import Config, DockerHost
+from deploy.exec_host import ReaderFailure
 
 RUNTIME = "ghcr.io/qoeop/trade-runtime@sha256:" + "a" * 64
 
@@ -48,16 +48,6 @@ class HostBoundaryTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def test_a_follower_s_file_configs_are_read_from_its_bind_mounts(self):
-        """Dropped, a changed Caddyfile or other file config never recreates its service."""
-        self.docker({("ps", "-a"): "atelier-edge\n", ("inspect",): json.dumps({
-            "running": True, "image": "caddy", "created": "2026-12-01T00:00:00Z", "hash": "1",
-            "mounts": [{"Type": "bind", "Source": "/etc/trade/Caddyfile", "Destination": "/etc/caddy/Caddyfile"},
-                       {"Type": "volume", "Source": "/var/lib/docker/x", "Destination": "/data"}]})})
-        found = WebHost(Config(state=self.state)).follower("atelier-edge")
-        assert found is not None
-        self.assertEqual(found["mounts"], {"/etc/caddy/Caddyfile": "/etc/trade/Caddyfile"})
-
     def test_an_inline_config_is_read_from_docker_cp_s_archive(self):
         held, archive = b"bars: 2020-01\n", io.BytesIO()
         with tarfile.open(fileobj=archive, mode="w") as out:
@@ -65,20 +55,7 @@ class HostBoundaryTests(unittest.TestCase):
             info.size = len(held)
             out.addfile(info, io.BytesIO(held))
         self.docker({("cp",): archive.getvalue()})
-        self.assertEqual(services.content(WebHost(Config(state=self.state)), "x", "/market"), "bars: 2020-01\n")
-
-    def test_a_candidate_web_is_warmed_while_it_runs_and_given_up_once_it_stops(self):
-        for running in (True, False):
-            with self.subTest(running=running), patch.object(WebHost, "health") as health:
-                self.docker({("inspect",): json.dumps({"running": running})})
-                host = WebHost(Config(state=self.state))
-                if running:
-                    host.warm("web", {})
-                    health.assert_called_once()
-                else:
-                    with self.assertRaisesRegex(RuntimeError, "stopped before readiness"):
-                        host.warm("web", {})
-                    health.assert_not_called()
+        self.assertEqual(services.content(DockerHost(Config(state=self.state)), "x", "/market"), "bars: 2020-01\n")
 
     def test_a_paper_controller_is_healthy_only_with_its_runs_and_its_route(self):
         def host(runs=True, active=True):

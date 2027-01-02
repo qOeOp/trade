@@ -1,4 +1,4 @@
-"""Admission derived from the existing Web release transaction and committed router.
+"""Admission derived from the release transaction and the committed release.
 
 No release state is stored here. The host holds its release lock and the existing
 Live account lock itself across this read-only inspection and its metadata write.
@@ -45,7 +45,7 @@ def parse_binding(path: Path | None, name: str | None) -> Binding | None:
 
 
 def _sha(name) -> str:
-    """The revision of a managed Web container's name."""
+    """The revision in a release's name."""
     if isinstance(name, str):
         try:
             return release_host.revision(name, release_host.WEB)
@@ -62,7 +62,7 @@ def _web(value) -> bool:
 
 
 def _committed(binding: Binding) -> str:
-    """The committed Web, whose own control owns the account (deploy.release_host.route_config)."""
+    """The committed release, whose own control owns the account (deploy.release_host.route_config)."""
     value = read_object(binding.state / "router" / "active.json")
     routes = value["apps"]["http"]["servers"]["ide"]["routes"]
     if not isinstance(routes, list) or len(routes) != 1 or len(routes[0]["handle"]) != 1:

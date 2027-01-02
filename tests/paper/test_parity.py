@@ -437,12 +437,8 @@ class Notice(unittest.TestCase):
     def tick(self, parity: dict) -> None:
         run = {"id": 9, "candidate": "carry@39", "state": "running", "parity": parity}
 
-        def probe(path, routed=False):
-            if routed:
-                return {"status": 200, "ok": True}
-            if path == "/api/paper/runs":
-                return {"runs": [run]}
-            raise RuntimeError("not probed here")
+        def probe(path):
+            return {"runs": [run]} if path == "/api/paper/runs" else {"status": 200, "ok": True}
         notices = notices_module.Notices(self.state, lambda token, method, body: self.sent.append(body["text"]),
                                          lambda line: None, lambda: D)
         notices.watch(probe, lambda container: None)
