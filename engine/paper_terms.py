@@ -66,7 +66,7 @@ def loaded(market: dict, instrument, held: Iterable[Any] | None = None) -> list[
     terms = loaded_terms(instrument)
     if held is not None and still_sendable(market, terms) and Decimal(market["min_notional"]) == Decimal(str(terms["min_notional"])):
         changed = [f"price_increment: {order.client_order_id} at {price}, exchange {terms['price_increment']}" for order in held
-                   for name in ("price", "trigger_price", "activation_price") if (price := getattr(order, name, None)) is not None
+                   for name in ("price", "trigger_price") if (price := getattr(order, name, None)) is not None
                    and Decimal(str(price)) % Decimal(str(terms["price_increment"]))]
         market.update({name: str(value) for name, value in terms.items()})
     else:

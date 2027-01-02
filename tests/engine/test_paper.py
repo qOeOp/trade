@@ -1714,9 +1714,11 @@ class TermsTests(unittest.TestCase):
         self.assertEqual(self.market, {**self.MARKET, "price_increment": "0.01"})
 
     def test_an_order_off_the_loaded_tick_stops_a_resume(self):
-        """A tick that became finer, then the market's again in a pause: an order on the finer one has no such price."""
+        """A tick that became finer, then the market's again in a pause: an order on the finer one has no such price.
+        Nautilus takes an activation price off the tick at any time."""
         order = SimpleNamespace(client_order_id="O-1", price=None, trigger_price=Price.from_str("99.37"))
-        journal = self.check(resumed=True, held=(SimpleNamespace(client_order_id="O-2", trigger_price=Price.from_str("99.30")), order))
+        waiting = SimpleNamespace(client_order_id="O-2", trigger_price=Price.from_str("99.30"), activation_price=Price.from_str("99.37"))
+        journal = self.check(resumed=True, held=(waiting, order))
         self.assertEqual(journal.call_args.kwargs["changed"], ["price_increment: O-1 at 99.37, exchange 0.10"])
         paper_journal.STOP.clear()
         paper_journal.STOP_REASON.clear()
