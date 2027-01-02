@@ -23,22 +23,24 @@ as ITEM/SCENARIO where only some do) with `doctor.py scope` before any evidence,
 
 ## Several areas by sessions
 
-When the user wants the project, or several areas, audited by sessions, this session plans, sends and files; it
-audits and repairs nothing.
+When the user wants several areas audited, or the areas chosen and sessions sent out for them, this session plans,
+sends and files; it audits and repairs nothing.
 
 1. **Plan**, running no probe, from the signals above, `doctor.py slim`, open issues, open pull requests (drafts
    included) and the recent decisions in `docs/plans/`. One line per area, at most four a round: one to three objects
-   no other line has and their theme (`architecture`, its design challenged blind, where fixes keep piling up); why now;
-   what it leaves alone, by link (claimed issues, files of open pull requests, settled designs); heavy or light; an
-   estimated cost in time and tokens.
+   no other line has; the theme above that fits them (`slim` and `architecture` also challenge the design blind); why
+   now; what it leaves alone, by link (claimed issues, files of open pull requests, settled designs); whether it may
+   run heavy passes (replay, build); an estimated cost in time and tokens.
 2. **Ask once.** Show the lines and their summed cost. Offer first to run the audits on Gemini (Antigravity) and the
    check on Claude: cheaper, and a second model family checks. Send nothing before the user's yes; they may strike lines.
-3. **Send** each line to a fresh session, one heavy at a time; where this host cannot start one, give the user the
-   prompt to paste. It holds the line, the pinned commit, the budget, and: use this skill, open no issue or record,
-   hand back the confirmed claims with their probes, and each remedy apart.
-4. **Check, then file.** Merge claims of one cause across sessions. A fresh checker per claim, given no remedy,
-   reproduces it on `origin/main` as it is now and answers: how often real runs, sources or records reach it, as a count, and whether
-   production makes the state the probe set; whether it is decided, claimed or in a pull request; whether a restart,
-   retry or later check already repairs it. Only then is its remedy judged, by what the code around it relies on.
-   File what passes, with a remedy only if that passed too, else with what one must keep. The rest goes, with its
-   reason, into the round's one record, with a proposed order of repair.
+3. **Send** each line to a fresh session, one that may run heavy passes at a time; where this host cannot start one,
+   give the user the prompt to paste. It holds the line, the pinned commit, the budget, at most two passes at once,
+   and: use this skill, open no issue or record, hand back `doctor.py report` whole, the confirmed claims with their
+   probes, and each remedy apart.
+4. **Check, then file.** Merge claims of one cause across sessions. Fresh checkers, at most eight claims each and given
+   no remedy, reproduce them on `origin/main` as it is now and answer for each: how often real runs, sources or
+   records reach it, as a count, and whether production makes the state the probe set; whether it is decided, claimed
+   or in a pull request; whether a restart, retry or later check already repairs it. Then the same checker gets the
+   remedy of each that held, and judges it by what the code around it relies on. File what held, with its remedy only
+   if that did too, else with what a remedy must keep. The rest goes, with its reason, into the round's one record,
+   which holds every session's report and a proposed order of repair.
