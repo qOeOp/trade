@@ -60,7 +60,7 @@ RECOVERABLE = frozenset({"disconnected", "unverified", LATE})
 # Reasons a check cannot clear for which an entry is denied natively and the run goes on (the user, 2026-11-13): a
 # missing bar, and the contract not TRADING at Binance, which reopens once it trades again and a check passes.
 DENIABLE = frozenset({"bars_missing", "contract_status"})
-RENEW_HOLDING_MINUTES = range(10, 50)  # minutes of the hour a held run renews in: entries stay closed for about 90 s after it
+RENEW_HOLDING_MINUTES = range(10, 50)  # minutes of the hour a held run renews in: entries stay closed for about 80 s after it
 MARKET_ENDPOINT = "binance-futures-market-streams"  # Nautilus's name of the klines' and marks' connections, "-1" and on after the first
 RESTING = frozenset({OrderStatus.ACCEPTED, OrderStatus.TRIGGERED, OrderStatus.PARTIALLY_FILLED})
 CONTRACT_SECONDS = 60  # while the contract is not TRADING, its status is read this often
