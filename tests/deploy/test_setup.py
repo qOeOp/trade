@@ -427,7 +427,8 @@ class SetupTests(unittest.TestCase):
                     self.docker.calls.clear()
                     _, state = self.prepare(later, check=check, task="t2")
                     self.assertEqual((state["state"], state["code"], state["line"]), ("refused", "EARLIER_NAMES", "v0.10"), state)
-                    self.assertIn("move to the newest 0.10 first", state["message"])
+                    for step in ("move to the newest 0.10 first", "/?confirm=cutover&version=0.10.N", "docker compose -p trade-ide stop"):
+                        self.assertIn(step, state["message"])
                     self.assertEqual({call[:2] for call in self.docker.calls} - {("ps", "-aq"), ("volume", "ls")},
                                      {("info", "--format")}, "Docker is only read")
                     self.assertEqual({path: path.read_bytes() for path in self.data.rglob("*") if path.is_file()}, held)
@@ -979,6 +980,15 @@ class SetupTests(unittest.TestCase):
             _, state = self.prepare(release(version, NEWER), task=f"t-{version}")
             self.assertEqual((state["code"], self.ups(every=True)), ("LEDGER_UNCHECKED", []), state)
             self.assertIn("no volume trade-ide_trade-dolt-data", state["message"])
+        # 0.10.0's cutover named its images and archived nothing: the ledger that is gone is still 0.9's.
+        began = release("0.10.0", "4" * 40)
+        (self.data / "deploy" / began["revision"]).mkdir()
+        (self.data / "deploy" / began["revision"] / setup.RELEASE).write_text(json.dumps(began))
+        write_env(self.env, {key: began[key] for key in setup.IMAGES})
+        self.left("v0.10")
+        (self.data / setup.CONFIRMED).unlink()
+        _, state = self.prepare(release("0.10.1", NEWER), task="t-began")
+        self.assertIn("no volume trade-ide_trade-dolt-data", state["message"])
         self.assertFalse((self.data / "deploy" / NEWER).exists(), "nothing written")
 
     def test_a_ledger_that_runs_but_never_turns_healthy_is_moved_on_from(self):

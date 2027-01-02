@@ -346,8 +346,11 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
         progress.state["line"] = "v0.10"
         raise Refused("EARLIER_NAMES", f"this engine holds compose project {BEFORE_0_10}'s containers or its ledger's volume "
                                        f"{LEDGER_BEFORE_0_10}, of a version before 0.10, and {release['version']} would "
-                                       f"start an empty ledger beside it. Only v0.10 moves it to {PROJECT}: move to the newest "
-                                       "0.10 first. Nothing was changed")
+                                       f"start an empty ledger beside it. Nothing was changed. Only v0.10 moves it to {PROJECT}: move "
+                                       "to the newest 0.10 first. Unless that move began already, the user confirms it in the IDE "
+                                       f"({confirm_link(env, '0.10.N')}, N that release's) and the services stop (docker compose -p "
+                                       f"{BEFORE_0_10} stop). Then prepare with the data directory and its owner, twice: the first "
+                                       "says this again, the second takes the newest 0.10")
     running = manager(docker, env)
     if not check and renamed(docker):
         running = services(docker)
@@ -423,7 +426,9 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
         if (held and LEDGER_SERVICE not in running
                 and volume("dolt-data") not in docker("volume", "ls", "--format", "{{.Name}}").split()):
             # Starting the ledger would only make an empty volume, which it refuses without a word of what is missing.
-            made = LEDGER_BEFORE_0_10 if generation.order(stands["line"]) < (0, 10) else volume("dolt-data")
+            # 0.10.0 named its images before its archive, so things may stand on v0.10 with that ledger not archived.
+            before = generation.order(stands["line"]) < (0, 10) or unarchived and unarchived["line"] == "v0.10"
+            made = LEDGER_BEFORE_0_10 if before else volume("dolt-data")
             raise Refused("LEDGER_UNCHECKED", f"{data / 'dolt'} belongs to a ledger, but this Docker has no volume "
                                               f"{made}, which held its data: it went with a reset of "
                                               "Docker, or stayed on another machine. Nothing was started. Restore that "
