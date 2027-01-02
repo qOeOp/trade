@@ -268,7 +268,7 @@ class FundingTests(unittest.TestCase):
         self.assertEqual((summary["reads"], summary["failed"]), (3, 1))
         self.assertEqual(sorted(asked), [("AAAUSDT", 200), ("BBBUSDT", 200)])
         asked.clear(), failing.clear()
-        for name, symbol in zip(names, ("AAAUSDT", "BBBUSDT")):
+        for name, symbol in zip(names, ("AAAUSDT", "BBBUSDT"), strict=True):
             known, _ = warmup_read.settlements(name, now + 2 * 60_000 * NS, 90, None, get)
             self.assertEqual([update.ts_event // NS for update in known], [at for at in held[symbol] if at * NS <= now][-90:])
         # B's own history now, then one read for all of what came since the pre-read: a T within no settlement's minute asks no more.

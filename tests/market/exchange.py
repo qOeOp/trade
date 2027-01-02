@@ -179,10 +179,10 @@ class Exchange:
                 for at, rate in items if low <= at <= high
             )
             return json.dumps([{"symbol": sym, "fundingTime": at, "fundingRate": rate}
-                               for at, sym, rate in rows[:1000]]).encode()
+                               for at, sym, rate in rows[:int(query["limit"])]]).encode()
         if parts.path == "/fapi/v1/fundingRate":  # of a contract gone from exchangeInfo too, [] of one never known (2026-12-28)
             return json.dumps([{"symbol": symbol, "fundingTime": at, "fundingRate": rate}
-                               for at, rate in self.funding.get(symbol, []) if low <= at <= high][:1000]).encode()
+                               for at, rate in self.funding.get(symbol, []) if low <= at <= high][:int(query["limit"])]).encode()
         if symbol not in {item["symbol"] for item in self.info}:
             raise sources._bad_request(url, b'{"code":-1121,"msg":"Invalid symbol."}')
         price_type = "LAST" if parts.path == "/fapi/v1/klines" else "MARK"
@@ -196,7 +196,8 @@ class Exchange:
 @contextmanager
 def serving(exchange: Exchange):
     with patch.object(sources, "_get", exchange.get), \
-            patch.object(sources, "REST_INTERVAL", 0.0), patch.object(sources, "FUNDING_INTERVAL", 0.0):
+            patch.object(sources, "REST_INTERVAL", 0.0), patch.object(sources, "FUNDING_INTERVAL", 0.0), \
+            patch.object(sources, "FUNDING_PAGE_INTERVAL", 0.0):
         yield exchange
 
 

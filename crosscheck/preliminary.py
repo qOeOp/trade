@@ -201,11 +201,12 @@ def _funding(market: files.Market, symbols: list[str], start: int, end: int, fet
     last_by = {symbol: stored.get(symbol) for symbol in symbols}
     lows = {symbol: start if last is None else last + 1 for symbol, last in last_by.items()}
     need = sorted((low, symbol) for symbol, low in lows.items() if low < end)
-    # One symbol-less page holds ~1 eight-hour settlement across ~822 contracts; split long-tail outliers onto
-    # per-symbol rest_funding and sweep the remaining bulk only when that costs fewer requests.
-    slot_ms = 8 * 60 * MINUTE
+    # One symbol-less page holds about four hours of all contracts' settlements; split long-tail outliers onto
+    # per-symbol rest_funding and sweep the remaining bulk only when that waits less (#7029).
+    slot_ms = 4 * 60 * MINUTE
     split = min(range(len(need) + 1),
-                key=lambda k: (k + (max(1, (end - need[k][0] + slot_ms - 1) // slot_ms) if k < len(need) else 0), -k))
+                key=lambda k: (k * sources.FUNDING_INTERVAL + (sources.FUNDING_PAGE_INTERVAL * max(
+                    1, (end - need[k][0] + slot_ms - 1) // slot_ms) if k < len(need) else 0), -k))
     by_symbol = sources.rest_funding_all(need[split][0], end, patient=False) if split < len(need) else {}
     for low, symbol in need[:split]:
         by_symbol[symbol] = sources.rest_funding(symbol, low, end, patient=False)
