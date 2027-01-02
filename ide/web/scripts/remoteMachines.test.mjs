@@ -2,7 +2,7 @@
 // that does not answer keeping its last ones, and a start on a machine sent once and looked up when its answer is lost.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { storage } from "./harness.mjs";
+import { storage, walk } from "./harness.mjs";
 import { loader } from "./load.mjs";
 
 const START = { format: "paper-start-v1", runtime: "r", version: "0.9.8" };
@@ -231,4 +231,25 @@ test("a look-up from before a start was sent again does not drop it", async () =
   answer();
   await new Promise((done) => setImmediate(done)); await new Promise((done) => setImmediate(done));
   assert.equal(pending.unconfirmedStarts().length, 1);
+});
+
+test("Live's Register a machine closes the settings it is pressed in and opens them again, is off with its form, and needs a Paper daemon", async () => {
+  let paper = true, settings = true; const calls = [], dialogs = [];
+  const { LiveRunOn } = await loader({ stubs: {
+    "state/machines": { useMachines: () => [], machinesDialog: { set: (value) => dialogs.push(value) } }, "ui/hooks/useNow": { useNow: () => 0 }, "lib/plane": { remoteLive: () => true },
+    "state/liveTrading": { useLiveTrading: () => ({ places: [] }) }, "widgets/machines/RunOn": { gibFree: () => "" },
+    "state/paper": { usePaperPanel: () => paper }, "widgets/machines/PlaceList": { PlaceList: () => null }, "ui/TextButton": { TextButton: "button" },
+    "state/liveWorkspace": { closeLiveCredentials: () => calls.push("close"), openLiveCredentials: () => calls.push("open"), useLiveCredentialsOpen: () => settings,
+      liveMachine: { get: () => null, set() {} }, useLiveDraft: () => null, useLivePlace: () => ({ machine: null }) },
+  } }).namespace("widgets/live/LiveRunOn.tsx");
+  const register = () => walk(LiveRunOn({ disabled: true })).find((node) => node.type === "button");
+  assert.equal(register().props.disabled, true);
+  register().props.onClick();
+  assert.deepEqual([calls, dialogs[0].page], [["close"], "register"]);
+  dialogs[0].back();
+  assert.deepEqual(calls, ["close", "open"]);
+  settings = false; register().props.onClick();
+  assert.equal(dialogs[1].back, undefined, "from the launch page there is nothing to open again");
+  paper = false;
+  assert.ok(!LiveRunOn({ disabled: false }));
 });

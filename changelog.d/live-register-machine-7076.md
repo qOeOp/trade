@@ -1,0 +1,1 @@
+- Fixed — ide: "Register a machine…" in Live settings no longer opens its dialog over the settings: they close and open again once it does, as "Run paper" already did. Live offers it only on a page with a Paper daemon, which registers machines; without one the click did nothing (#7076)
