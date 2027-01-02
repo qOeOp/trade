@@ -253,6 +253,25 @@ class OrderRuleTests(unittest.TestCase):
         self.assertEqual(breaches, [])
         self.assertEqual(sorted(row["type"] for row in orders), ["LIMIT", "LIMIT", "LIMIT", "TRAILING_STOP_MARKET"])
 
+    def test_a_close_is_of_the_position_as_it_is_now(self):
+        """A position the source kept is a copy of its earlier size (#7044)."""
+        def keep(s):
+            s.seen["kept"] = s.cache.position(s.position_id)
+
+        def reduce(s):
+            s.submit_order(s.order_factory.market(INSTRUMENT_ID, OrderSide.SELL, Quantity.from_str("0.200"), reduce_only=True),
+                           position_id=s.position_id)
+
+        def close(s):
+            self.assertEqual(s.seen["kept"].quantity, Quantity.from_str("0.500"))
+            s.close_position(s.seen["kept"])
+        steps = {2: lambda s: s.submit_order(s.limit(price="101.00")), 4: keep, 5: reduce, 7: close}
+        breaches, orders = replay(steps)
+        self.assertEqual((breaches, [(str(row["quantity"]), row["status"]) for row in orders]),
+                         ([], [("0.500", "FILLED"), ("0.200", "FILLED"), ("0.300", "FILLED")]))
+        breaches, orders = replay(steps | {9: close})  # closed by then, whatever the copy says
+        self.assertEqual((codes(breaches), len(orders)), (["ORDER_RULE"], 3))
+
     def test_a_trailing_offset_at_binances_bounds_goes_on(self):
         for bps in ("10", "1000"):
             with self.subTest(bps):

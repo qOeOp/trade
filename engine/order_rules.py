@@ -329,6 +329,8 @@ class OrderRules:
         # Its MARKET order is sent past submit_order (rules 5 and 8); a GTD one panics natively.
         if str(_strategy_id(self)) in WARMING:
             return self._runner_rule("no close before the warm-up has ended and on_start has run")
+        # The position as it is now: one the source kept is a copy of its earlier size (#7044).
+        position = position and native_cache(self).position(position.id)
         if (position is None or not position.is_open or position.strategy_id != _strategy_id(self)
                 or reduce_only is False or quote_quantity or params or client_id not in (None, ClientId(VENUE))):
             return self._runner_rule("a strategy closes only its own open position, by a base-quantity reduction")
