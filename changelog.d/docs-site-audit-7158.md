@@ -1,1 +1,1 @@
-- Documentation: the research site's pages were compared with the code and corrected, the rules for closing a research line have their own page, and the charts are static line drawings, tables or lists that fit the page on any screen width (#7158, #7159).
+- Documentation: the research site's pages were compared with the code and corrected, the rules for closing a research line have their own page, and the charts are static line drawings, tables or lists sized for the page; the template library no longer names a fixed first batch of 12 templates (#7158, #7159, #7160).
