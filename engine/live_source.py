@@ -111,7 +111,7 @@ class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delisti
             if self._live.denying:  # not a new decision, even with entries open (engine.live_connection.deny)
                 raise Refusal("LIVE_CONNECTION_UNVERIFIED", "an entry submitted from within a denial's callbacks is refused")
             closed = self._live.account_verified and not live_connection.entries_open(self._live, symbol)
-            halted = symbol in self._live.connection.halted
+            halted = live_connection.shut(self._live, symbol)
             # Denied natively: with a position of the run held after a missing bar, or while this contract is not
             # TRADING (the user, 2026-11-13).
             holdable = live_connection.holdable(self._live, symbol)
@@ -139,6 +139,10 @@ class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delisti
             if denied_exiting(self, order):
                 # A replay denies it too; queued, its read's timing would decide whether a real order is sent.
                 live_connection.deny(self._live, order, "entry_during_market_exit", reason=MARKET_EXIT_DENIAL)
+                return None
+            if self._live.connection.awaiting and self._live.deciding is None:
+                # Held, it would leave its source, which cannot see it in the native cache, a minute to enter again (#7040).
+                live_connection.deny(self._live, order, "entry_before_first_data", reason="first_data")
                 return None
             if commands.waiting(self._live, order):
                 # Its source, which cannot see that one in the native cache, is told as of any denial; the run goes on.
@@ -254,6 +258,7 @@ class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delisti
         state = self._warming_state()
         self._live.evidence.market("warmup", state["instrument_id"], state["delivered"])
         self._live.event("warmup", strict=False, at_ns=state["at"])
+        self._live.begun = state["at"], time.time_ns()
         warmup_venue.Warming._warming_begin(self)
 
 

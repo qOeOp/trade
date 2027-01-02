@@ -161,6 +161,7 @@ class Session:
     # Order Binance has not answered -> [since, last query]; None before this start first looks (follow_submissions).
     submitted: dict[str, list[float]] | None = None
     absent: Absent = field(default_factory=Absent)  # the unanswered orders proven not to be at Binance (engine.live_absent)
+    begun: tuple[int, int] | None = None  # T, and when the latest source started after its warm-up (live_bars.first_data)
     marks: dict[str, tuple[float, Any]] = field(default_factory=dict)  # contract -> when its latest mark arrived, its value
     exposed_since: dict[str, float] = field(default_factory=dict)  # contract -> since when the run holds a position on it
     warmup_catalog: Path | None = None  # the run's temporary Catalog of warm-up bars (engine.history)

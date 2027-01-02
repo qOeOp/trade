@@ -13,7 +13,7 @@ from unittest import mock
 from nautilus_trader.common import SocketState
 from nautilus_trader.model import BarType, InstrumentId, OrderSide, OrderStatus, OrderType, PositionSide, Quantity, TimeInForce
 
-from engine import boundary, live, live_bars, live_commands as commands, live_comparison, live_connection, live_held, live_observation, live_session, live_settlement, live_source
+from engine import boundary, live, live_bars, live_commands as commands, live_comparison, live_connection, live_held, live_observation, live_refetch, live_session, live_settlement, live_source
 from engine.live_errors import LiveRefusal
 from engine.membership import Membership
 from engine.live_records import strategy_ids
@@ -374,7 +374,7 @@ class GateTests(unittest.TestCase):
         self.session.entry_gate.deny_order.assert_not_called()
         with mock.patch.object(live_connection.time, "monotonic", return_value=waits + 60.1):
             live_connection.tick(self.session, observer, waits + 60.1)
-        self.session.entry_gate.deny_order.assert_called_once_with(pending.order, "the native cache kept answering late")
+        self.session.entry_gate.deny_order.assert_called_once_with(pending.order, "it waited over a minute for the native cache or the start's first data")
         self.assertEqual(self.session.pending_entries, [])
         self.assertEqual(self.session.connection.unsent_since, waits + 60.1)  # the next one waits its own minute
         self.assertFalse(self.session.stopping or self.session.failed)
@@ -1201,6 +1201,132 @@ class GateTests(unittest.TestCase):
             live_bars.bar(self.session, SimpleNamespace(bar_type=BAR, ts_event=ts), SYMBOL)
         self.assertTrue(live_connection.entries_open(self.session))
         live_bars.bar(self.session, SimpleNamespace(bar_type=BAR, ts_event=4 * minute), SYMBOL)
+
+    def first(self, seconds: int, *minutes: str) -> set[str]:
+        """Why entries on BTC are closed `seconds` after T, with the first minute of `minutes` in the cache."""
+        found = {f"{symbol}-PERP.BINANCE-1-MINUTE-LAST-EXTERNAL": SimpleNamespace(ts_event=119_999_000_000) for symbol in minutes}
+        live_bars.first_data(self.session, SimpleNamespace(bar=lambda kind: found.get(str(kind))), (60 + seconds) * 10**9)
+        return live_connection.reasons(self.session, SYMBOL)
+
+    def awaits(self, *symbols: str) -> None:
+        self.session.cancel_entries = mock.Mock()
+        self.session.connection.awaited, self.session.connection.awaiting = dict.fromkeys(symbols, 0), True
+
+    def test_entries_wait_for_each_contracts_first_mark_price_and_minute(self):
+        self.awaits(SYMBOL, "ETHUSDT")
+        self.assertEqual(self.first(1, SYMBOL, "ETHUSDT"), {"first_data"})  # no source has warmed up
+        self.session.begun = 60 * 10**9, 75 * 10**9
+        self.session.marks = {SYMBOL: (1.0, None)}
+        self.assertEqual(self.first(61, SYMBOL, "ETHUSDT"), {"first_data"})
+        self.session.marks["ETHUSDT"] = (1.0, None)
+        self.assertEqual(self.first(62, SYMBOL), {"first_data"})
+        self.assertTrue(live_connection.holdable(self.session))
+        self.assertEqual(self.first(63, SYMBOL, "ETHUSDT"), set())
+        self.assertEqual(self.first(10_000), set())  # asked once a start
+        self.session.cancel_entries.assert_not_called()
+
+    def test_an_entry_that_waited_for_first_data_has_no_deadline_and_outlives_the_next_bar_in_the_queue(self):
+        # With one, the entries behind a slow account read were denied at the next bar, on every healthy start.
+        self.awaits(SYMBOL)
+        self.session.begun, self.session.marks = (60 * 10**9, 75 * 10**9), {SYMBOL: (1.0, None)}
+        live_connection.hold(self.session, waits := self.pending(time.time_ns(), bar_type=BAR))
+        self.assertEqual(self.first(61, SYMBOL), set())
+        live_connection.held_bar(self.session, SimpleNamespace(bar_type=BAR))
+        self.assertEqual((self.session.pending_entries, waits.deadline_ns), ([waits], None))
+        self.socket(SocketState.DISCONNECTED)  # a drop sets one, as for any queued entry
+        self.assertIsNotNone(waits.deadline_ns)
+
+    def test_the_minute_that_closed_at_T_is_not_the_first(self):
+        self.awaits(SYMBOL)
+        self.session.begun, self.session.marks = (120 * 10**9, 120 * 10**9), {SYMBOL: (1.0, None)}
+        self.assertEqual(self.first(61, SYMBOL), {"first_data"})
+
+    def test_first_data_that_never_comes_is_a_missing_bar_and_names_the_contracts(self):
+        self.awaits(SYMBOL, "ETHUSDT", "ADAUSDT")
+        self.session.begun, self.session.marks = (60 * 10**9, 75 * 10**9), {SYMBOL: (1.0, None), "ADAUSDT": (1.0, None)}
+        limit = 15 + live_bars.FIRST_DATA_NS // 10**9  # from the latest source's start
+        self.assertEqual(self.first(limit - 1, SYMBOL, "ETHUSDT"), {"first_data"})
+        self.assertEqual(self.first(limit, SYMBOL, "ETHUSDT"), {"bars_missing"})
+        self.assertEqual([(row["reason"], row["bar_type"]) for row in self.events()],
+                         [("bars_missing", "ADAUSDT-PERP.BINANCE-1-MINUTE-LAST-EXTERNAL")])
+
+    def test_a_minute_read_from_rest_is_not_first_data_and_the_next_has_the_limit_from_its_close(self):
+        # One lost push must not end a good start (the next comes), nor the read hide a stream that is gone (#7040).
+        kind, limit = "ETHUSDT-PERP.BINANCE-1-MINUTE-LAST-EXTERNAL", live_bars.FIRST_DATA_NS // 10**9
+        for pushed in (True, False):
+            with self.subTest(pushed=pushed):
+                self.setUp()
+                self.awaits("ETHUSDT")
+                self.session.begun, self.session.marks = (60 * 10**9, 75 * 10**9), {"ETHUSDT": (1.0, None)}
+                self.session.refetch = live_refetch.Refetch(fetched={kind: 120 * 10**9})
+                self.assertEqual(self.first(77, "ETHUSDT"), {"first_data"})
+                self.assertEqual(self.first(60 + limit - 1, "ETHUSDT"), {"first_data"})
+                if pushed:
+                    self.session.refetch.fetched[kind] = 0
+                self.assertEqual(self.first(60 + limit, "ETHUSDT"), set() if pushed else {"bars_missing"})
+
+    def test_the_push_of_a_minute_already_read_from_rest_shows_its_stream(self):
+        kind = f"{SYMBOL}-PERP.BINANCE-1-MINUTE-LAST-EXTERNAL"
+        self.awaits(SYMBOL)
+        self.session.begun, self.session.marks = (60 * 10**9, 75 * 10**9), {SYMBOL: (1.0, None)}
+        self.session.refetch = live_refetch.Refetch(fetched={kind: 120 * 10**9})
+        minute = SimpleNamespace(bar_type=BarType.from_str(kind), ts_event=119_999_000_000)
+        self.assertFalse(live_bars.bar(self.session, minute, SYMBOL))  # as read
+        self.assertEqual(self.first(76, SYMBOL), {"first_data"})
+        self.assertTrue(live_bars.bar(self.session, minute, SYMBOL))  # pushed a second later
+        self.assertEqual(self.first(77, SYMBOL), set())
+
+    def test_a_contract_halted_after_its_minute_was_read_from_rest_has_the_limit_once_it_trades_again(self):
+        kind, limit = "ETHUSDT-PERP.BINANCE-1-MINUTE-LAST-EXTERNAL", live_bars.FIRST_DATA_NS // 10**9
+        self.awaits("ETHUSDT")
+        self.session.begun, self.session.marks = (60 * 10**9, 75 * 10**9), {"ETHUSDT": (1.0, None)}
+        self.session.refetch = live_refetch.Refetch(fetched={kind: 120 * 10**9})
+        self.session.connection.halted["ETHUSDT"] = 0.0
+        self.assertEqual(self.first(600, "ETHUSDT"), set())
+        del self.session.connection.halted["ETHUSDT"]
+        self.assertEqual(self.first(600 + limit - 1, "ETHUSDT"), set())
+        self.assertEqual(self.first(600 + limit, "ETHUSDT"), {"bars_missing"})
+
+    def test_a_contract_that_does_not_trade_is_not_waited_for_and_stays_closed_until_its_data_came(self):
+        for how in ("halted", "ended", "unlisted"):
+            with self.subTest(how):
+                self.setUp()
+                self.awaits(SYMBOL, "ETHUSDT")
+                self.session.begun, self.session.marks = (60 * 10**9, 75 * 10**9), {"ETHUSDT": (1.0, None)}
+                self.assertEqual(self.first(61, "ETHUSDT"), {"first_data"})
+                state = self.session.connection  # its status changes while it is waited for
+                if how == "halted":
+                    state.halted[SYMBOL] = 0.0
+                elif how == "ended":
+                    self.session.settlement.ended.add(SYMBOL)
+                else:
+                    state.trading = frozenset({"ETHUSDT"})
+                self.assertNotIn("first_data", self.first(62, "ETHUSDT"))
+                self.assertIn("contract_status", live_connection.reasons(self.session, SYMBOL))
+
+    def test_a_contract_that_trades_again_is_entered_once_its_data_came_and_is_a_missing_bar_if_it_never_does(self):
+        limit = live_bars.FIRST_DATA_NS // 10**9
+        for comes in (True, False):
+            with self.subTest(comes=comes):
+                self.setUp()
+                self.awaits(SYMBOL, "ETHUSDT")
+                self.session.begun, self.session.marks = (60 * 10**9, 75 * 10**9), {"ETHUSDT": (1.0, None)}
+                state = self.session.connection
+                state.halted[SYMBOL] = 0.0
+                with mock.patch.object(live_connection, "deny_staged") as denied:
+                    self.first(1000, "ETHUSDT")
+                denied.assert_called_once_with(self.session, "contract_status", SYMBOL)
+                live_connection.contract(self.session, self.snapshot)  # TRADING again
+                self.assertEqual(state.halted, {})
+                self.assertEqual(self.first(999 + limit, "ETHUSDT"), {"unverified", "contract_status"})
+                self.assertTrue(live_connection.deniable(self.session, SYMBOL))
+                self.assertEqual(live_connection.reasons(self.session, "ETHUSDT"), {"unverified"})
+                if comes:
+                    self.session.marks[SYMBOL] = (2.0, None)
+                    self.assertEqual(self.first(1000 + limit, SYMBOL), {"unverified"})
+                else:
+                    self.assertEqual(self.first(1000 + limit), {"unverified", "bars_missing"})
+                    self.assertTrue(live_connection.rewarm_due(self.session))
 
     def agree_twice(self, cache, found=None):
         with mock.patch.object(live_connection, "compare", return_value=found or {}):
