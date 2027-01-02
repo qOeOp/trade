@@ -310,8 +310,11 @@ def researched(agent: Agent, release: str) -> int:
     check(f"registration and a research replay pass on {RELEASES[release]['version']}", ran["status"] == "passed",
           {key: ran.get(key) for key in ("trial_id", "status", "image_ref")})
     (DATA / "workspace/interpretation.md").write_text("The rehearsal's rule bought once and held.")
+    [takes] = [tool["inputSchema"]["properties"] for tool in agent.request("tools/list", {})["result"]["tools"]
+               if tool["name"] == "judgment_add"]
+    subject = "subject" if "subject" in takes else "subjects"  # 0.10.0 names it so (#7099)
     agent.ok("judgment_add", kind="interpretation", line="rehearsal", based_on=ran["ledger_commit"], body="interpretation.md",
-             subjects=[f"role=about,trial={ran['trial_id']}"])
+             **{subject: [f"role=about,trial={ran['trial_id']}"]})
     return registration
 
 

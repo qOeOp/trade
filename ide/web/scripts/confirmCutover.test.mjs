@@ -8,7 +8,7 @@ import { namespace } from "./load.mjs";
 
 const stubs = (asked = []) => ({
   "lib/setupApi": { readLedger: async () => null, confirmCutover: async (v) => { asked.push(v); return { code: "X", message: "" }; }, withdrawCutover: async () => null },
-  "state/ledgerPages": { showLedger() {} }, "state/paper": { useListingAt: () => null }, "state/researchLines": { useResearchLines: () => ({ lines: [], loaded: false, error: null }) },
+  "state/about": { useWithdrawn: () => null }, "state/ledgerPages": { showLedger() {} }, "state/paper": { useListingAt: () => null }, "state/researchLines": { useResearchLines: () => ({ lines: [], loaded: false, error: null }) },
   "ui/Field": { FormButton: function FormButton() { return null; } }, "ui/primitives": { PANEL: "", SCRIM: "" },
   "widgets/FirstRun": { Failure: () => null }, "radix-ui": { Dialog: {} } });
 const ledger = (over = {}) => ({ state: "done", local: true, repository: null, line: "v0.9", cutover: null, ...over });
@@ -59,19 +59,43 @@ test("a confirmation is sent once, its refusal shown until one is taken, and the
     "state/ledgerPages": { showLedger: (l) => { bar.push(l); } }, "widgets/FirstRun": { Failure: function Failure() { return null; } },
     "lib/setupApi": { readLedger: async () => ledger(), confirmCutover: (version) => { sent.push(version); return new Promise((done) => setImmediate(() => done(answers.shift()))); }, withdrawCutover: async () => { sent.push("back"); return ledger(); } } } });
   const draw = () => drawn(runner.settle(ConfirmCutover, { version: "0.10.0", close() {} })), later = () => new Promise((done) => setTimeout(done, 5));
-  const button = (tree) => walk(tree).find((node) => node.type?.name === "FormButton"), refused = (tree) => walk(tree).some((node) => node.type?.name === "Failure");
+  const row = (tree) => walk(tree).filter((node) => node.type?.name === "FormButton"), button = (tree) => row(tree).find((node) => text(node) !== "Close"), refused = (tree) => walk(tree).some((node) => node.type?.name === "Failure");
   draw(); await later();
   const open = () => walk(draw()).find((node) => node.type?.name === "Ends").props.open;
   assert.equal(open(), "reading", "an older list is not stated as current");
   loading = false;
   assert.deepEqual(open(), ["cs-open"], "the closed line is not named");
+  assert.deepEqual(row(draw()).map(text), ["Close", "Move to version 0.10.0"]);
   button(draw()).props.onClick();
   assert.equal(button(draw()).props.disabled, true, "not sent twice");
   await later();
   assert.deepEqual([refused(draw()), button(draw()).props.disabled, bar], [true, false, []]);
   button(draw()).props.onClick(); await later();
   assert.match(text(draw()), /You confirmed the move to version 0\.10\.0/);
+  assert.deepEqual(row(draw()).map(text), ["Take it back", "Close"]);
   assert.deepEqual([refused(draw()), sent, bar], [false, ["0.10.0", "0.10.0"], [confirmed]]);
   button(draw()).props.onClick(); await later();
   assert.deepEqual([sent.at(-1), bar.length], ["back", 2]);
+});
+
+/** The text a tree reads with its own components drawn. */
+const read = (node) => Array.isArray(node) ? node.map(read).join("") : typeof node?.type === "function" ? read(node.type(node.props)) : node?.type ? read(node.props.children) : text(node);
+
+test("a withdrawn line with nothing newer: research has stopped already, before and after the confirmation, and a line that still needs its history test cannot be closed", async () => {
+  const shown = async (withdrawn, cutover = null) => {
+    const runner = hooks({ effects: "every" });
+    const { ConfirmCutover } = await namespace("widgets/ledger/ConfirmCutover.tsx", { stubs: { ...stubs(), react: runner.react, "state/about": { useWithdrawn: () => withdrawn }, "ui/PanelDialog": { PanelDialog: ({ children }) => children, Actions: () => null },
+      "state/researchLines": { useResearchLines: () => ({ lines: [{ name: "cs-open", closed: false }], loaded: true, error: null }) },
+      "lib/setupApi": { readLedger: async () => ledger({ cutover }), confirmCutover: async () => null, withdrawCutover: async () => null } } });
+    const props = { version: "0.10.0", close() {} };
+    runner.render(ConfirmCutover, props);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return read(runner.settle(ConfirmCutover, props));
+  };
+  const moved = { version: "0.10.0", line: "v0.10" }, gone = /version 0\.9\.11 was withdrawn and line v0\.9 has no newer one, so research has stopped/;
+  const before = await shown("0.9.11"), after = await shown("0.9.11", moved);
+  for (const page of [before, after]) { assert.match(page, gone); assert.equal(page.split("was withdrawn").length, 2, "said once"); assert.doesNotMatch(page, /research goes on/); }
+  assert.match(before, /One that still needs its closing history test can no longer be closed; close any other/);
+  assert.match(await shown(null), /Close what you want closed before you confirm.*newest version and research goes on as now/);
+  assert.match(await shown(null, moved), /until then research goes on on line v0\.9\./);
 });

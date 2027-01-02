@@ -61,7 +61,8 @@ styles, Vite's client; an HTML answer, its page for an unknown path, is a 404) a
 server, so the browser talks only to this origin and the token is put in the page here alone. Both must be on loopback.
 
 `/api/about` also names the newest released version, the release list's newest that is not withdrawn, read
-anonymously at most once an hour, so a deployment that does not follow versions is told it is behind.
+anonymously at most once an hour, so a deployment that does not follow versions is told it is behind, and
+whether its own was withdrawn with no newer one of its line, which the page that confirms a later line says.
 
 An answer of at least 1 KB goes gzipped to a browser that takes it, as do the paper and overview services' answers,
 streams included. The page carries an ETag and is asked for again at each open (an unchanged page costs a 304); the
@@ -493,8 +494,9 @@ def handler(hub: Hub, hosts: frozenset[str], options: Options) -> type[BaseHTTPR
 
         def about(self) -> None:
             """What this deployment runs: the product version and the page's build, the newest released version
-            (null while unknown), and the ledger's state or the refusal reading it."""
-            runs = {"version": hub.version, "build": hub.build, "released": hub.released()}
+            (null while unknown), whether this one was withdrawn with no newer one of its line, and the ledger's state or
+            the refusal reading it."""
+            runs = {"version": hub.version, "build": hub.build, **hub.released(hub.version)}
             try:
                 found = hub.service()
             except ProductError as exc:
@@ -581,7 +583,7 @@ def handler(hub: Hub, hosts: frozenset[str], options: Options) -> type[BaseHTTPR
 
 def serve(product: Product, build: str, host: str, port: int, hosts: list[str], options: Options) -> None:
     hub = Hub(product, build, mirror=mirror_head(options.research) if options.research else None,
-              version=options.version, released=Released())
+              version=options.version, released=Released().about)
     server = Server((host, port), handler(hub, frozenset(hosts or [f"127.0.0.1:{port}", f"localhost:{port}"]), options))
     for target in (hub.watch, hub.work, hub.work):
         threading.Thread(target=target, daemon=True).start()

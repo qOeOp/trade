@@ -1,0 +1,2 @@
+- Research: before a line's closing history test, the Agent tells you how many entries of the recommended candidate would be too small to place at 500 to 5,000 USDT and at your own wallet. It informs only and chooses no candidate (#7174).
+- Live: the launch page says that money moved out of the wallet during a run counts toward the drawdown brake (#7174).

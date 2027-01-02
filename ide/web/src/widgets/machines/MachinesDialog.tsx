@@ -7,7 +7,7 @@ import { confirmMachine, machinesDialog, proposeMachine, readMachine, removeMach
 import { startDialog } from "../../state/paper";
 import { useNow } from "../../ui/hooks/useNow";
 import { FieldLabel, FormButton, TextField } from "../../ui/Field";
-import { PanelDialog } from "../../ui/PanelDialog";
+import { Actions, PanelDialog } from "../../ui/PanelDialog";
 import { CopyKey } from "../FirstRun";
 
 type Refused = { code: string; message: string };
@@ -71,20 +71,20 @@ function Row({ m, now, onRemoved }: { m: Machine; now: number; onRemoved: (name:
 
 /** Registering: the name and address, then the line to run on the host, then what the host printed. The host key this
  *  computer read is not shown before that: it is compared here with the one the host prints, never accepted on sight. */
-function Register({ onDone, onBack }: { onDone: () => void; onBack: (() => void) | null }) {
+function Register({ onDone, onBack, close }: { onDone: () => void; onBack: (() => void) | null; close: () => void }) {
   const { busy, refused, run } = useRequest();
   const [name, setName] = useState(""), [host, setHost] = useState(""), [port, setPort] = useState("22");
   const [proposed, setProposed] = useState<Proposed | null>(null), [printed, setPrinted] = useState("");
   if (!proposed) return (
     <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); void run(async () => { setProposed(await proposeMachine({ name: name.trim(), host: host.trim(), port: Number(port) })); }); }}>
       <TextField label="Name" hint="Yours to choose: lower-case letters, digits and hyphens. Runs and requests name the machine by it." value={name} onValue={setName} placeholder="tokyo" maxLength={32} spellCheck={false} autoCapitalize="none" autoFocus />
-      <div className="grid grid-cols-[1fr_80px] gap-3">
+      <div className="grid grid-cols-[minmax(0,1fr)_80px] gap-3">
         <TextField label="Address" value={host} onValue={setHost} placeholder="203.0.113.7" spellCheck={false} autoCapitalize="none" />
         <TextField label="SSH port" value={port} onValue={setPort} inputMode="numeric" />
       </div>
       <p className="text-small text-fg-faint">The host needs its execution service installed first (deploy/remote/README.md).</p>
       {refused && <Refusal refused={refused} />}
-      <div className="flex gap-2">{onBack && <FormButton disabled={busy} onClick={onBack}>Back</FormButton>}<FormButton primary type="submit" disabled={busy || !name.trim() || !host.trim() || !/^\d{1,5}$/.test(port)}>{busy ? "Reading its key…" : "Next"}</FormButton></div>
+      <Actions close={close} before={onBack && <FormButton disabled={busy} onClick={onBack}>Back</FormButton>}><FormButton primary type="submit" disabled={busy || !name.trim() || !host.trim() || !/^\d{1,5}$/.test(port)}>{busy ? "Reading…" : "Next"}</FormButton></Actions>
     </form>
   );
   return (
@@ -101,7 +101,7 @@ function Register({ onDone, onBack }: { onDone: () => void; onBack: (() => void)
       <TextField label="2. Paste what it printed" value={printed} onValue={setPrinted} placeholder="256 SHA256:… (ED25519)" spellCheck={false} autoFocus
                  hint="Copy it from the host's own terminal. It is compared with the key that answered this computer at that address." />
       {refused && <Refusal refused={refused} />}
-      <div className="flex gap-2"><FormButton disabled={busy} onClick={() => setProposed(null)}>Back</FormButton><FormButton primary type="submit" disabled={busy || !printed.trim()}>{busy ? "Registering…" : "Compare and register"}</FormButton></div>
+      <Actions close={close} before={<FormButton disabled={busy} onClick={() => setProposed(null)}>Back</FormButton>}><FormButton primary type="submit" disabled={busy || !printed.trim()}>{busy ? "Registering…" : "Compare and register"}</FormButton></Actions>
     </form>
   );
 }
@@ -111,8 +111,9 @@ function Machines({ page, back }: { page: "list" | "register"; back?: string }) 
   const close = () => { machinesDialog.set(null); if (back) startDialog.set(back); };
   return (
     <PanelDialog close={close} title={adding ? "Register a remote machine" : "Remote machines"}
-                 note={adding ? "Another computer of yours that runs Paper and Live, reached over SSH." : "Computers of yours that runs can start on, beside this one."}>
-      {adding ? <Register onDone={() => { if (back) close(); else setAdding(false); }} onBack={page === "list" ? () => setAdding(false) : null} /> : <>
+                 note={adding ? "Another computer of yours that runs Paper and Live, reached over SSH." : "Computers of yours that runs can start on, beside this one."}
+                 actions={adding ? null : <Actions close={close}><FormButton primary={!all.length} onClick={() => { setRemoved(null); setAdding(true); }}>Register a machine…</FormButton></Actions>}>
+      {adding ? <Register close={close} onDone={() => { if (back) close(); else setAdding(false); }} onBack={page === "list" ? () => setAdding(false) : null} /> : <>
         {removed && <div className="space-y-1.5 border-l-2 border-line-strong pl-2">
           <p className="text-fg">{removed.name} is forgotten here.</p>
           {removed.line && <><p className="text-fg-muted">Run this on it to withdraw this computer's login there as well:</p><CopyKey text={removed.line} /></>}
@@ -120,7 +121,6 @@ function Machines({ page, back }: { page: "list" | "register"; back?: string }) 
         {all.length ? <ul className="max-h-[50vh] overflow-y-auto rounded-control border border-line-strong bg-island">
           {all.map((m) => <Row key={m.name} m={m} now={now} onRemoved={(name, line) => setRemoved({ name, line })} />)}
         </ul> : <p className="text-fg-muted">None is registered.</p>}
-        <div><FormButton primary={!all.length} onClick={() => { setRemoved(null); setAdding(true); }}>Register a machine…</FormButton></div>
       </>}
     </PanelDialog>
   );

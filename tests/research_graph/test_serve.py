@@ -592,6 +592,22 @@ class ReleasedTests(unittest.TestCase):
         self.assertEqual((hourly(), hourly()), ("1.0.0", "1.0.0"))
         self.assertEqual(len(calls), 5, "the second read waits for the interval")
 
+    def test_a_version_withdrawn_with_no_newer_one_of_its_line_is_said_to_be(self):
+        listed: dict[str, bool] = {}
+        released = serve.Released("https://example.invalid/list", every=0, opener=lambda *_, **__: io.BytesIO(json.dumps(
+            {"releases": [{"version": version, "withdrawn": gone} for version, gone in listed.items()]}).encode()))
+        self.assertEqual(released.about(None), {"released": None, "withdrawn": False}, "nothing listed")
+        for versions, runs, withdrawn in (({"0.9.4": False, "0.9.5": True, "0.10.0": False}, "0.9.5", True),
+                                          ({"0.9.5": True, "0.9.10": False, "0.10.0": False}, "0.9.5", False),
+                                          ({"0.9.5": True, "0.9.6": True, "0.10.0": False}, "0.9.5", True),
+                                          ({"1.2.0": True, "1.3.0": False}, "1.2.0", False), ({"1.2.0": True, "2.0.0": False}, "1.2.0", True),
+                                          ({"0.9.5": False, "0.10.0": False}, "0.9.5", False), ({"0.10.0": False}, "0.9.5", False),
+                                          ({"0.9.5": True}, None, False), ({"0.9.5": True}, "dev", False)):
+            with self.subTest(versions=versions, runs=runs):
+                listed.clear()
+                listed.update(versions)
+                self.assertIs(released.about(runs)["withdrawn"], withdrawn)
+
 
 class HttpTests(unittest.TestCase):
     def setUp(self):
@@ -607,7 +623,7 @@ class HttpTests(unittest.TestCase):
         self.hub.product.service = lambda: asked.append(1) or {"running": True, "remote": "https://r/o/l", "ledger_commit": "abc", "pid": 7}
         for _ in range(2):  # every open page asks each minute: one status read serves them for STATUS_SECONDS
             self.assertEqual(json.loads(self.get("/api/about").read()),
-                             {"version": "1.2.3", "build": "build", "released": None, "ledger": {"running": True, "remote": "https://r/o/l", "unpublished": False,
+                             {"version": "1.2.3", "build": "build", "released": None, "withdrawn": False, "ledger": {"running": True, "remote": "https://r/o/l", "unpublished": False,
                                                            "behind_seconds": None, "diverged": False, "commit": "abc"}})
         self.assertEqual(len(asked), 1)
         self.hub.product.service = lambda: {"running": False, "address": None}
@@ -622,7 +638,7 @@ class HttpTests(unittest.TestCase):
         self.hub.reads.drop(lambda key: key[0] == "service")
         answer = self.get("/api/about")
         self.assertEqual((answer.status, json.loads(answer.read())),
-                         (200, {"version": "1.2.3", "build": "build", "released": None, "ledger": None,
+                         (200, {"version": "1.2.3", "build": "build", "released": None, "withdrawn": False, "ledger": None,
                                 "refusal": {"code": "LEDGER_UNKNOWN", "message": "no accounts"}}))
 
     def test_a_browser_keeps_the_page_and_asks_for_it_again_at_each_open(self):
