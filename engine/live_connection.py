@@ -52,7 +52,7 @@ from engine.live_errors import LiveRefusal as Refusal
 from engine.config import symbol_of
 from engine.live_records import contract as contract_id, journal, keep, owned, pending_orders, strategy_ids
 from engine.live_venue import require_flat
-from engine.live_observation import GTD_SENT_NS, expired, in_time
+from engine.live_observation import GTD_SENT_NS, expired
 from engine.order_rules import native_cache, unclosed
 from engine.realtime import RENEW_AFTER_SECONDS, RENEW_SECONDS
 
@@ -193,7 +193,7 @@ def deny(session, order, detail: str, held_ns: int | None = None, reason: str | 
     order the cache already knows, or one submitted from within a denial's callbacks, is refused instead. live/README.md, "Entries
     denied alone", lists every `detail`."""
     symbol = symbol_of(order.instrument_id)
-    if session.entry_gate is None or session.denying:
+    if session.denying:
         raise Refusal("LIVE_CONNECTION_UNVERIFIED", f"entries are closed ({gate_reason(session, symbol)}) and the "
                                                     "entry cannot be denied natively")
     source = session.any_source()
@@ -241,9 +241,6 @@ def deny_staged(session, reason: str, symbol: str | None = None, native: str | N
     chosen = [pending for pending in session.pending_entries
               if only(pending) and (symbol is None or symbol_of(pending.order.instrument_id) == symbol)]
     if not chosen:
-        return
-    if session.entry_gate is None:
-        deny_queued(session, reason)
         return
     if session.connection.unsent_since is not None:
         session.connection.unsent_since = time.monotonic()  # the next entry waits its own minute
@@ -302,15 +299,6 @@ def hold_queued(session) -> None:
         live_observation.drop_observation(session)
     for pending in session.pending_entries:
         hold(session, pending)
-
-
-def require_send_time(pending) -> None:
-    """Every entry is sent with time left on a GTD order, and a held one by its deadline. A GTD entry asks at send only
-    Binance's own minimum and a second for the way: rule 5's SEND_MARGIN_NS is the margin its account check spends (#4212)."""
-    if not in_time(pending.order):
-        raise Refusal("LIVE_ORDER_UNSUPPORTED", "a GTD entry is sent with more than 601 seconds left")
-    if expired(pending):
-        raise Refusal("LIVE_CONNECTION_UNVERIFIED", "entry_hold_expired: the gate did not reopen in time")
 
 
 def refused(session, pending, code: str, detail: str | None) -> None:

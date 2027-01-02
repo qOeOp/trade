@@ -1766,7 +1766,7 @@ class NativeEntryTests(unittest.TestCase):
         self.assertFalse(self.session.stopping or self.session.failed)
 
     def test_a_gtd_entry_that_lapses_in_the_queue_is_denied_alone_during_its_read_and_behind_another(self):
-        """#6750; never held. Without a native gate to deny it, it still ends the run."""
+        """#6750; never held."""
         expiry = -(-(self.ts + 606 * 10**9) // 10**9) * 10**9
         gtd = {"time_in_force": TimeInForce.GTD, "expire_time": expiry}
         first, observation = self.submit_pending(self.limit(price="95.00", **gtd))
@@ -1787,12 +1787,6 @@ class NativeEntryTests(unittest.TestCase):
                          [OrderStatus.DENIED, OrderStatus.DENIED, OrderStatus.ACCEPTED])
         live_lifecycle.source_outcome(self.session, self.engine.cache)
         self.assertFalse(self.session.stopping or self.session.failed)
-        self.session.entry_gate = None
-        lapsed = self.limit(price="93.00", **gtd)
-        self.source.submit_order(lapsed)
-        with patch.object(live_observation, "time", at):
-            live_connection.tick(self.session, SimpleNamespace(cache=self.engine.cache), time.monotonic())
-        self.assertTrue(self.session.stopping and self.session.failed)
 
     def test_a_gtd_entry_is_sent_only_when_it_reaches_binance_in_time_by_binances_clock(self):
         for behind_ms, sent in ((0, True), (2000, False)):  # within the limit (require_clock) both times
@@ -1902,15 +1896,10 @@ class NativeEntryTests(unittest.TestCase):
                 self.assertEqual(self.engine.cache.order(entry.client_order_id).status, OrderStatus.ACCEPTED)
                 self.assertEqual((len(self.reader.calls), refresh.call_count), (1, refreshes))
 
-    def test_an_entry_whose_account_read_fails_otherwise_or_without_a_gate_still_ends_the_run(self):
-        for code, gate in (("LIVE_ACCOUNT_RESPONSE", None), ("LIVE_ACCOUNT_MODE", self.session.entry_gate),
-                           ("LIVE_OBSERVATION_STALE", None), ("LIVE_ACCOUNT_UNAVAILABLE", None)):
-            with self.subTest(code):
-                self.session.stopping = self.session.failed = False
-                self.session.entry_gate = gate
-                entry = self.unread(code)
-                self.assert_dispatch_refused(code)
-                self.assertIsNone(self.engine.cache.order(entry.client_order_id))
+    def test_an_entry_whose_account_read_fails_otherwise_still_ends_the_run(self):
+        entry = self.unread("LIVE_ACCOUNT_MODE")
+        self.assert_dispatch_refused("LIVE_ACCOUNT_MODE")
+        self.assertIsNone(self.engine.cache.order(entry.client_order_id))
         self.assertEqual(self.read_events("entry_denied"), [])
 
     def test_an_incomplete_answer_to_an_entrys_account_read_denies_it_alone(self):
@@ -2060,16 +2049,6 @@ class NativeEntryTests(unittest.TestCase):
                 self.assertIsNone(self.engine.cache.order(entry.client_order_id))
                 self.session.pending_entries.clear()
                 live_connection.live_observation.drop_observation(self.session)
-        self.assertEqual(self.read_events("entry_denied"), [])
-
-    def test_a_clock_entry_without_a_gate_still_ends_the_run(self):
-        # Negative control: no native gate to deny with.
-        self.session.entry_gate = None
-        self.skewed(self.ahead())
-        entry, observation = self.submit_pending(self.limit(price="95.00"))
-        self.finish_read(observation)
-        self.assert_dispatch_refused("LIVE_CLOCK")
-        self.assertIsNone(self.engine.cache.order(entry.client_order_id))
         self.assertEqual(self.read_events("entry_denied"), [])
 
     def test_a_clock_entry_that_fails_another_entry_check_still_ends_the_run(self):
@@ -2345,12 +2324,13 @@ class NativeEntryTests(unittest.TestCase):
         self.assertNotEqual(self.engine.cache.order(order.client_order_id).status, OrderStatus.DENIED)
         self.assertEqual(self.read_events("entry_denied"), [])
 
-    def test_an_entry_outside_membership_without_a_gate_to_deny_it_ends_the_run(self):
-        # Negative control: no native gate, as for every other denial.
+    def test_an_entry_outside_membership_whose_denial_fails_ends_the_run(self):
         self.month_begun()
-        self.session.entry_gate = None
         entry = self.limit(price="95.00")
-        self.assert_refused_unchanged("LIVE_CONNECTION_UNVERIFIED", lambda: self.source.submit_order(entry))
+        with patch.object(live_connection, "deny_natively", side_effect=RuntimeError("native")):
+            with self.assertRaises(RuntimeError):
+                self.source.submit_order(entry)
+        self.assertIsNone(self.engine.cache.order(entry.client_order_id))
         self.assertTrue(self.session.failed and self.session.stopping)
 
     def test_position_without_a_stop_is_closed_natively_after_the_allowance(self):
