@@ -206,7 +206,7 @@ class FundingTests(unittest.TestCase):
         at = hour + 60_000 * NS
         found = klines.settlements(IID, at, 1500, None, get)
         self.assertEqual([update.ts_event for update in found], [stamp * NS for stamp in times[901:2401]])
-        self.assertEqual(len(asked), 4)
+        self.assertEqual(len(asked), 16)  # 200 rows each (#7029)
         self.assertEqual(len(klines.settlements(IID, times[3] * NS, 10, None, get)), 4)
         with tempfile.TemporaryDirectory() as root:
             self.assertEqual(warmup_read.fetch(IID, at, (), (2, 3), Path(root), None, get, funding=9),

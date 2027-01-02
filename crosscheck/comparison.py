@@ -75,7 +75,7 @@ from crosscheck.equity import (LISTED, Ranges, MILLISECOND_NS, MINUTE_NS, amount
                            replay_equity, replay_funding, run_funding, text)
 
 
-FORMAT = "run-comparison@2027-01-02"
+FORMAT = "run-comparison@2027-01-02.2"
 PAIR_NS = 10 * MINUTE_NS  # an uncalibrated example value: entries further apart are different trades
 ROLES = {"ENTRY": "entry", "STOP_LOSS": "stop", "TAKE_PROFIT": "target"}
 BAR_FIELDS = ("open", "high", "low", "close", "volume")
@@ -601,7 +601,7 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
     for name, keys in fed.KEYS.items():
         rows, stored = Contracts.of(run.get(name) or [], keys), (archived_rows or {}).get(name) or fed.Archived()
         received_rows[name] = {symbol: item for held in rows.symbols()
-                               for symbol, item in fed.compare(name, rows.of_contract(held), stored, end).items()}
+                               for symbol, item in fed.compare(name, rows.of_contract(held), stored, end, run.get("clock")).items()}
     contract = terms(sorted(archive), run.get("terms") or {}, traded_terms(replay_terms or {}, reports), run.get("fees"),
                      replay_fees)
     counts = {symbol: _bar_counts(item) for symbol, item in found.items()}
