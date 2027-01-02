@@ -1,7 +1,7 @@
 // Colour roles by name. Values live in tokens.css (light and dark); TypeScript only names them, and
 // v()/wash() are the only way a colour reaches TSX or SVG.
 const SURFACE = ["frame", "island", "island-alt", "popup", "tooltip", "card-border", "hover", "pressed", "row-hover",
-  "selection", "selection-inactive", "line", "line-strong", "guide", "scrim", "focus"] as const;
+  "selection", "selection-inactive", "line", "line-strong", "scrim", "focus"] as const;
 const TEXT = ["fg", "fg-muted", "fg-faint", "fg-ghost", "icon", "recommended-fg", "meets-fg", "misses-fg", "fail-fg"] as const;
 const DATA = ["recommended", "meets", "misses", "fail", "masked"] as const;
 const CHART = ["edge", "bar", "grid", "axis", "scope", "crosshair", "selected-mark",

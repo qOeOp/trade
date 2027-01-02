@@ -68,15 +68,17 @@ def lost_alone(event) -> str | None:
 def nothing_to_close(session, cache, event) -> bool:
     """Whether a close the source sent itself was refused because nothing was left to close, its stop or target having filled
     meanwhile (#6718): a reduce-only MARKET or LIMIT order that names its position. It fails the run unless that position is
-    then found flat (settle_refused)."""
+    then found flat (settle_refused), or the run was already being stopped: its close and the source's met, and the stop ends clean
+    only on a read that finds the account flat (#7042; the owner, 2027-01-02)."""
     if not refused_reduction(event):
         return False
     cid = event.client_order_id
     order, position = cache.order(cid), cache.position_id(cid)
-    if session.mode != "run" or session.stopping or position is None or not order.is_reduce_only \
+    if session.mode != "run" or session.interrupting or session.rewarming or position is None or not order.is_reduce_only \
             or order.order_type not in (OrderType.MARKET, OrderType.LIMIT):
         return False
-    session.refused_closes[str(cid)] = RefusedClose(now := time.monotonic_ns(), now, position)
+    if not session.stopping:
+        session.refused_closes[str(cid)] = RefusedClose(now := time.monotonic_ns(), now, position)
     session.event("close_refused", strict=False, client_order_id=str(cid), position_id=str(position), reason=str(event.reason))
     return True
 

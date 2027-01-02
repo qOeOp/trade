@@ -33,7 +33,6 @@
   --selection-inactive: light-dark(oklch(0.925 var(--n-c) var(--n-h)), oklch(0.335 var(--n-c) var(--n-h)));
   --line: light-dark(oklch(0.925 var(--n-c) var(--n-h)), oklch(0.29 var(--n-c) var(--n-h)));
   --line-strong: light-dark(oklch(0.87 var(--n-c) var(--n-h)), oklch(0.36 var(--n-c) var(--n-h)));
-  --guide: var(--line);
   --fg: light-dark(oklch(0.22 var(--n-c) var(--n-h)), oklch(0.9 var(--n-c) var(--n-h)));
   --fg-muted: light-dark(oklch(0.5 var(--n-c) var(--n-h)), oklch(0.72 var(--n-c) var(--n-h)));
   /* dark 0.705: 4.57:1 on the inactive selection, 4.75:1 on the selection over the island (WCAG AA) */
@@ -231,7 +230,6 @@
   --color-primary-fg: var(--primary-fg);
   --color-primary-disabled: var(--primary-disabled);
   --color-primary-disabled-fg: var(--primary-disabled-fg);
-  --color-guide: var(--guide);
   --color-fg: var(--fg);
   --color-fg-muted: var(--fg-muted);
   --color-fg-faint: var(--fg-faint);

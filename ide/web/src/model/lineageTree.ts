@@ -23,10 +23,6 @@ export function ancestors(tree: LineageTree, id: string): string[] {
   return out;
 }
 
-export function descendants(tree: LineageTree, id: string): number {
-  return (tree.children.get(id) ?? []).reduce((n, c) => n + 1 + descendants(tree, c), 0);
-}
-
 const isInvalid = (n: LineageNode) => n.role === "precheck_failed" || n.role === "unrun" || n.role === "masked" || n.role === "interrupted";
 
 export type FoldBar = {

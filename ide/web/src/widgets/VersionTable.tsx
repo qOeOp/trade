@@ -8,7 +8,7 @@ import { RoleMark } from "../icons/marks";
 import { PredictionMark } from "./PredictionMark";
 import { requestFocus } from "../state/linking";
 import { select, useSelection } from "../state/selection";
-import { columns, DataTable, type Column } from "../ui/DataTable";
+import { columns, DataTable, short, type Column } from "../ui/DataTable";
 import { Missing } from "../ui/Missing";
 import { TextButton } from "../ui/TextButton";
 import { fold, unfold, useFoldable, useFolded } from "./useFolded";
@@ -16,7 +16,8 @@ import { VersionMenu } from "./runs/VersionMenu";
 
 const col = columns<TableRow>();
 type Measure = "annual_return" | "max_drawdown" | "sharpe" | "plan_win_rate";
-const HEADER: Record<Measure, string> = { annual_return: "Annual return", max_drawdown: "Drawdown", sharpe: "Sharpe", plan_win_rate: "Plan win rate" };
+// Short enough that the eleven columns fit beside Details in a 1440 px window.
+const HEADER = { annual_return: short("Annual", "Annual return"), max_drawdown: "Drawdown", sharpe: "Sharpe", plan_win_rate: short("Win rate", "Plan win rate") };
 
 function reading(key: Measure, format: (x: number) => string): Column<TableRow> {
   return col.accessor(key, {
@@ -41,7 +42,7 @@ export function VersionTable({ widget }: { widget: TableWidget }) {
       header: "Version", sortFn: "alphanumeric",
       cell: (c) => <span className="inline-flex items-center gap-1.5"><RoleMark role={c.row.original.role} size={12} />{c.getValue()}</span>,
     }) as Column<TableRow>,
-    col.accessor("first_trial", { header: "First trial", meta: { numeric: true }, sortUndefined: "last", cell: (c) => c.getValue() ?? <Missing /> }) as Column<TableRow>,
+    col.accessor("first_trial", { header: short("Trial", "First trial"), meta: { numeric: true }, sortUndefined: "last", cell: (c) => c.getValue() ?? <Missing /> }) as Column<TableRow>,
     col.accessor("runs", { header: "Runs", meta: { numeric: true } }) as Column<TableRow>,
     reading("annual_return", pct),
     reading("max_drawdown", pct),

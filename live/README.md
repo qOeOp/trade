@@ -415,7 +415,8 @@ expires too soon for the wait is denied alone) and reads the account as
 soon as its sockets are up and no other comparison runs. It goes on (`close_unneeded`) once a read begun after the refusal shows
 nothing on that contract and side and the native cache holds the position closed. If Binance still holds some there, whoever's it
 is, if both are not found flat within 15 seconds (counted again once a late Redis answers), or if the run is stopped, interrupted or killed before that, it fails as for any
-other refusal. The -2022 is the loopback venue's answer; Binance's own has not been
+other refusal. In a run already being stopped (#7042), where the stop's close and the source's meet, such a refusal is journalled (`close_refused`) and fails
+nothing: the last account read decides how the run ended. It still fails the start that finishes the stop of a killed one. The -2022 is the loopback venue's answer; Binance's own has not been
 read, and under any other code the run fails.
 
 **Exchanging a position's stop** (#6915). An entry that fills in several parts within one round trip makes its source

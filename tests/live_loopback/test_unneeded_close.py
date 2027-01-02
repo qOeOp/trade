@@ -113,6 +113,29 @@ class UnneededCloseTests(unittest.TestCase):
         self.assertEqual(run.wait_exit(180), 1)
         self.assertEqual([run.venue.position(symbol, "LONG") for symbol in run.symbols], [0, 0])
 
+    def test_a_close_the_stops_own_overtakes_fails_no_stop(self):
+        run = self.held(ONE, KEPT)
+        arrives = threading.Event()
+        run.venue.hang("POST", "/fapi/v1/order", arrives)  # the source's close is on its way
+        run.venue.bar(ONE, TERMS["price"], volume=3)
+        run.wait(lambda: len(run.native("OrderSubmitted")) == 5, what="the source's close sent")
+        run.stop()
+        run.wait(lambda: not run.venue.position(ONE, "LONG"), what="the stop's close filled")
+        arrives.set()
+        self.assertEqual((run.wait_exit(180), run.events()[-1]["event"], run.venue.errors), (0, "clean_stop", []))
+        [refused] = run.native("OrderRejected")
+        self.assertIn("-2022", refused["reason"])
+        self.assertEqual([row["client_order_id"] for row in run.named("close_refused")], [refused["client_order_id"]])
+        self.assertEqual(([run.venue.position(symbol, "LONG") for symbol in run.symbols], run.venue.open_algos()), ([0, 0], []))
+
+    def test_a_position_the_stop_cannot_close_still_ends_unresolved(self):
+        run = self.held(ONE)
+        run.venue.fail("POST", "/fapi/v1/order", 400, {"code": -2022, "msg": "ReduceOnly Order is rejected."}, times=1000)
+        run.stop()
+        self.assertEqual((run.wait_exit(180), run.events()[-1]["event"]), (1, "unresolved"))
+        self.assertGreater(len(run.named("close_refused")), 1)  # sent again, and refused each time
+        self.assertGreater(run.venue.position(ONE, "LONG"), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
