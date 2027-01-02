@@ -205,7 +205,7 @@ class MarketExitTests(Clocked):
         halted = ("not an active USDT-margined perpetual (status BREAK)", [])
         for code, answer, at in (("PAPER_NOT_A_MEMBER", (None, []), FEB + MINUTE),  # February's file has not come
                                  ("PAPER_INSTRUMENT", halted, None), ("PAPER_NOT_A_MEMBER", (paper_terms.SCHEDULED, []), None),
-                                 ("PAPER_TERMS_UNREAD", ("no answer", None), None), ("PAPER_KLINE_MISSING", (None, []), None)):
+                                 ("PAPER_TERMS_UNREAD", ("no answer", None), None), ("TERMS_CHANGED", ("a finer tick", ["price_increment"]), None), ("PAPER_KLINE_MISSING", (None, []), None)):
             with self.subTest(code=code, answer=answer):
                 tried = []
 

@@ -36,7 +36,8 @@ export function ending(run: { status: PaperRun["status"]; seal?: Seal | null }):
   const refused = reasons.filter((r) => r.startsWith("REFUSED:")).map((r) => r.slice(8)).join(", ");
   if (refused) return offline("refused", "Refused", refused);
   const cause = stop === "PAPER_JOURNAL_WRITE_FAILED" || has("PAPER_JOURNAL_WRITE_FAILED") ? "its journal could not be written"
-    : stop === "PAPER_RECORDER_FAILED" ? "its recording failed" : null;
+    : stop === "PAPER_RECORDER_FAILED" ? "its recording failed"
+    : stop === "PAPER_STRATEGY_FAILED" ? "its strategy failed" : null;
   const bars = seal?.bars ?? (has("STOPPED_BEFORE_START") ? 0 : null);
   if (has("START_FAILED") || (bars === 0 && stop !== "STOP_FILE")) return offline("unstarted", "Didn't start", cause);
   if (stop === "STOP_FILE") return paused("stopped", "Stopped", "by you", (span) => `Continued after you paused it for ${span}`);

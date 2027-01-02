@@ -390,7 +390,7 @@ class LiveViewTests(LiveViewFixture):
 
     def test_the_daily_comparison_shows_its_latest_record(self):
         self.assertIsNone(views.run_view(self.root, self.run_id)["compare"])
-        daily._write(self.root, self.run_id, {"day": "2026-11-11", "state": "done", "unexplained_count": 0})
+        daily.write_record(self.root, self.run_id, {"day": "2026-11-11", "state": "done", "unexplained_count": 0})
         self.assertEqual(views.run_view(self.root, self.run_id)["compare"],
                          {"format": daily.FORMAT, "day": "2026-11-11", "state": "done", "unexplained_count": 0})
 

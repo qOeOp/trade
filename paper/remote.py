@@ -21,6 +21,7 @@ import re
 from engine.config import SYMBOL
 from ledger import db, paper as records
 from runtime.image import REPOSITORY
+from shared.exec_ssh import host_key
 from shared.refusals import refuse
 
 CHUNK = 2 * 1024 * 1024  # 2.7 MiB in base64: inside the execution interface's 4 MiB answer
@@ -31,11 +32,6 @@ SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 # The workstation pulls and runs the image the host names: only this repository's, pinned by digest.
 IMAGE = re.compile(re.escape(REPOSITORY) + r"@sha256:[0-9a-f]{64}\Z")
 MAX_TOTAL = 1024 * 1024 * 1024  # what one comparison holds in memory of a remote run, declared before any is read
-
-
-def host_key(fingerprint: str) -> str:
-    """A machine's part of a lock, container or working-copy name, from its host key (shared.exec_ssh.fingerprint)."""
-    return hashlib.sha256(fingerprint.encode()).hexdigest()[:12]
 
 
 def _wanted(path: str) -> bool:

@@ -163,7 +163,7 @@ class CutJournalTests(LiveFixture):
                 record = daily.compare_run(self.root, {}, self.run_id, at, self.root / "none")
                 self.assertEqual((record["state"], record["code"], record["day"], record["failures"]),
                                  ("failed", "LIVE_JOURNAL_UNAVAILABLE", on, failures))
-                daily._write(self.root, self.run_id, record)
+                daily.write_record(self.root, self.run_id, record)
                 self.assertEqual(daily.needed(self.root, at), {}, "once a day")
 
     def test_a_control_s_append_that_fails_partway_leaves_whole_lines(self):

@@ -876,6 +876,13 @@ class LineRecordTests(unittest.TestCase):
         self.assertEqual((stored["control_trial_id"], stored["comparison"]), (trial_id, DESIGN),
                          "the declared design reads back from storage")
         self.assertIsNone(world.plan(self.root)["comparison"], "a registration with no control declares no design")
+        world.qualification.unavailable.add(trial_id)
+        with RegisterTests.body_first():  # another design is another registration (#6988), checked before the export
+            self.assertEqual(self.code(self.derived(control_trial_id=trial_id, comparison={**DESIGN, "minimum_effect": 0.02})),
+                             "ECONOMIC_EVIDENCE_UNAVAILABLE")
+        self.assertTrue(world.register(self.derived(control_trial_id=trial_id))["replayed"],
+                        "the stored one, design included, is replayed whatever changed since")
+        world.qualification.unavailable.clear()
         exc = refused(world.research_trial, registered["registration_id"], self.child["source"], receipt=world.receipt(
             registered["registration_id"], None, export_content_sha256="d" * 64))
         self.assertEqual((exc.code, exc.missing), ("EXECUTION_MISMATCH", ("input_identity",)))

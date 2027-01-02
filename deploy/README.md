@@ -65,7 +65,10 @@ Seven services on one Docker engine with no profile named, and mcp with its own 
   or of any container that would write such a volume, passes.
 - **live**: the Live control (`live serve`) in its research-only form: for a remote host's Live, it reads candidates and
   their evidence, replays at a wallet, the closing history test and Paper reconciliation, which the IDE asks for through
-  its socket. It holds no exchange key and takes no account action. Same image; its memory is capped at 2 GiB. On Docker
+  its socket. Once an hour from 00:30 UTC it also reads over SSH what the Live runs of each registered machine that only executes wrote and replays their
+  latest whole day on this computer's market, as a host's own Live control does (`live/remote.py`): the run's page shows the
+  result, and the copies lie in `live-admission/root/remote/` until a run is over and its last day compared; a last day that
+  failed is tried again once a day for a week. A run too long for that limit (about a month from its start), or a machine that could not be read, shows there as the day's failure with its code. It holds no exchange key and takes no account action. Same image; its memory is capped at 2 GiB. On Docker
   Desktop its replays' market exports lie in its own volume (`TRADE_EXPORTS`), not in the shared folder, and the stages
   read a copy in an inputs volume: about 25 GiB of Docker's disk for two years of the whole pool, given back when the replay ends, or, after a killed one, by the next start and the next replay of the same kind (#6550).
 - **docker-api-live**: live's only way to Docker, a third instance with docker-api's rules, mounting from
@@ -330,6 +333,10 @@ A move pulls the release's images, keeps the release's own `compose.yaml` and im
 `$TRADE_DATA/deploy/<revision>/`, names the images in the env file and runs `up -d`, which recreates exactly the
 services whose image or definition changed. It checks that every service runs that definition, then points
 `$TRADE_DATA/deploy/current` at it.
+
+A setting edited in `$TRADE_DATA/deploy/.env` takes effect at the next move. To apply it before, once no task, replay or
+Paper operation runs, run the command that `prepare` of the installed version then answers (`SETTINGS_CHANGED`). Never
+edit `TRADE_DATA`, `TRADE_UID` or `TRADE_GID` there: no edit moves the data or gives it to another user.
 
 Open Paper runs keep running through a version of the ledger's line (the owner, 2026-12-12, 「同线内升级不停运行」): their
 runner and egress containers are not compose services and never reach the ledger or docker-api, so the move recreates

@@ -1019,9 +1019,10 @@ class NativeEntryTests(unittest.TestCase):
         entry, stop = self.engine.cache.order(self.owned_position().opening_order_id), self.stop()
         said = live_source_runtime.NOT_TAKEN + "Binance error {} (HTTP 400): x"
         alone = {said.format(code): detail for code, detail in (
-            (-2019, "entry_margin_insufficient"), (-2021, "entry_trigger_passed"), (-4142, "entry_trigger_passed"), (-5022, "entry_would_trade"))}
+            (-2019, "entry_margin_insufficient"), (-2021, "entry_trigger_passed"), (-4142, "entry_trigger_passed"), (-5022, "entry_would_trade"), (-4016, "entry_price_outside_band"), (-4024, "entry_price_outside_band"),
+            (-4131, "entry_counterparty_outside_band"), (-2027, "entry_over_position_limit"), (-4164, "entry_under_minimum"))}
         for order, reason, ends in (*((entry, reason, False) for reason in alone), *((stop, reason, True) for reason in alone),
-                                    (entry, said.format(-4131), True), (entry, said.format(-20211), True),
+                                    *((entry, said.format(code), True) for code in (-2014, -2015, -1022, -4061, -2023, -20211, -41640)),
                                     (entry, "Order would immediately trigger.", True),  # not known to be Binance's answer to the submit
                                     (entry, "REJECTED", True),  # a conditional entry's end once triggered: no cause to tell
                                     (entry, "INFLIGHT_TIMEOUT", True)):  # Binance may hold it
@@ -2029,6 +2030,38 @@ class NativeEntryTests(unittest.TestCase):
                 self.assertIsNone(self.engine.cache.order(entry.client_order_id))
         self.assertEqual(self.read_events("entry_denied"), [])
 
+    def test_an_account_too_small_for_an_entry_costs_the_entry_alone_above_the_brakes_line(self):
+        """#6933; the owner, 2027-01-02. The run armed with 100 USDT: a floor of 85, and the brake's line at 85."""
+        self.owned_position()
+        stop = self.stop()
+        instrument = self.reader.snapshot_value["symbols"]["BTCUSDT"]
+        for detail, quantity, mark, facts in (("entry_wallet_low", "0.100", "100", {"wallet": "84", "unrealized": "10"}),
+                                              ("entry_minimum_too_large", "0.100", "300001", {}),
+                                              ("entry_minimum_too_large", "2.900", "300001", {"wallet": "86", "unrealized": "8"}),
+                                              ("entry_minimum_too_large", "2.900", "300001", {"wallet": "84", "unrealized": "10"})):
+            with self.subTest(detail), patch.dict(instrument["mark"], markPrice=mark):
+                entry = self.grown(quantity, **facts)
+                self.assertEqual([self.engine.cache.order(order.client_order_id).status for order in (entry, stop)],
+                                 [OrderStatus.DENIED, OrderStatus.ACCEPTED])
+                self.assertEqual(self.read_events("entry_denied")[-1]["detail"], detail)
+                self.assertFalse(self.session.stopping or self.session.failed)
+        with patch.dict(instrument["mark"], markPrice="100"):
+            self.assertEqual(self.engine.cache.order(self.grown("0.100").client_order_id).status, OrderStatus.FILLED)  # covered again
+
+    def test_a_small_wallet_hides_neither_the_brake_nor_another_finding(self):
+        self.owned_position()
+        for name, quantity, facts, reason, failed in (("at the brake's line", "0.100", {"wallet": "84", "unrealized": "1"}, "drawdown", False),
+                                                      ("over 3 times equity", "2.900", {"wallet": "84", "unrealized": "10"}, "entry_admission_failed", True)):
+            with self.subTest(name):
+                self.session.stopping = self.session.failed = False
+                entry = self.grown(quantity, **facts)
+                self.assertTrue(self.session.stopping)
+                self.assertEqual((self.read_events("stopping")[-1]["reason"], self.session.failed), (reason, failed))
+                self.assertIsNone(self.engine.cache.order(entry.client_order_id))
+                self.session.pending_entries.clear()
+                live_connection.live_observation.drop_observation(self.session)
+        self.assertEqual(self.read_events("entry_denied"), [])
+
     def test_a_clock_entry_without_a_gate_still_ends_the_run(self):
         # Negative control: no native gate to deny with.
         self.session.entry_gate = None
@@ -2621,6 +2654,32 @@ class NativeEntryTests(unittest.TestCase):
                 self.batch(*entries, closes=closes)
                 self.assertEqual(self.dispatched(*entries), (sent, 1 if all(sent) else 2))
                 self.assertEqual(len({row["observation"] for row in self.read_events("entry_verified")}), 1)
+
+    def test_a_small_wallet_costs_a_batch_one_read(self):
+        """#6933: each later entry is judged on the same read, which says nothing newer of the account."""
+        entries = [self.limit("0.100", f"9{number}.00") for number in range(3)]
+        for asset in self.reader.snapshot_value["account"]["assets"]:
+            asset.update(walletBalance="84", unrealizedProfit="10")
+        self.batch(*entries)
+        self.assertEqual(self.dispatched(*entries)[1], 1)
+        self.assertEqual([row["detail"] for row in self.read_events("entry_denied")], ["entry_wallet_low"] * 3)
+
+    def test_a_batchs_later_entry_too_small_an_account_for_closes_everything_at_the_brakes_line(self):
+        """The first entry passes the same read, so nothing has judged it by the brake yet."""
+        entries, admit, calls = [self.limit("0.100", f"9{number}.00") for number in range(2)], commands.require_admission, []
+        for asset in self.reader.snapshot_value["account"]["assets"]:
+            asset.update(walletBalance="85", unrealizedProfit="0")
+
+        def admitted(snapshot, *args, **kwargs):
+            calls.append(snapshot)
+            if len(calls) == 2:  # as if on another contract, whose smallest order is over 3 times equity
+                snapshot["symbols"]["BTCUSDT"]["mark"]["markPrice"] = "300001"
+            return admit(snapshot, *args, **kwargs)
+        self.batch(*entries)
+        with patch.object(commands, "require_admission", admitted):
+            commands.dispatch_entry(self.session)
+        self.assertIs(calls[0], calls[1])
+        self.assertEqual(([row["reason"] for row in self.read_events("stopping")], self.read_events("entry_denied")), (["drawdown"], []))
 
     def test_an_entry_queued_after_the_read_began_takes_the_next_one(self):
         first, late = self.limit("0.100", "91.00"), self.limit("0.100", "92.00")
