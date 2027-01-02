@@ -149,7 +149,7 @@ export function LiveLaunch({ version }: { version: string | null }) {
         {said?.at === "check" ? <p role="alert" className="text-small text-fail-fg">{said.text}</p>
           : blocker && !closed && <p className="text-small text-fg-faint">{blocker}</p>}
       </LiveLaunchColumn>
-      <LiveLaunchColumn column={columns[2]!} index={2} closed={closed} edit={edit}
+      <LiveLaunchColumn column={columns[2]!} index={2} closed={closed} edit={busy ? undefined : edit}
         actions={{ alone: environment === "live" && unread.map((name) => <label key={name} className="flex items-center gap-2 text-small">
           <input type="checkbox" disabled={busy} checked={trusted.includes(name)} onChange={(event) => setExcused(event.target.checked ? [...trusted, name] : trusted.filter((n) => n !== name))} />
           {name} trades nothing on this account</label>) }}>

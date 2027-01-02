@@ -370,6 +370,19 @@ async function page(state) {
 const named = (tree, name) => walk(tree).find((node) => node.type?.name === name);
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
+test("while the account check runs no column takes an edit, the limits included", async () => {
+  const render = await page({ draft: { version: "rsi@4", edits: {}, preparedId: "web-check", backed: "12@95" }, shown: [] });
+  let answer; const held = new Promise((resolve) => { answer = resolve; });
+  const props = { version: "rsi@4", view: view({ runs: [checked()] }), actions: { prepare: async () => null, preflight: () => held, start: async () => null } };
+  const open = (tree) => walk(tree).filter((node) => node.type?.name === "LiveLaunchColumn").map((node) => !!node.props.edit);
+  const tree = render(props);
+  assert.deepEqual(open(tree), [true, false, true]);
+  walk(tree).find((node) => node.type?.name === "FormButton" && /Check/.test([node.props.children].flat().join(""))).props.onClick();
+  assert.deepEqual(open(render(props)), [false, false, false]);
+  answer(null);
+  await settle();
+});
+
 test("the first click arms the start in place; the second starts the checked run with its source as the confirmation", async () => {
   const state = { draft: { version: "rsi@4", edits: {}, preparedId: "web-check", backed: "12@95" }, shown: [] }, calls = [];
   const render = await page(state);
