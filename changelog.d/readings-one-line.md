@@ -1,0 +1,1 @@
+- Fixed — Web: every reading in a run's card stays on one line. A run too short for an annual return shows its days, `5 / 30 d`, and a very large amount a short form such as `+1.23M`; the tooltip has the whole.

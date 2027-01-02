@@ -282,3 +282,23 @@ const testing = { useGates: () => (trials) => { const t = [...trials].reverse().
     assert.deepEqual(reopened.useComparison({ ...version, trials: [] }), none, "a version with no passed run has nothing to ask for");
   });
 }
+
+{
+  const { Board } = await loader({ stubs: {
+    "ui/Tip": { Tip: ({ content, children }) => createElement(Fragment, null, children, createElement("output", null, content)) },
+  } }).namespace("widgets/detail/ReadingsBoard.tsx");
+  const board = (over = {}, stats = {}) => renderToStaticMarkup(createElement(Board, { f: { basis: "b", mdd: 0.03, annual: null, sharpe: 1, winRate: 1, ...over,
+    stats: { pf: 1, avgWin: 12.4, avgLoss: -8.21, perTrade: 1, hold: 6e4, inMarket: 1, streak: 1, stale: false, ...stats } } }));
+
+  test("a reading too long for its line shows a short form in both forms of the card, whole in the tooltip and to a screen reader", () => {
+    const days = board({ short: 5.4 }), whole = "Annual return is shown from 30 days; this run has 5";
+    assert.equal(days.match(/5 \/ 30\u00a0/g).length, 2);
+    for (const where of [`<span class="sr-only">${whole}</span>`, `<output>${whole}</output>`]) assert.equal(days.split(where).length, 3, where);
+    assert.doesNotMatch(days, /Too short/);
+    const large = board({ annual: 12345.6789 }, { avgWin: 1234567.89, avgLoss: -12345.67 });
+    assert.equal(large.split("+1.23M</span>").length, 3, "the amount, in both");
+    assert.equal(large.split("+1.23M%</span>").length, 2, "the annual return, where it has half the card");
+    assert.equal(large.split("<output>+1,234,567.89</output>").length, 3);
+    assert.equal(large.split("−12,345.67<").length, 3, "one that fits stays whole");
+  });
+}
