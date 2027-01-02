@@ -980,6 +980,11 @@ class SetupTests(unittest.TestCase):
                 with patch.object(setup, "standing", return_value=release()):  # the env file put back by hand
                     _, state = self.prepare(task="t2")
                 self.assertEqual(state["code"], "UPDATE_UNFINISHED")
+        self.docker.containers["paper"]["file"] = str(self.data / "deploy" / REVISION / "compose.yaml")
+        self.docker.project = setup.EARLIER  # a command for today's project would start a second set beside these
+        with patch.object(setup, "standing", return_value=release()):
+            _, state = self.prepare(task="t3")
+        self.assertEqual(state["code"], "UPDATE_UNFINISHED")
         self.assertEqual(len(self.ups()), 1, "nothing moved back")
 
     def test_an_edit_of_the_env_file_is_named_as_one_with_the_command_that_applies_it(self):
@@ -996,10 +1001,12 @@ class SetupTests(unittest.TestCase):
             _, state = self.prepare(release("0.8.6", NEWER), check=check, task="t3")
             self.assertEqual(state["code"], "SETTINGS_CHANGED")
             self.assertIn(f"{NEWER}/compose.yaml --profile mcp up -d --no-deps ide mcp", state["message"])
-        write_env(self.env, {"TRADE_DATA": "/elsewhere"})
-        _, state = self.prepare(release("0.8.6", NEWER), task="t4")
-        self.assertEqual(state["code"], "SETTINGS_CHANGED")
-        self.assertNotIn("docker compose", state["message"], "it would start them on another directory")
+        for edit in ({"TRADE_DATA": "/elsewhere"}, {"TRADE_DATA": str(self.data), "TRADE_UID": "4242"}):
+            with self.subTest(edit):
+                write_env(self.env, edit)
+                _, state = self.prepare(release("0.8.6", NEWER), task="t4")
+                self.assertEqual(state["code"], "SETTINGS_CHANGED")
+                self.assertNotIn("docker compose", state["message"], "it would start them on other data, or as another user")
         self.assertEqual(len(self.ups(every=True)), calls, "nothing started")
 
     def test_the_same_release_never_moves_back_an_unfinished_update_of_the_same_definition(self):

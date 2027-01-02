@@ -333,7 +333,7 @@ services whose image or definition changed. It checks that every service runs th
 
 A setting edited in `$TRADE_DATA/deploy/.env` takes effect at the next move. To apply it before, once no task, replay or
 Paper operation runs, run the command that `prepare` of the installed version then answers (`SETTINGS_CHANGED`). Never
-edit `TRADE_DATA` there: no edit moves the data.
+edit `TRADE_DATA`, `TRADE_UID` or `TRADE_GID` there: no edit moves the data or gives it to another user.
 
 Open Paper runs keep running through a version of the ledger's line (the owner, 2026-12-12, 「同线内升级不停运行」): their
 runner and egress containers are not compose services and never reach the ledger or docker-api, so the move recreates
