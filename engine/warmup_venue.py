@@ -46,6 +46,10 @@ PRIME_LEAD_NS = MINUTE_NS - SETTLE_NS
 # first live minute is not the one closing at T + 1 min ends the warm-up (WarmupActor.on_bar). The second is as late as that
 # allows: a node may start 30 s before T (START_MARGIN_NS), and its contracts are followed some seconds later.
 AGAIN = ((-35 * SECOND_NS, "MID"), (-5 * SECOND_NS, "BID"), (10 * SECOND_NS, "ASK"), (30 * SECOND_NS, "MARK"))
+# rc7 asks for a connection's streams this far apart, for at most so many a connection, and hands on nothing of the connection
+# meanwhile: what came during its queue comes at its end, which takes no more than SETTLING_NS to be worked off (#7018).
+PACE_NS, CONNECTION = 300_000_000, 200
+SETTLING_NS = 2 * SECOND_NS
 STREAMS = 4_000  # rc7's market streams a process: 20 connections of 200; it only logs one above them
 # The process's Binance REST reads run on these few threads, never one per contract: a runner's --pids-limit would
 # cap its contracts (#4143: 518 contracts could not start a thread each); engine.rest_pace paces what they send.
@@ -326,6 +330,20 @@ class Warming(history.Warming):
                                          for period, _ in state["declared"])
         return LIMIT_NS if apart and (state["at"] + MINUTE_NS) % history.HOUR_NS else DEADLINE_NS
 
+    def _warming_complete(self) -> None:
+        """Not before the subscriptions made before T are through (WarmupActor.through): the minute that closed at T waits
+        behind them, and a source that had started would get it once more: an indicator registered with Nautilus counts
+        it again, and Paper fills an order of on_start from it (#7018). The warm-up's limit comes first."""
+        state = self._warming_state()
+        if state["done"]:
+            return
+        if history.ACTORS:
+            actor = cast("WarmupActor", history.ACTORS[0])
+            if time.time_ns() < min(actor.through(), state["at"] + self._warming_limit() - RETRY_NS):
+                actor.waiting.append(self)
+                return
+        super()._warming_complete()
+
     def _warming_late(self, _event=None, *, came: bool = False) -> None:
         """WARMUP_TIMEOUT at T + _warming_limit, or when the first live bar `came` before it (WarmupActor.on_bar)."""
         state = self._warming_state()
@@ -458,6 +476,8 @@ class WarmupActor(history.WarmupActor):
         self.holding: dict[str, list] = {}  # instrument ID: its longer klines subscribed before T (hold)
         self.closing: list[tuple[Any, int, Any]] = []  # (instrument ID, T, declared) whose klines closing at T wait for it (hold_closed)
         self.turns = Turns()
+        self.followed: int | None = None  # when the last minutes were subscribed before T
+        self.waiting: list[Warming] = []  # sources whose warm-up is over but for the subscriptions (through)
         self.at: int | None = None  # T, until every instance's warm-up is over at a live bar
         self.read: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()  # what follows each read that ended
 
@@ -481,6 +501,9 @@ class WarmupActor(history.WarmupActor):
                 self.read.get_nowait()()
         self.turns.advance()
         self.hold_closed()
+        waiting, self.waiting = self.waiting, []
+        for source in waiting:
+            source._warming_complete()
         if all(state["done"] for state in history.STATES.values()):
             self.clock.cancel_timer("runner-warmup-reads")
 
@@ -519,7 +542,14 @@ class WarmupActor(history.WarmupActor):
     def follow(self, source, instrument_id, at: int) -> None:
         if str(instrument_id) not in self.following:
             self.following[str(instrument_id)], self.at = (at, source), at
+            if (now := time.time_ns()) < at:
+                self.followed = now
             self.subscribe_bars(warmup.bar_type(instrument_id, "1-MINUTE"))
+
+    def through(self) -> int:
+        """When Binance has been asked for every stream subscribed with the minutes before T, and what came meanwhile is here."""
+        streams = 2 * len(self.following) + sum(map(len, self.holding.values()))  # each a minute and a mark price
+        return 0 if self.followed is None else self.followed + PACE_NS * min(CONNECTION, streams) + SETTLING_NS
 
     def hold(self, instrument_id, at: int, declared) -> None:
         """Subscribe the contract's mark price before T, so that its first bar finds one in Paper as in Live (#6705),

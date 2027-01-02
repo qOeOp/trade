@@ -864,6 +864,37 @@ class FetchTests(unittest.TestCase):
         self.assertEqual([str(call.args[0]) for call in subscribe.call_args_list],
                          [f"{iid}-{period}-LAST-EXTERNAL" for period in ("1-MINUTE", "5-MINUTE") for iid in iids])
 
+    def test_no_source_starts_before_the_subscriptions_made_before_t_are_through(self):
+        """#7018: else the minute that closed at T, which waits behind them, comes to a source that had it in its history."""
+        self.addCleanup(history.clear)
+        at, now = 1_767_225_600_000 * NS + 7 * 60_000 * NS, [0]
+        second = history.SECOND_NS
+        for name, contracts, followed, starts in (("few", 2, at - 43 * second, None), ("a full connection", 513, at - 43 * second, at + 19 * second),
+                                                  ("a late node", 513, at - 10 * second, at + 43 * second), ("after T", 513, at + 3 * second, None)):
+            with self.subTest(name), mock.patch.object(warmup_venue.time, "time_ns", lambda: now[0]):
+                history.clear()
+                actor, source = warmup_venue.WarmupActor(), warmup_venue.Warming()
+                history.ACTORS[:] = [actor]
+                warmup_venue.Warming._warming_setup(source, "R1-BTCUSDT", IID, at, (("1-MINUTE", 2),), 0, mock.Mock())
+                source._warming_state = lambda: history.STATES["R1-BTCUSDT"]  # type: ignore[method-assign]
+                now[0] = followed
+                with mock.patch.object(actor, "subscribe_bars"):
+                    for index in range(contracts):
+                        actor.follow(source, f"C{index}USDT-PERP.BINANCE", at)
+                now[0] = at + 15 * second
+                with mock.patch.object(history.Warming, "_warming_complete") as complete, \
+                        mock.patch.object(warmup_venue.WarmupActor, "clock", mock.Mock(**{"timestamp_ns.side_effect": lambda: now[0]})):
+                    source._warming_complete()
+                    self.assertEqual(complete.call_count, starts is None)
+                    if starts is not None:
+                        now[0] = starts - 1
+                        actor.follow_reads()
+                        complete.assert_not_called()
+                        now[0] = starts
+                        actor.follow_reads()
+                        actor.follow_reads()
+                        complete.assert_called_once()
+
     def test_every_stream_is_asked_for_again_each_time_by_a_command_rc7_has_not_had(self):
         """#7040: rc7's engine hands a command on once; its Binance client sends Binance only what is missing. Minutes asked for
         after T - 5 s may come after T + 1 min, which ends the warm-up (WARMUP_NOT_ADJACENT)."""
