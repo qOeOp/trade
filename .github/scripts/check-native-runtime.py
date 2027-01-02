@@ -194,9 +194,9 @@ def redis_restart_tests(root: Path) -> list[str]:
 
 
 def check_live_restarts(root: Path) -> None:
-    """Each test in its own process, 8 at once at least, as run-tests.py runs the other Live loopback tests: they wait on
-    the real clock. Engine code is the image's; the tests, and the host packages they read a journal with, are the
-    checkout's."""
+    """Each test in its own process, 12 at once at least (at 8 the job came within half a minute of its 30),
+    as run-tests.py runs the other Live loopback tests: they wait on the real clock. Engine code is the image's; the tests,
+    and the host packages they read a journal with, are the checkout's."""
     environment = {**os.environ, "PYTHONPATH": os.pathsep.join(("/opt/trade", str(root))), "PYTHONSAFEPATH": "1"}
 
     def python(*argv: str, timeout: int) -> subprocess.CompletedProcess:
@@ -217,7 +217,7 @@ def check_live_restarts(root: Path) -> None:
     names = redis_restart_tests(root)
     assert names, "no Live loopback test needs Redis"
     failed = []
-    with ThreadPoolExecutor(max(8, os.process_cpu_count() or 1)) as pool:
+    with ThreadPoolExecutor(max(12, os.process_cpu_count() or 1)) as pool:
         for name, done, seconds in pool.map(run, names):
             passed = done.returncode == 0 and "skipped=" not in done.stderr
             print(f"=== {name}: {'ok' if passed else 'FAILED'} in {seconds:.1f} s", flush=True)
