@@ -16,9 +16,12 @@ from pathlib import Path
 from engine import flow, history, klines, rest_pace, warmup, warmup_venue
 from engine.config import MINUTE_NS, Refusal
 from engine.history import HOUR_NS, SECOND_NS, requests, utc
-from engine.warmup_venue import POOL, RETRY_NS, SETTLE_NS, start_at
+from engine.warmup_venue import POOL, SETTLE_NS, start_at
 
 FUNDING_SPAN_NS = 8 * 3600 * SECOND_NS  # Binance's longest funding interval
+FUNDING_RETRY_NS = 5 * SECOND_NS  # between two reads of a settlement not published yet: each is a page or two of the 50 in 5 minutes
+# The funding pages a T leaves room for: reads every FUNDING_RETRY_NS from T + SETTLE_NS until PUBLISH_NS after it, two pages each.
+FUNDING_PAGES_AT_T = 20
 PUBLISH_NS = 60 * SECOND_NS  # a settlement is in the funding-rate history by then (2026-11-15 probe: 2 to 21 s)
 # The pre-read (preread): (REST origin, instrument ID, period) -> the kline rows of [first, last] open times that had
 # closed before it began.
@@ -37,9 +40,9 @@ class FundingPending(OSError):
 class FundingTable:
     """Every contract's funding settlements and intervals as one read gives them, per REST origin (and reader): a pool's
     warm-up reads Binance's funding-rate history a few pages at a time for all its contracts instead of once each
-    (engine.klines.all_settlements; fundingRate and fundingInfo share 500 requests in 5 minutes an IP). A window that
-    reaches past the one held, or a call while a settlement of its end may still be published, reads the tail again
-    from an hour before the newest held, at most every RETRY_NS: the contracts' reads of one T share it."""
+    (engine.klines.all_settlements, paced by engine.rest_pace). A window that
+    reaches past the one held, or a call while the settlement of its last whole hour may still be published, reads the tail
+    again from an hour before the newest held, at most every FUNDING_RETRY_NS: the contracts' reads of one T share it."""
 
     def __init__(self) -> None:
         self.lock = threading.Lock()
@@ -60,9 +63,13 @@ class FundingTable:
             if entry is None or start_ms < entry["start"]:
                 entry = self.held[key] = {"start": start_ms, "end": end_ms, "read_ns": now,
                                           "rows": klines.all_settlements(start_ms, end_ms, proxy_url, get, base)}
-            elif end_ms > entry["end"] or (entry["read_ns"] < end_ms * klines.NS_PER_MS + PUBLISH_NS
-                                           and now - entry["read_ns"] >= RETRY_NS):
+            elif symbol not in entry.get("own", (symbol,)):  # one read_own could not read
+                entry["rows"].update(klines.all_settlements(entry["start"], entry["end"], proxy_url, get, base, symbol))
+                entry["own"].add(symbol)
+            if end_ms > entry["end"] or (entry["read_ns"] < end_ms * klines.NS_PER_MS // HOUR_NS * HOUR_NS + PUBLISH_NS
+                                        and now - entry["read_ns"] >= FUNDING_RETRY_NS):
                 newest = max((stamp for rows in entry["rows"].values() for stamp in rows), default=entry["start"])
+                newest = max(newest, min(entry["end"], entry["read_ns"] // klines.NS_PER_MS) - FUNDING_SPAN_NS // klines.NS_PER_MS)  # none later is missing
                 end = max(end_ms, entry["end"])
                 tail = klines.all_settlements(max(entry["start"], newest - HOUR_NS // klines.NS_PER_MS), end,
                                               proxy_url, get, base)
@@ -71,6 +78,21 @@ class FundingTable:
                 entry.update(end=end, read_ns=now)
             return sorted((stamp, rate) for stamp, rate in entry["rows"].get(symbol, {}).items()
                           if start_ms <= stamp <= end_ms)
+
+    def read_own(self, symbols, start_ms: int, end_ms: int, proxy_url: str | None, get=klines.get_json,
+                 base: str | None = None) -> list:
+        """Hold the settlements of `symbols` alone in [start_ms, end_ms], each contract's from its own reads on POOL: the
+        cheaper way for few contracts or a long history (funding_waits). The failures, whose contracts `settled` reads again."""
+        now, rows, errors = time.time_ns(), dict[str, dict[int, str]](), []
+        asked = {name: POOL.submit(klines.all_settlements, start_ms, end_ms, proxy_url, get, base, name) for name in symbols}
+        for name, job in asked.items():
+            try:
+                rows[name] = job.result().get(name, {})
+            except Exception as error:
+                errors.append(error)
+        with self.lock:
+            self.held[(base or klines.REST_BASE, get)] = {"start": start_ms, "end": end_ms, "read_ns": now, "rows": rows, "own": set(rows)}
+        return errors
 
     def intervals(self, proxy_url: str | None, get=klines.get_json, base: str | None = None) -> dict[str, int]:
         """Every listed contract's funding interval (engine.klines.funding_intervals), read again only in a later
@@ -84,6 +106,13 @@ class FundingTable:
 
 
 TABLE = FundingTable()
+
+
+def funding_waits(contracts: int, count: int) -> tuple[int, int]:
+    """The 5-minute waits for Binance's limits that a pre-read of the last `count` settlements of `contracts` contracts takes:
+    (read for all contracts at once, two pages for each 8 hours; read for each, at 4 hours a settlement)."""
+    return ((2 * (count + 1) + FUNDING_PAGES_AT_T - 1) // rest_pace.FUNDING_PAGES_PER_5_MINUTES,
+            (contracts * -(-2 * (count + 1) // rest_pace.FUNDING_ROWS)) // rest_pace.FUNDING_PER_5_MINUTES)
 
 
 def _slot(ns: int) -> int:
@@ -271,8 +300,8 @@ def preread(instrument_ids, declared, funding: int, now_ns: int, proxy_url: str 
             get=klines.get_json, base: str | None = None, cut_ns: int | None = None) -> dict:
     """The warm-up's first part (docs/plans/paced-two-phase-warmup-20261203.zh.md), before its T is chosen: for a T
     as start_at would give it now, every contract's kline rows that had closed SETTLE_NS before now (Binance no longer
-    revises them), into PREREAD, and (`funding` declared) the funding table, read on POOL at
-    engine.rest_pace's pace. Hundreds of contracts then spread their reads over minutes; at T, fetch reads only what
+    revises them), into PREREAD, and (`funding` declared) the funding table, for all
+    contracts at once or for each, whichever waits less (funding_waits), read on POOL at engine.rest_pace's pace. Hundreds of contracts then spread their reads over minutes; at T, fetch reads only what
     is newer. A Paper recovery's rows since its checkpoint's `cut_ns` are among them (requests' `since`), of the
     buckets that end by the T expected or in the two minutes the reads and `start` may add. A read that fails leaves its part to fetch, which refuses as before: nothing here refuses."""
     at, cut, began = start_at(now_ns), (now_ns - SETTLE_NS) // MINUTE_NS * MINUTE_NS, time.monotonic()
@@ -284,7 +313,7 @@ def preread(instrument_ids, declared, funding: int, now_ns: int, proxy_url: str 
         rows = klines.rows(instrument_id, period, first_open, last_open, proxy_url, get, base)
         PREREAD[(origin, str(instrument_id), period)] = {"first": first_open, "last": last_open, "rows": rows}
 
-    jobs = []
+    jobs, own, reads = [], [], 0
     for instrument_id in instrument_ids:
         for period, (first, last) in spans(requests(at, declared, since)).items():
             first_open = warmup.bucket_start(first, period)
@@ -294,11 +323,16 @@ def preread(instrument_ids, declared, funding: int, now_ns: int, proxy_url: str 
                 jobs.append(POOL.submit(read, instrument_id, period, first_open, last_open))
     if instrument_ids and funding:
         start_ms = (at - (max(funding, 1) + 1) * FUNDING_SPAN_NS - HOUR_NS) // klines.NS_PER_MS
-        jobs.append(POOL.submit(TABLE.settled, "", start_ms, cut // klines.NS_PER_MS, proxy_url, get, base))
         jobs.append(POOL.submit(TABLE.intervals, proxy_url, get, base))
+        at_once, each = funding_waits(len(instrument_ids), funding)
+        if each < at_once:
+            symbols = [klines.symbol(one) for one in instrument_ids]
+            reads, own = len(symbols), TABLE.read_own(symbols, start_ms, cut // klines.NS_PER_MS, proxy_url, get, base)
+        else:
+            jobs.append(POOL.submit(TABLE.settled, "", start_ms, cut // klines.NS_PER_MS, proxy_url, get, base))
     concurrent.futures.wait(jobs)
-    failed = [job.exception() for job in jobs if job.exception() is not None]
-    return {"cut_ns": cut, "reads": len(jobs), "failed": len(failed), "seconds": round(time.monotonic() - began, 3),
+    failed = own + [job.exception() for job in jobs if job.exception() is not None]
+    return {"cut_ns": cut, "reads": len(jobs) + reads, "failed": len(failed), "seconds": round(time.monotonic() - began, 3),
             "errors": sorted({f"{type(error).__name__}: {error}"[:120] for error in failed})[:3]}
 
 
@@ -310,10 +344,11 @@ def preread_source(loaded, instrument_ids, proxy_url: str | None, base: str | No
 
 
 def start(instrument_ids, base: str | None = None, stopped=lambda: False) -> int:
-    """A Paper or Live start's T (engine.warmup_venue.start_at), chosen once the weight budget has room for the prime's
-    read of every contract. The reads before T can have spent it: 513 contracts' primes then waited until after T,
-    and two contracts subscribed too late for the first live minute (WARMUP_NOT_ADJACENT, 2026-12-24). Once
+    """A Paper or Live start's T (engine.warmup_venue.start_at), chosen once the request budgets have room for the prime's
+    read of every contract and for the funding pages read at T. The reads before T can have spent them: 513 contracts'
+    primes then waited until after T, and two contracts subscribed too late for the first live minute (WARMUP_NOT_ADJACENT, 2026-12-24). Once
     `stopped` it waits no longer."""
+    rest_pace.funding_room(base or klines.REST_BASE, FUNDING_PAGES_AT_T, stopped)
     rest_pace.room(base or klines.REST_BASE, len(instrument_ids), account=False, stopped=stopped)
     return start_at(time.time_ns())
 

@@ -206,7 +206,7 @@ class FundingTests(unittest.TestCase):
         at = hour + 60_000 * NS
         found = klines.settlements(IID, at, 1500, None, get)
         self.assertEqual([update.ts_event for update in found], [stamp * NS for stamp in times[901:2401]])
-        self.assertEqual(len(asked), 4)
+        self.assertEqual(len(asked), 16)  # 200 rows each (#7029)
         self.assertEqual(len(klines.settlements(IID, times[3] * NS, 10, None, get)), 4)
         with tempfile.TemporaryDirectory() as root:
             self.assertEqual(warmup_read.fetch(IID, at, (), (2, 3), Path(root), None, get, funding=9),
@@ -241,6 +241,41 @@ class FundingTests(unittest.TestCase):
         known, _ = warmup_read.settlements("BBBUSDT-PERP.BINANCE", later, 3, None, get)
         self.assertEqual([update.ts_event // NS for update in known], [base + 27 * hour, base + 28 * hour, base + 29 * hour])
         self.assertEqual(asked[1]["startTime"], str(base + 23 * hour))  # the tail, from an hour before the newest held
+
+    def test_few_contracts_read_a_long_funding_history_each_and_one_that_failed_is_read_again(self):
+        """#7029: a page for all contracts draws on a fifth of the budget, so 90 settlements of two contracts take two small reads."""
+        hour = 3_600_000
+        base = 1_759_276_800_000
+        held = {"AAAUSDT": [base + index * 8 * hour for index in range(100)],
+                "BBBUSDT": [base + index * 4 * hour for index in range(200)],
+                "CCCUSDT": [base + index * hour for index in range(801)]}
+        asked, failing = [], {"BBBUSDT"}
+
+        def get(url, proxy_url):
+            if url.endswith("/fapi/v1/fundingInfo"):
+                return [{"symbol": "AAAUSDT", "fundingIntervalHours": 8}, {"symbol": "BBBUSDT", "fundingIntervalHours": 4}]
+            query = dict(urllib.parse.parse_qsl(url.split("?")[1]))
+            asked.append((query.get("symbol"), int(query["limit"])))
+            if query.get("symbol") in failing:
+                raise OSError("unreachable")
+            return sorted(({"symbol": symbol, "fundingTime": at, "fundingRate": "0.0001"} for symbol, times in held.items()
+                           if query.get("symbol", symbol) == symbol for at in funding_page(url, times)),
+                          key=lambda row: row["fundingTime"])[:int(query["limit"])]
+        self.addCleanup(history.clear)
+        now = (base + 798 * hour + 30 * 60_000) * NS
+        names = ("AAAUSDT-PERP.BINANCE", "BBBUSDT-PERP.BINANCE")
+        summary = warmup_read.preread(names, (), 90, now, None, get)
+        self.assertEqual((summary["reads"], summary["failed"]), (3, 1))
+        self.assertEqual(sorted(asked), [("AAAUSDT", 200), ("BBBUSDT", 200)])
+        asked.clear(), failing.clear()
+        for name, symbol in zip(names, ("AAAUSDT", "BBBUSDT")):
+            known, _ = warmup_read.settlements(name, now + 2 * 60_000 * NS, 90, None, get)
+            self.assertEqual([update.ts_event // NS for update in known], [at for at in held[symbol] if at * NS <= now][-90:])
+        # B's own history now, then one read for all of what came since the pre-read: a T within no settlement's minute asks no more.
+        self.assertEqual(sorted(asked, key=str), [("BBBUSDT", 200), (None, 1000)])
+        with mock.patch.object(warmup_read.time, "time_ns", lambda: now + 30 * 60 * 10**9):
+            warmup_read.settlements(names[0], now + 2 * 60_000 * NS, 90, None, get)
+        self.assertEqual(len(asked), 2)
 
     def test_a_start_at_a_settlement_hour_waits_until_binance_publishes_it(self):
         hour = 3_600_000
@@ -530,10 +565,10 @@ IID = "AAAUSDT-PERP.BINANCE"
 
 
 def funding_page(url: str, times: list[int]) -> list[int]:
-    """A stand-in for fapi/v1/fundingRate over one contract's settlement `times` (ms): with a symbol, the last `limit` at
-    or before endTime; without one (every contract's), the first `limit` in [startTime, endTime]."""
+    """A stand-in for fapi/v1/fundingRate over one contract's settlement `times` (ms): without a
+    startTime, the last `limit` at or before endTime; with one, the first `limit` in [startTime, endTime]."""
     query = dict(urllib.parse.parse_qsl(url.split("?")[1], strict_parsing=True))
-    if "symbol" in query:
+    if "startTime" not in query:
         return [at for at in times if at <= int(query["endTime"])][-int(query["limit"]):]
     return [at for at in times if int(query["startTime"]) <= at <= int(query["endTime"])][:int(query["limit"])]
 

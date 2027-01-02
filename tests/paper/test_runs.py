@@ -863,9 +863,11 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
             return {"universe_rule": "fixed", "membership": members}
         days = {"1-MINUTE": 20_160}  # 50 contracts' 41 pages of weight 2: 3 minutes of the budget more
         self.assertEqual(preparation.input_start_within(50, days), preparation.INPUT_START_WITHIN_NS + 3 * minute)
-        short = {"1-HOUR": 48, "4-HOUR": 48, "1-DAY": 48, "FUNDING": 30}  # 500 contracts' three pages of weight 1
+        short = {"1-HOUR": 48, "4-HOUR": 48, "1-DAY": 48, "FUNDING": 14}  # 500 contracts' three pages of weight 1
         self.assertEqual(preparation.input_start_within(500, short), preparation.INPUT_START_WITHIN_NS + minute)
-        self.assertEqual(preparation.input_start_within(1, {"FUNDING": 150}), preparation.INPUT_START_WITHIN_NS + 5 * minute)
+        for contracts, count, waited in ((500, 15, 5), (1, 150, 0), (249, 90, 0), (250, 90, 5), (500, 90, 10)):  # the last three read for each (#7029)
+            self.assertEqual(preparation.input_start_within(contracts, {"FUNDING": count}),
+                             preparation.INPUT_START_WITHIN_NS + waited * minute, (contracts, count))
         for (before, checking, warmup, refuses), (universe, code) in itertools.product(
                 ((6, 0, {}, False), (6, 0, days, True), (6, 4, {}, True), (12, 4, days, False)),
                 (({"universe_rule": "fixed", "membership": members}, "PAPER_NOT_IN_UNIVERSE"),
