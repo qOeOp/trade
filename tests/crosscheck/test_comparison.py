@@ -727,9 +727,15 @@ class Attribution(unittest.TestCase):
         for fee in ("0.10 USDT", "0.11 USDT"):
             paid = [event | ({"commission": fee} if event["type"] == "OrderFilled" else {}) for event in closed]
             self.assertEqual(compared(paid, trade("r", 5, "100.0", "95.0", hit=False))["groups"][0]["cause"], "window_end")
-        # A moved stop that one side alone had refused is told.
-        refused = [*trade("p", 5, "100.4", "95.4", hit=False), {"type": "OrderRejected", "client_order_id": "p-S", "instrument_id": BTC, "ts_event": close_of(5)}]
-        self.assertEqual(compared(refused, trade("r", 5, "100.0", "95.0", hit=False), terms={"BTCUSDT": {"price_increment": "0.01"}})["groups"][0]["stage"], "decision")
+        # One that lies in that minute as a whole keeps the window's end as its cause.
+        closed = [*trade("p", 39, "100.4", "95.0", hit=False), order("p-X", "EXIT", "SELL", close_of(39), price="99.0")]
+        self.assertEqual(compared(closed, trade("r", 39, "100.0", "95.0", hit=False))["groups"][0]["cause"], "window_end")
+        # An exit that one side alone had refused is told, beside a stop that moved as well.
+        run, replay = trade("p", 5, "100.4", "95.4", hit=False), trade("r", 5, "100.0", "95.0", hit=False)
+        targets = [order(name + "-T", "TAKE_PROFIT", "SELL", close_of(5), price="110.0") for name in ("p", "r")]
+        for name, mine, theirs in (("S", run, replay), ("T", [*run, targets[0]], [*replay, targets[1]])):
+            refused = [*mine, {"type": "OrderRejected", "client_order_id": "p-" + name, "instrument_id": BTC, "ts_event": close_of(5)}]
+            self.assertEqual(compared(refused, theirs, terms={"BTCUSDT": {"price_increment": "0.01"}})["groups"][0]["stage"], "decision")
 
     def test_what_follows_a_fill_at_another_price_by_its_part_its_trail_or_its_funding(self):
         """#6944: after it, an entry filled in part takes its exits with it, a trail its offset, unbooked funding a size; nothing else."""
