@@ -136,8 +136,8 @@ def main(argv: list[str]) -> int:
     if args.compare_seconds is not None:
         applied.append(mock.patch("engine.live_connection.PERIODIC_SECONDS", args.compare_seconds))
     if args.renew_after is not None:
-        applied += [mock.patch("engine.live_connection.RENEW_AFTER_SECONDS", args.renew_after),
-                    mock.patch("engine.live_connection.RENEW_HOLDING_MINUTES", range(60))]
+        applied += [mock.patch("engine.live_renewal.RENEW_AFTER_SECONDS", args.renew_after),
+                    mock.patch("engine.live_renewal.RENEW_HOLDING_MINUTES", range(60))]
     for patch in applied:
         patch.start()
     execute = live.execute

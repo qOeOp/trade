@@ -25,7 +25,7 @@ former ID, is judged unknown when the next read shows it again. No data is patch
 warm-up (design §3.3, §3.4) rebuilds the source's input. The same comparison runs every PERIODIC_SECONDS while entries are
 open, so a feed that looks connected but is dead is found too. While the account is flat, a connection near Binance's
 24 h cut is renewed natively between seconds 20 and 40 of a minute, away from the bar boundary; while the run holds, only
-one that carries market data, in the middle of an hour and while nothing but resting exits is open (renew).
+one that carries market data, in the middle of an hour and while nothing but resting exits is open (engine.live_renewal).
 """
 from __future__ import annotations
 
@@ -37,17 +37,16 @@ import time
 from typing import Any
 
 from nautilus_trader.adapters.binance import decode_binance_futures_client_order_id
-from nautilus_trader.model import ClientId, OrderStatus, PositionSide, TimeInForce
+from nautilus_trader.model import OrderStatus, PositionSide, TimeInForce
 from nautilus_trader.common import SocketState
 from nautilus_trader.trading import Strategy
 
-from engine import delisting, live_observation, live_refused, live_settlement, protection
+from engine import delisting, live_observation, live_refused, live_renewal, live_settlement, protection
 from engine.live_errors import LiveRefusal as Refusal
 from engine.config import symbol_of
 from engine.live_records import contract as contract_id, journal, keep, owned, pending_orders, strategy_ids
 from engine.live_venue import require_account_mode, require_clock, require_flat, require_own_symbol, venue_legs
 from engine.order_rules import GTD_MINIMUM_NS, native_cache, unclosed
-from engine.realtime import RENEW_AFTER_SECONDS, RENEW_SECONDS
 
 COMPARE_SPACING_SECONDS = 31  # while reads are answered, a native check of positions (20 s) and of open orders (18 s) falls between
 COMPARE_RETRY_SECONDS = 10
@@ -60,10 +59,6 @@ RECOVERABLE = frozenset({"disconnected", "unverified", LATE})
 # Reasons a check cannot clear for which an entry is denied natively and the run goes on (the user, 2026-11-13): a
 # missing bar, and the contract not TRADING at Binance, which reopens once it trades again and a check passes.
 DENIABLE = frozenset({"bars_missing", "contract_status"})
-# When a held run renews: entries stay closed for about 80 s after it, and a slow reconnect has until the minute's close.
-RENEW_HOLDING_MINUTES, RENEW_HOLDING_SECONDS = range(10, 50), range(20, 26)
-MARKET_ENDPOINT = "binance-futures-market-streams"  # Nautilus's name of the klines' and marks' connections, "-1" and on after the first
-RESTING = frozenset({OrderStatus.ACCEPTED, OrderStatus.TRIGGERED, OrderStatus.PARTIALLY_FILLED})
 CONTRACT_SECONDS = 60  # while the contract is not TRADING, its status is read this often
 PHANTOM_READS = 10  # flat reads that end a phantom however many failed between them
 ORPHAN_NS = 600 * 10**9  # flat after a missing bar, reduce-only orders still at Binance this long: a notice
@@ -556,7 +551,7 @@ def tick(session, observer, now: float) -> None:
         state.last_compare = now
         state.observation = live_observation.observe_account(session, "compare")
     elif not state.closed:
-        renew(session, observer, now)
+        live_renewal.renew(session, observer, now)
 
 
 def halt(session, symbol: str, status: str | None) -> None:
@@ -758,29 +753,6 @@ def orphans(session, cache, read_ns: int) -> None:
         state.notified.add("orphans")
         session.event("orphan_orders", strict=False, orders=sorted(str(order.client_order_id) for order in left),
                       seconds=(read_ns - state.orphans_since) // 10**9)
-
-
-def renew(session, observer, now: float) -> None:
-    """Renew a connection natively before Binance cuts it at 24 h, at a second nobody chooses: cut at a minute's close, one
-    loses klines, and the run takes no entry until it is flat. While the run holds, that is done to its market data alone, with no
-    entry open or on its way, no exit in flight, no comparison that just disagreed. Its exits stay at
-    Binance, and the user stream hears them. Entries are closed until the checks after it agree, and the next connection waits for that."""
-    state = session.connection
-    old = [key for key, since in state.connected.items() if now - since >= RENEW_AFTER_SECONDS]
-    moment = time.gmtime()
-    if not old or session.pending_entries or moment.tm_sec not in RENEW_SECONDS:
-        return
-    cache = observer.cache
-    positions, orders = cache.positions_open(), pending_orders(cache)
-    if positions or orders:
-        old = [key for key in old if key.split(" ", 1)[1].startswith(MARKET_ENDPOINT)]
-        if not positions or not old or moment.tm_min not in RENEW_HOLDING_MINUTES or moment.tm_sec not in RENEW_HOLDING_SECONDS \
-                or state.suspect or not all(order.is_reduce_only and order.status in RESTING for order in orders):
-            return
-    client, endpoint = old[0].split(" ", 1)
-    state.connected[old[0]] = now  # one attempt per day; the socket events that follow drive the check
-    session.event("connection_renewed", strict=False, socket=old[0])
-    observer.reconnect_socket(ClientId(client), endpoint)
 
 
 def next_entry(session) -> None:

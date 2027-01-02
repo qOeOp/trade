@@ -13,7 +13,7 @@ from unittest import mock
 from nautilus_trader.common import SocketState
 from nautilus_trader.model import BarType, InstrumentId, OrderSide, OrderStatus, OrderType, PositionSide, Quantity, TimeInForce
 
-from engine import live, live_bars, live_commands as commands, live_connection, live_held, live_observation, live_session, live_settlement, live_source
+from engine import live, live_bars, live_commands as commands, live_connection, live_held, live_observation, live_renewal, live_session, live_settlement, live_source
 from engine.live_errors import LiveRefusal
 from engine.membership import Membership
 from engine.live_records import strategy_ids
@@ -1668,33 +1668,33 @@ class GateTests(unittest.TestCase):
         observer.cache = Cache()
         self.socket(SocketState.CONNECTED, "user")
         start = self.session.connection.connected["BINANCE user"]
-        old = start + live_connection.RENEW_AFTER_SECONDS
-        with mock.patch.object(live_connection.time, "gmtime", return_value=SimpleNamespace(tm_min=30, tm_sec=5)):
-            live_connection.renew(self.session, observer, old)
+        old = start + live_renewal.RENEW_AFTER_SECONDS
+        with mock.patch.object(live_renewal.time, "gmtime", return_value=SimpleNamespace(tm_min=30, tm_sec=5)):
+            live_renewal.renew(self.session, observer, old)
         observer.reconnect_socket.assert_not_called()
         observer.cache = Cache(orders=[order("1")])
-        with mock.patch.object(live_connection.time, "gmtime", return_value=SimpleNamespace(tm_min=0, tm_sec=30)):
-            live_connection.renew(self.session, observer, old)
+        with mock.patch.object(live_renewal.time, "gmtime", return_value=SimpleNamespace(tm_min=0, tm_sec=30)):
+            live_renewal.renew(self.session, observer, old)
             observer.reconnect_socket.assert_not_called()
             observer.cache = Cache()
-            live_connection.renew(self.session, observer, old)
-            live_connection.renew(self.session, observer, old + 1)  # one attempt
+            live_renewal.renew(self.session, observer, old)
+            live_renewal.renew(self.session, observer, old + 1)  # one attempt
         observer.reconnect_socket.assert_called_once()
         self.assertEqual(observer.reconnect_socket.call_args.args[1], "user")
 
     def test_a_held_run_renews_old_market_data_alone_mid_hour_while_only_exits_rest(self):
-        market = live_connection.MARKET_ENDPOINT
+        market = live_renewal.MARKET_ENDPOINT
         for endpoint in ("user", market, market + "-1"):
             self.socket(SocketState.CONNECTED, endpoint)
-        old = max(self.session.connection.connected.values()) + live_connection.RENEW_AFTER_SECONDS
+        old = max(self.session.connection.connected.values()) + live_renewal.RENEW_AFTER_SECONDS
 
         def exit_order(status=OrderStatus.ACCEPTED, reduce_only=True):
             return SimpleNamespace(**dict(vars(order("1", status)), is_reduce_only=reduce_only))
 
         def renewed(orders, minute=10, second=20, positions=("position",)):
             observer = mock.Mock(cache=Cache(positions, orders))
-            with mock.patch.object(live_connection.time, "gmtime", return_value=SimpleNamespace(tm_min=minute, tm_sec=second)):
-                live_connection.renew(self.session, observer, old)
+            with mock.patch.object(live_renewal.time, "gmtime", return_value=SimpleNamespace(tm_min=minute, tm_sec=second)):
+                live_renewal.renew(self.session, observer, old)
             return [call.args[1] for call in observer.reconnect_socket.call_args_list]
 
         for status in (OrderStatus.SUBMITTED, OrderStatus.PENDING_CANCEL, OrderStatus.PENDING_UPDATE, OrderStatus.INITIALIZED):
