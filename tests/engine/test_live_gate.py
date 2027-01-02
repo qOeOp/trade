@@ -1383,6 +1383,7 @@ class GateTests(unittest.TestCase):
         state, observer = self.session.connection, SimpleNamespace(cache=Cache())
         self.session.sources, self.session.cancel_entries = {SYMBOL: mock.Mock()}, mock.Mock()
         found = {"foreign": {"ETHUSDT": ["order"]}}
+        state.suspect = True
         with mock.patch.object(live_connection.Strategy, "cancel_all_orders") as cancel_all, \
                 mock.patch.object(live_connection, "compare", return_value=found):
             live_connection.judge(self.session, Cache(), dict(self.snapshot))
@@ -1398,6 +1399,7 @@ class GateTests(unittest.TestCase):
             with mock.patch.object(live_connection, "compare", return_value=found | positions):
                 live_connection.judge(self.session, Cache(), dict(self.snapshot))
             self.assertIs(live_connection.deniable(self.session), deniable)
+        self.assertFalse(state.suspect)  # a brief difference just before keeps the reads a minute apart
         # An order of the run that it holds as ended is read again at once, as without what is foreign.
         with mock.patch.object(live_connection, "compare", return_value=found | {"stale_orders": {SYMBOL: [["9"]]}}):
             live_connection.judge(self.session, Cache(), dict(self.snapshot))
@@ -1410,11 +1412,14 @@ class GateTests(unittest.TestCase):
         # Gone while something else still differs, or its absence was not read: no more notices, and the other reasons stay.
         state.closed["bars_missing"] = 0.0
         for rest, left in (({"observation": ["LIVE_OBSERVATION_STALE"]}, {"bars_missing", "foreign"}),
-                           ({"native_only": {SYMBOL: ["7"]}}, {"bars_missing", "unverified"})):
+                           ({"native_only": {SYMBOL: ["7"]}}, {"bars_missing"})):
             with mock.patch.object(live_connection, "compare", return_value=rest):
                 live_connection.judge(self.session, Cache(), dict(self.snapshot))
             self.assertEqual((set(state.closed), [row["event"] for row in self.events()].count("foreign_gone")), (left, "foreign" not in left))
-        del state.closed["bars_missing"]
+        state.closed = {"foreign": 0.0}
+        with mock.patch.object(live_connection, "compare", return_value={"native_only": {SYMBOL: ["7"]}}):
+            live_connection.judge(self.session, Cache(), dict(self.snapshot))
+        self.assertEqual((set(state.closed), self.events()[-2]["reasons"]), ({"unverified"}, ["unverified"]))
         self.agree_twice(Cache())
         self.assertEqual(state.closed, {})
 

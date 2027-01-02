@@ -61,7 +61,7 @@ function entriesOf(run: LiveRunDto): LiveRun["entries"] {
     if (moment.kind === "restart" && PROCESS_ENDS.has(moment.event)) { warmed = false; held = moment.event === "resuming" && moment.held === true; finishing = moment.event === "finishing"; closed.clear(); }
     else if (moment.kind === "restart" && moment.event === "warmup") { warmed = true; held = false; }
     else if (["entries_closed", "connection_lost", "entries_checking"].includes(moment.event)) moment.reasons.forEach((reason) => closed.add(reason));
-    else if (moment.event === "foreign_gone") closed.delete("foreign");
+    else if (moment.event === "foreign_gone") { closed.clear(); moment.reasons.forEach((reason) => closed.add(reason)); }
     else if (moment.event === "entries_opened") closed.clear();
   }
   if (finishing) return { open: false, text: "Closed · finishing its stop" };

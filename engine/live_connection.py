@@ -640,8 +640,9 @@ def judge(session, cache, snapshot: dict) -> None:
         state.unequal = state.unequal + 1 if "positions" in found else 0
         if "foreign" in state.closed and not {"foreign", "observation"} & found.keys():  # gone: entries stay closed until two reads agree on the rest too
             del state.closed["foreign"]
-            state.closed.setdefault("unverified", time.monotonic())
-            session.event("foreign_gone", strict=False)
+            if not state.closed:
+                state.closed["unverified"] = time.monotonic()
+            session.event("foreign_gone", strict=False, reasons=sorted(state.closed))
         session.matching = frozenset(str(row["orderId"]) for row in snapshot["orders"] if "orderId" in row)
     settle_stale(state, found)
     missing_orders(session, cache, found)
@@ -700,6 +701,7 @@ def judge(session, cache, snapshot: dict) -> None:
         close_entries(session, "account_mode")
     if "foreign" in found:
         close_entries(session, "foreign", symbol=sorted(found["foreign"])[0], foreign=found["foreign"])
+        state.suspect, state.disputes = False, []  # no read agrees while it is there: back to one a minute
     if entries_open(session):
         # An order or fill in flight disagrees for a moment: a second disagreeing read, soon after, closes entries,
         # whatever each found on the contract (one fault can show as an order in flight, then as a position). Two reads

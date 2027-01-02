@@ -296,9 +296,9 @@ class LiveViewTests(LiveViewFixture):
     def test_what_was_foreign_is_shown_gone_while_entries_stay_closed(self):
         self.native("entries_closed", reason="bars_missing")
         self.native("entries_closed", reason="foreign", symbol="ETHUSDT")
-        self.native("foreign_gone")
+        self.native("foreign_gone", reasons=["bars_missing"])
         self.assertEqual([(row["event"], row["reasons"]) for row in self.gate()["gate"]],
-                         [("entries_closed", ["bars_missing"]), ("entries_closed", ["foreign"]), ("foreign_gone", [])])
+                         [("entries_closed", ["bars_missing"]), ("entries_closed", ["foreign"]), ("foreign_gone", ["bars_missing"])])
 
     def test_a_check_binance_does_not_answer_is_told_and_its_end(self):
         """#6912"""
