@@ -28,14 +28,13 @@ from deploy.release_host import RELEASE_MEMORY_MIB
 from deploy.services import FOLLOW_RETRY_SECONDS
 from deploy.source import GitSource
 from deploy.paper_host import CONTROLLER_PROBE, PAPER, PaperHost
-from deploy import web_host
-from deploy.web_host import PROBE
+from deploy.exec_host import PROBE, ExecHost
 from deploy.paper_host import route_config as paper_route
 from deploy.paper_release import PaperRelease, mark_failed
 from deploy.release_host import (DEFINITION, DOCKER_API, DOCKER_API_REF, KEPT_RELEASES, LEDGER, MARKET_IMPORT,
                                  WEB, Config, DockerHost, Registry, moment, route_config, route_name)
 from deploy.refusals import DockerFailure, HostCondition, ReaderFailure, ReleaseRefusal
-from tests.deploy._fakes import A, B, C, D, TARGET, Answers, Crash, IdleLive, WebHost, paper_release
+from tests.deploy._fakes import A, B, C, D, TARGET, Answers, Crash, IdleLive, ExecHost as ExecStandIn, paper_release
 
 IMAGES = {**TARGET, "service": "ghcr.io/qoeop/trade-service@sha256:" + "1" * 64,
           "runtime": "ghcr.io/qoeop/trade-runtime@sha256:" + "2" * 64}
@@ -48,132 +47,133 @@ class ReleaseTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.host = WebHost(Path(temporary.name))
+        self.host = ExecStandIn(Path(temporary.name))
         self.github = Mock()
-        self.release = Release(self.host, self.github, live=IdleLive(self.host), paper=paper_release(self.host))
+        self.live = IdleLive(self.host)
+        self.release = Release(self.host, self.github, live=self.live, paper=paper_release(self.host))
 
-    def test_success_replaces_the_web_in_place_and_commits_disk_route(self):
+    def protected_changes(self, name):
+        self.host.protected_identity = {"paper-worker": {"id": "another", "started": "original"}}
+
+    def test_success_warms_the_candidate_beside_the_previous_control_then_commits(self):
         before = self.host.protected()
         self.release.apply(TARGET)
-        self.assertEqual((self.host.disk, self.host.live), (WEB + B, WEB + B))
+        self.assertEqual(self.host.disk, WEB + B)
         self.assertFalse(self.release.transaction.exists())
-        self.assertFalse(self.host.containers[WEB + A])
-        self.assertLess(self.host.calls.index(("stop", WEB + A)), self.host.calls.index(("start", WEB + B)),
-                        "in place (ceremony audit D1): the previous Web stops before the candidate starts")
+        self.assertEqual(self.host.containers, {LIVE + A: False, LIVE + B: True})
+        self.assertEqual(self.host.calls, [("start", WEB + B), ("commit", WEB + B), ("stop", WEB + A),
+                                           ("exec", WEB + B, True)], "some control runs at every moment: a stop needs one")
         self.assertEqual(self.host.protected(), before)
-        self.assertTrue(all(name.startswith(WEB) for _, name in self.host.calls))
 
-    def test_failure_before_commit_restores_the_previous_web_and_blocks_retry(self):
+    def test_the_hosts_old_web_is_neither_read_nor_touched(self):
+        """A host of 0.10.0 keeps its Web until the operator removes it (deploy/remote/README.md)."""
+        self.host.containers[WEB + A] = True
+        self.release.apply(TARGET)
+        self.assertTrue(self.host.containers[WEB + A])
+
+    def test_failure_before_commit_keeps_the_previous_release_and_blocks_retry(self):
         for failure in ("warm", "protected"):
             with self.subTest(failure=failure):
                 self.setUp()
-                self.host.fail = failure
+                if failure == "warm":
+                    self.live.fail = "warm"
+                else:
+                    self.host.on_warm = self.protected_changes
                 with self.assertRaises(RuntimeError):
                     self.release.apply(TARGET)
-                self.assertEqual((self.host.disk, self.host.live), (WEB + A, WEB + A))
-                self.assertEqual((self.host.containers[WEB + A], self.host.containers[WEB + B]), (True, False))
+                self.assertEqual(self.host.disk, WEB + A)
+                self.assertEqual(self.host.containers, {LIVE + A: True, LIVE + B: False})
                 self.assertTrue((self.release.failed / B).exists())
                 self.assertFalse(self.release.transaction.exists())
                 with self.assertRaisesRegex(RuntimeError, "blocked"):
                     self.release.apply(TARGET)
 
     def test_crash_before_commit_keeps_journal_and_restart_rolls_back(self):
-        self.host.fail = "crash"
+        self.live.fail = "crash"
         with self.assertRaises(Crash):
             self.release.apply(TARGET)
         journal = json.loads(self.release.transaction.read_text())
         self.assertEqual(journal, {"candidate": WEB + B, "previous": WEB + A})
-        self.assertEqual((self.host.disk, self.host.live), (WEB + A, WEB + B))
-        self.host.fail = None
-        Release(self.host, self.github, live=self.release.live, paper=self.release.paper()).recover()
-        self.assertEqual((self.host.disk, self.host.live), (WEB + A, WEB + A))
-        self.assertTrue(self.host.containers[WEB + A])
+        self.assertEqual(self.host.disk, WEB + A)
+        self.live.fail = None
+        Release(self.host, self.github, live=self.live, paper=self.release.paper()).recover()
+        self.assertEqual(self.host.disk, WEB + A)
+        self.assertEqual(self.host.containers, {LIVE + A: True, LIVE + B: False})
         self.assertFalse(self.release.transaction.exists())
         self.assertTrue((self.release.failed / B).exists())
 
-    def test_rollback_starts_the_previous_web_before_the_route_returns_to_it(self):
+    def test_a_journal_whose_release_was_committed_rolls_forward(self):
         self.release.journal(WEB + B, WEB + A)
-        self.host.containers.update({WEB + A: False, WEB + B: True})
-        self.host.live = WEB + B
-        self.release.recover()
-        self.assertEqual(self.host.containers, {WEB + A: True, WEB + B: False})
-        self.assertLess(self.host.calls.index(("start", WEB + A)), self.host.calls.index(("route", WEB + A)))
-        self.assertEqual((self.host.disk, self.host.live), (WEB + A, WEB + A))
-
-    def test_a_journal_whose_web_route_was_committed_rolls_forward(self):
-        self.release.journal(WEB + B, WEB + A)
-        self.host.containers.update({WEB + A: False, WEB + B: False})  # the host restarted after the commit
-        self.host.disk = self.host.live = WEB + B
+        self.host.containers[LIVE + B] = True
+        self.host.disk = WEB + B
         self.release.paper().host.running[PAPER + B] = True  # warmed before the commit
         self.release.recover()
-        self.assertEqual((self.host.disk, self.host.live), (WEB + B, WEB + B))
-        self.assertTrue(self.host.containers[WEB + B])
+        self.assertEqual(self.host.disk, WEB + B)
+        self.assertEqual(self.host.containers, {LIVE + A: False, LIVE + B: True})
         self.assertFalse(self.release.transaction.exists())
         self.assertFalse(self.release.failed.exists())
 
-    def test_recovery_keeps_the_journal_when_the_previous_web_is_not_the_recorded_one(self):
+    def test_recovery_keeps_the_journal_when_the_previous_control_is_not_the_recorded_one(self):
         self.release.journal(WEB + B, WEB + A)
-        self.host.containers[WEB + B] = True
-        self.host.live = WEB + B
+        self.host.containers[LIVE + B] = True
         calls = len(self.host.calls)
-        with patch.object(self.host, "checked", side_effect=RuntimeError("checked")), \
+        with patch.object(self.live, "checked", side_effect=RuntimeError("checked")), \
                 self.assertRaisesRegex(RuntimeError, "checked"):
             self.release.recover()
         self.assertTrue(self.release.transaction.exists())
-        self.assertEqual(self.host.calls[calls:], [], "nothing is touched before the previous Web is checked")
+        self.assertEqual(self.host.calls[calls:], [], "nothing is touched before the previous control is checked")
 
     def test_a_failed_rollback_preserves_the_journal_for_the_next_recovery(self):
         self.release.journal(WEB + B, WEB + A)
-        self.host.containers[WEB + B] = True
-        self.host.live = WEB + B
-        self.host.rollback_fails = True
-        with self.assertRaisesRegex(RuntimeError, "router unavailable"):
+        self.host.containers[LIVE + B] = True
+        self.live.fail = "restore"
+        with self.assertRaisesRegex(RuntimeError, "previous control unavailable"):
             self.release.recover()
         self.assertTrue(self.release.transaction.exists())
-        self.host.rollback_fails = False
+        self.assertTrue(self.host.containers[LIVE + B], "a control still runs: a stop needs one")
+        self.live.fail = None
         self.release.recover()
-        self.assertEqual((self.host.disk, self.host.live), (WEB + A, WEB + A))
+        self.assertEqual(self.host.disk, WEB + A)
         self.assertFalse(self.release.transaction.exists())
 
     def test_withdrawal_before_commit_rolls_back(self):
         self.github.ensure.side_effect = [None, RuntimeError("eligibility withdrawn")]  # after the journal
         with self.assertRaisesRegex(RuntimeError, "withdrawn"):
             self.release.apply(TARGET)
-        self.assertEqual((self.host.disk, self.host.live), (WEB + A, WEB + A))
-        self.assertTrue(self.host.containers[WEB + A])
+        self.assertEqual(self.host.disk, WEB + A)
+        self.assertTrue(self.host.containers[LIVE + A])
         self.assertTrue((self.release.failed / B).exists())
 
 
 class JointReleaseTests(unittest.TestCase):
-    """A version moves Web and the Paper controller together or neither (doctor 20261114-19): 0.x keeps no
-    compatibility between versions, so Web N never settles beside a Paper controller N-1. One journal covers both
+    """A version moves its Live and Paper controllers together or neither (doctor 20261114-19): 0.x keeps no
+    compatibility between versions, so Live control N never settles beside a Paper controller N-1. One journal covers both
     (ceremony audit D3)."""
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.host = WebHost(Path(temporary.name))
+        self.host = ExecStandIn(Path(temporary.name))
         self.github = Mock()
         self.release = Release(self.host, self.github, live=IdleLive(self.host), paper=paper_release(self.host))
         self.paper = self.release.paper()
         self.controller = self.paper.host
 
     def settled(self, version):
-        self.assertEqual((self.host.disk, self.host.live), (WEB + version, WEB + version))
+        self.assertEqual(self.host.disk, WEB + version)
         self.assertEqual((self.controller.disk, self.controller.live), (paper_route(PAPER + version),) * 2)
         self.assertTrue(self.controller.running[PAPER + version])
         self.assertFalse(self.release.transaction.exists())
         self.assertFalse((self.host.state / "paper-transaction.json").exists())
 
-    def test_success_switches_the_paper_api_once_after_the_web_commit(self):
+    def test_success_switches_the_paper_api_once_after_the_commit(self):
         self.release.apply(TARGET)
         self.settled(B)
         self.assertFalse(self.controller.running[PAPER + A])
         self.assertEqual([call for call in self.controller.calls if call[0] == "switch"], [("switch", PAPER + B, None)])
-        self.assertIn(("warm", WEB + B, False), self.host.readings, "the candidate Web does not read Paper N-1")
-        self.assertEqual(self.host.readings[-1], ("exec", WEB + B, True), "it reads Paper N once committed")
+        self.assertEqual(self.host.calls[-1], ("exec", WEB + B, True), "read once as the workstation reads it")
 
-    def test_a_committed_release_whose_routed_read_fails_stays_and_says_so(self):
+    def test_a_committed_release_whose_read_fails_stays_and_says_so(self):
         errors = io.StringIO()
         with patch.object(self.host, "exec_health", side_effect=RuntimeError("Paper unreachable")), \
                 redirect_stderr(errors):
@@ -200,35 +200,35 @@ class JointReleaseTests(unittest.TestCase):
                             self.release.apply(TARGET)
                     else:
                         self.release.apply(TARGET)
-                        self.assertEqual(self.host.readings[-1], ("exec", WEB + B, True), "it goes on as after a commit")
+                        self.assertEqual(self.host.calls[-1], ("exec", WEB + B, True), "it goes on as after a commit")
                 self.settled(B)
                 self.assertEqual((self.release.failed.exists(), self.release.waits), (False, {}))
 
-    def test_a_paper_failure_rolls_the_web_back_and_marks_the_version_failed(self):
+    def test_a_paper_failure_rolls_the_release_back_and_marks_the_version_failed(self):
         self.controller.failure = "warm"
         with self.assertRaisesRegex(RuntimeError, "never became ready"):
             self.release.apply(TARGET)
         self.settled(A)
         self.assertFalse(self.controller.running[PAPER + B])
-        self.assertFalse(self.host.containers.get(WEB + B))
+        self.assertFalse(self.host.containers.get(LIVE + B))
         self.assertTrue((self.release.failed / B).exists())
         self.assertFalse((self.host.state / "paper-failed").exists(), "one marker per version")
         mark_failed(self.release.failed, C)  # a later version fails beside it
         self.assertTrue((self.release.failed / B).exists() and (self.release.failed / C).exists())
 
-    def test_a_web_failure_before_the_commit_stops_the_unrouted_paper_candidate(self):
-        for failure in ("warm", "protected"):
-            with self.subTest(failure=failure):
+    def test_a_live_failure_before_the_commit_stops_the_unrouted_paper_candidate(self):
+        for step in ("warm", "health"):  # before and after the Paper candidate started
+            with self.subTest(step=step):
                 self.setUp()
-                self.host.fail = failure
-                with self.assertRaises(RuntimeError):
+                with patch.object(self.release.live, step, side_effect=RuntimeError("bad candidate")), \
+                        self.assertRaises(RuntimeError), patch.object(self.release.live, "restore"):
                     self.release.apply(TARGET)
                 self.settled(A)
-                self.assertFalse(self.controller.running[PAPER + B])
+                self.assertFalse(self.controller.running.get(PAPER + B))
                 self.assertNotIn("switch", [call[0] for call in self.controller.calls])
                 self.assertTrue((self.release.failed / B).exists())
 
-    def test_a_crash_after_the_web_commit_rolls_the_paper_controller_forward(self):
+    def test_a_crash_after_the_commit_rolls_the_paper_controller_forward(self):
         for step in ("switch", "clear"):
             with self.subTest(step=step):
                 self.setUp()
@@ -249,7 +249,7 @@ class JointReleaseTests(unittest.TestCase):
         self.settled(B)
 
     def test_a_rollback_after_a_return_by_hand_routes_the_previous_paper_controller_back(self):
-        """deploy/remote/README.md: the operator journals {B, A} and points the Web's disk route at A."""
+        """deploy/remote/README.md: the operator journals {B, A} and names A in the commit record."""
         self.release.apply(TARGET)
         self.settled(B)
         self.release.journal(WEB + B, WEB + A)
@@ -261,28 +261,18 @@ class JointReleaseTests(unittest.TestCase):
 
     def test_a_rollback_never_reads_a_paper_controller_that_cannot_stay_up(self):
         """qOeOp/trade#4575: the previous Paper controller is OOM-killed in a loop by its own image. The rollback
-        reads neither it nor the Web, the version is marked failed, and the next admitted version is released over it
+        does not read it, the version is marked failed, and the next admitted version is released over it
         instead of every tick failing on the same probe."""
         self.controller.down = {PAPER + A: DockerFailure("exec", 137, "")}
         self.controller.restarts[PAPER + A] = 473
-        self.host.fail = "protected"
-        with self.assertRaisesRegex(RuntimeError, "protected identity changed"):
+        self.release.live.fail = "warm"
+        with self.assertRaisesRegex(RuntimeError, "bad candidate"):
             self.release.apply(TARGET)
         self.settled(A)
         self.assertTrue((self.release.failed / B).exists())
-        self.assertNotIn(WEB + A, [name for _, name, _ in self.host.readings])
-        self.host.fail = None  # the next version's release reads only its own controller, which answers
+        self.release.live.fail = None  # the next version's release reads only its own controller, which answers
         Release(self.host, self.github, live=self.release.live, paper=self.paper).apply({**TARGET, "revision": C})
         self.settled(C)
-
-    def test_a_stale_web_is_stopped_before_the_release_waits_for_its_memory(self):
-        stale = WEB + "d" * 40  # a Web an operator left running
-        self.host.containers[stale] = True
-        self.controller.memory_available = lambda: not self.host.containers[stale]
-        self.release.apply(TARGET)
-        self.assertFalse(self.host.containers[stale])
-        self.settled(B)
-        self.assertEqual(self.release.waits, {})
 
     def test_a_paper_refusal_before_the_journal_changes_nothing_and_marks_nothing_failed(self):
         def low_memory():
@@ -304,7 +294,7 @@ class JointReleaseTests(unittest.TestCase):
                     with self.assertRaises(RuntimeError):
                         self.release.apply(TARGET)
                 self.settled(A)
-                self.assertNotIn(WEB + B, self.host.containers)
+                self.assertNotIn(LIVE + B, self.host.containers)
                 self.assertNotIn(PAPER + B, self.controller.running)
                 self.assertFalse(self.release.failed.exists())
 
@@ -316,7 +306,7 @@ class GenerationTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.host = WebHost(Path(temporary.name))
+        self.host = ExecStandIn(Path(temporary.name))
         self.github = Mock()
         self.release = Release(self.host, self.github, live=IdleLive(self.host), paper=paper_release(self.host))
         self.controller = self.release.paper().host
@@ -340,15 +330,15 @@ class GenerationTests(unittest.TestCase):
         self.release.waits = {}
         with patch.object(self.host, "pull", side_effect=pull), patch.object(self.controller, "pull", side_effect=pull):
             self.release.apply(IMAGES)
-        return [next(key for key in ("image", "service", "runtime") if IMAGES[key] == item) for item in pulled]
+        return [next(key for key in ("service", "runtime") if IMAGES[key] == item) for item in pulled]
 
     def test_a_version_waiting_for_its_generation_pulls_only_the_image_that_answers(self):
-        # qOeOp/trade#3494: each tick pulled the IDE and runtime images before it asked whether the version waits.
+        # qOeOp/trade#3494: each tick pulled the other images before it asked whether the version waits.
         self.host.docker.return_value = "trade-paper-runner-1"  # a Paper runner still runs
         with patch.object(release.Generation, "held", return_value=False):  # main does not hold the new line yet
             self.assertEqual(self.waiting(), ["service"])
         with patch.object(release.Generation, "held", return_value=True):
-            self.assertEqual(self.waiting(), ["service", "image", "runtime"], "the cutover asks Paper once ready")
+            self.assertEqual(self.waiting(), ["service", "runtime"], "the cutover asks Paper once ready")
         self.assertEqual(list(self.release.waits), [f"wait:generation:{B}:paper"])
         with patch.object(generation, "place", return_value="unpublished"):
             self.assertEqual(self.waiting(), ["service"])
@@ -360,10 +350,10 @@ class GenerationTests(unittest.TestCase):
                 patch.object(release.Generation, "held", return_value=True), \
                 patch.object(release.Generation, "hold") as hold:
             with patch.object(self.controller, "memory_available", return_value=False):
-                self.assertEqual(self.waiting(), ["service", "image"])
+                self.assertEqual(self.waiting(), ["service"])
             self.assertEqual([key.split(":")[1] for key in self.release.waits], ["host"])
             hold.assert_not_called()
-            self.assertEqual(self.waiting(), ["service", "image", "runtime"])
+            self.assertEqual(self.waiting(), ["service", "runtime"])
             hold.assert_called_once()
 
     def cut_over(self):
@@ -400,30 +390,26 @@ class GenerationTests(unittest.TestCase):
 
     def test_after_a_cutover_a_rollback_never_waits_for_the_previous_version_to_read_the_ledger(self):
         """The previous version cannot read a new generation's ledger: a failed release still rolls back (and marks the
-        version), because the rollback reads neither the previous Web nor its Paper controller."""
-        def cannot_read(name):
-            if name == WEB + A:
-                raise RuntimeError("SCHEMA_MISMATCH")
-
-        self.host.on_warm = cannot_read
-        self.host.fail = "warm"
+        version), because the rollback does not read its Paper controller."""
+        self.controller.down = {PAPER + A: RuntimeError("SCHEMA_MISMATCH")}
+        self.release.live.fail = "warm"
         self.where = {**self.where, "line": "v0.6"}
         self.cut_over()
         with self.assertRaisesRegex(RuntimeError, "bad candidate"):
             self.release.apply(TARGET)
-        self.assertEqual((self.host.disk, self.host.live), (WEB + A, WEB + A))
+        self.assertEqual(self.host.disk, WEB + A)
         self.assertFalse(self.release.transaction.exists())
         self.assertTrue((self.release.failed / B).exists())
         self.settled_tick()
         self.assertTrue((self.host.state / "generation.json").exists(), "kept until a version commits on it")
         self.release.failed.joinpath(B).unlink()
-        self.host.fail = self.host.on_warm = None
+        self.release.live.fail = None
         self.release.apply(TARGET)
         self.assertEqual(self.host.disk, WEB + B)
         self.settled_tick()
         self.assertFalse((self.host.state / "generation.json").exists())
 
-    def test_a_release_interrupted_after_its_web_commit_still_ends_the_cutover(self):
+    def test_a_release_interrupted_after_its_commit_still_ends_the_cutover(self):
         """A journal left `done` would let a later release's rollback skip its checks of the previous version."""
         self.where = {**self.where, "line": "v0.6"}
         self.cut_over()
@@ -472,20 +458,19 @@ class HostConditionTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.host = WebHost(Path(temporary.name))
+        self.host = ExecStandIn(Path(temporary.name))
         self.github = Mock()
         self.live = IdleLive(self.host)
         self.release = Release(self.host, self.github, live=self.live, paper=paper_release(self.host))
 
     def rolled_back(self):
-        self.assertEqual((self.host.disk, self.host.live), (WEB + A, WEB + A))
+        self.assertEqual(self.host.disk, WEB + A)
         self.assertFalse(self.release.transaction.exists())
 
     def test_a_protected_container_that_restarts_during_the_release_waits_and_marks_nothing(self):
         def restarted(name=WEB + B):
-            if name == WEB + B:  # not the previous Web's warm-up in the rollback
-                raise HostCondition("protected container changed during release: atelier-ledger",
-                                    "protected container changed")
+            raise HostCondition("protected container changed during release: atelier-ledger",
+                                "protected container changed")
 
         self.host.on_warm = restarted
         self.release.apply(TARGET)
@@ -515,7 +500,7 @@ class HostConditionTests(unittest.TestCase):
         self.assertEqual(list(self.release.waits), [f"wait:host:{B}:Live account admission unavailable"])
 
     def test_a_product_failure_still_marks_the_version_failed(self):
-        self.host.fail = "warm"
+        self.live.fail = "warm"
         with self.assertRaises(RuntimeError):
             self.release.apply(TARGET)
         self.rolled_back()
@@ -523,10 +508,10 @@ class HostConditionTests(unittest.TestCase):
         self.assertEqual(self.release.waits, {})
 
     def test_a_journal_found_at_the_start_of_a_tick_still_marks_the_version_failed(self):
-        self.host.fail = "crash"  # before the commit
+        self.live.fail = "crash"  # before the commit
         with self.assertRaises(Crash):
             self.release.apply(TARGET)
-        self.host.fail = None
+        self.live.fail = None
         self.release.recover()
         self.assertTrue((self.release.failed / B).exists(), "an interrupted release is not known to be the host's")
 
@@ -535,7 +520,7 @@ class InstallTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.host = WebHost(Path(temporary.name))
+        self.host = ExecStandIn(Path(temporary.name))
         self.host.containers = {}
         self.github = Mock()
         self.github.approved.return_value = TARGET
@@ -546,35 +531,22 @@ class InstallTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.live = Mock()
-        self.live.socket.side_effect = IdleLive(self.host).socket
         self.release = Release(self.host, self.github, live=self.live)
 
-    def test_a_new_host_gets_the_admitted_builds_controller_live_control_and_web_with_routes(self):
+    def test_a_new_host_gets_the_admitted_builds_controllers_and_its_commit_record(self):
         order = []
         self.paper.persist_route.side_effect = lambda name: order.append(("paper route", name))
         self.paper.create_controller.side_effect = lambda name, *args: order.append(("paper create", name))
         self.paper.start.side_effect = lambda name: order.append(("paper start", name))
         for step in ("prepare", "create", "start", "warm"):
             getattr(self.live, step).side_effect = lambda *args, step=step: order.append((f"live {step}", *args))
-        created = self.host.create
-
-        def create(name, image, live_socket=None):
-            order.append(("create", name, live_socket))
-            created(name, image, live_socket)
-
-        self.host.create = create
-        self.host.start = lambda name: order.append(("start", name)) or self.host.containers.update({name: True})
         self.release.install()
-        socket = self.host.state / "live" / B / "socket"
         self.assertEqual(order, [("live prepare", None, TARGET),  # creates the custody root
                                  ("paper route", PAPER + B), ("paper create", PAPER + B),
-                                 ("live create", WEB + B, TARGET["service"]), ("create", WEB + B, socket),
-                                 ("paper start", PAPER + B),
-                                 ("live start", WEB + B), ("live warm", WEB + B),
-                                 ("start", WEB + B)],
-                         "the controller reads its own route to know it is active; the Web reaches a ready control")
+                                 ("live create", WEB + B, TARGET["service"]), ("paper start", PAPER + B),
+                                 ("live start", WEB + B), ("live warm", WEB + B)],
+                         "the controller reads its own route to know it is active")
         self.paper.create_controller.assert_called_once_with(PAPER + B, TARGET["service"], TARGET["runtime"])
-        self.assertEqual(self.host.containers, {WEB + B: True}, "only the Web on the release host")
         self.assertEqual(self.host.disk, WEB + B)
 
     def test_install_refuses_an_installed_host_or_an_unadmitted_build(self):
@@ -603,7 +575,7 @@ class InstallTests(unittest.TestCase):
         self.live.prepare.assert_not_called()
 
 
-class FakeDocker(web_host.WebHost):
+class FakeDocker(ExecHost):
     """Answers the commands prune issues; the real Docker refusal for a used image is modelled too."""
 
     def __init__(self, rows, images, used):
@@ -626,7 +598,7 @@ class ProtectedTests(unittest.TestCase):
                 raise RuntimeError("docker inspect failed: no such object")
             return json.dumps({"id": args[-1], "running": True, "started": "t", "oom": False, "restarts": 0})
 
-        host = web_host.WebHost(Config(state=Path("/nonexistent")))
+        host = ExecHost(Config(state=Path("/nonexistent")))
         host.docker = Answers({("ps",): lambda *args: "" if "--filter" in args else "\n".join(names),
                                ("inspect",): inspect})
         return host
@@ -678,36 +650,36 @@ class GenerationCheckTests(unittest.TestCase):
 
 
 class PruneTests(unittest.TestCase):
-    NAMES = [WEB + letter * 40 for letter in "0123456"]
+    NAMES = [LIVE + letter * 40 for letter in "0123456"]
 
     def rows(self):
         return {name: [f"2026-11-0{index + 1}T00:00:00Z", False] for index, name in enumerate(self.NAMES)}
 
     def test_keeps_the_newest_and_removes_older_stopped_containers(self):
         host = FakeDocker(self.rows(), [], [])
-        host.prune((WEB,), {self.NAMES[-1]}, set())
+        host.prune((LIVE,), {self.NAMES[-1]}, set())
         self.assertEqual(sorted(host.removed()), sorted(self.NAMES[:-KEPT_RELEASES]))
 
     def test_never_removes_a_running_or_active_container_however_old(self):
         rows = self.rows()
         rows[self.NAMES[0]][1] = True
         host = FakeDocker(rows, [], [])
-        host.prune((WEB,), {self.NAMES[1]}, set())
+        host.prune((LIVE,), {self.NAMES[1]}, set())
         self.assertEqual(sorted(host.removed()), sorted(self.NAMES[2:-KEPT_RELEASES]))
 
     def test_each_kind_of_container_has_its_own_limit(self):
         rows = {prefix + letter * 40: [f"2026-11-0{index + 1}T00:00:00Z", False]
-                for prefix in (WEB, LIVE, PAPER) for index, letter in enumerate("0123")}
+                for prefix in (LIVE, PAPER) for index, letter in enumerate("0123")}
         host = FakeDocker(rows, [], [])
-        host.prune((WEB, LIVE, PAPER), set(), set())
-        self.assertEqual(sorted(host.removed()), sorted(prefix + letter * 40 for prefix in (WEB, LIVE, PAPER)
+        host.prune((LIVE, PAPER), set(), set())
+        self.assertEqual(sorted(host.removed()), sorted(prefix + letter * 40 for prefix in (LIVE, PAPER)
                                                         for letter in "0123"[:4 - KEPT_RELEASES]))
 
     def test_leaves_names_it_does_not_manage(self):
         rows = {name: ["2026-11-01T00:00:00Z", False] for name in
-                [f"trade-release-retained-web-{'0' * 8}", "atelier-ide", "trade-header-probe", WEB + "not-a-revision"]}
+                [f"trade-release-retained-web-{'0' * 8}", "atelier-ide", "trade-header-probe", LIVE + "not-a-revision"]}
         host = FakeDocker(rows, [], [])
-        host.prune((WEB,), set(), set())
+        host.prune((LIVE,), set(), set())
         self.assertEqual(host.removed(), [])
 
     def test_removes_only_unused_ide_and_service_images(self):
@@ -717,7 +689,7 @@ class PruneTests(unittest.TestCase):
         proxy = "ghcr.io/qoeop/trade-docker-api@sha256:" + "e" * 64  # left by a docker-api recreate
         host = FakeDocker({}, [ide, used_ide, service, runtime, proxy, "caddy@<none>", "ghcr.io/qoeop/trade-ide@<none>"],
                           [used_ide])
-        host.prune((WEB,), set(), set())
+        host.prune((LIVE,), set(), set())
         self.assertEqual(host.removed_images(), [ide, service, proxy], "no runtime image without a list of kept ones")
         self.assertTrue(all(call[:3] != ("image", "rm", "--force") for call in host.docker.calls))
 
@@ -727,12 +699,12 @@ class PruneTests(unittest.TestCase):
         superseded = [image.replace(image[-64:], "f" * 64) for image in (ide, service, runtime)]
         host = FakeDocker({}, [ide, service, runtime, *superseded], [])
         with patch.object(Registry, "serves", return_value=True):
-            host.prune((WEB,), set(), set(), set(), frozenset(), frozenset({ide, service, runtime}))
+            host.prune((LIVE,), set(), set(), set(), frozenset(), frozenset({ide, service, runtime}))
         self.assertEqual(host.removed_images(), superseded)
 
     def test_a_tick_spares_the_images_of_the_version_it_left_waiting(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(Release, "paper"):
-            host = Mock(state=Path(directory))
+            host = Mock(state=Path(directory), containers={LIVE + A: True})
             host.managed.return_value = []
             host.disk_route.return_value = WEB + A
             host.docker.return_value = ""  # nothing of an earlier project
@@ -741,25 +713,25 @@ class PruneTests(unittest.TestCase):
             with patch("deploy.release.running", return_value=A), patch.object(Release, "handoff", return_value=False), \
                     patch.object(Release, "apply"):
                 Release(host, github, live=IdleLive(host)).tick()
-            self.assertEqual(host.prune.call_args.args[5], {IMAGES[key] for key in ("image", "service", "runtime")})
+            self.assertEqual(host.prune.call_args.args[5], {IMAGES[key] for key in ("service", "runtime")})
 
     def test_a_runtime_image_goes_only_when_unused_unnamed_and_still_in_the_registry(self):
         old, kept, used, gone = ("ghcr.io/qoeop/trade-runtime@sha256:" + c * 64 for c in "defa")
         host = FakeDocker({}, [old, kept, used, gone], [used])
         with patch.object(Registry, "serves", side_effect=lambda image: image != gone) as serves:
-            host.prune((WEB,), set(), set(), {kept})
+            host.prune((LIVE,), set(), set(), {kept})
         self.assertEqual(host.removed_images(), [old])
         self.assertEqual([call.args[0] for call in serves.call_args_list], [old, gone], "a last copy stays")
 
     def test_a_failed_candidate_never_takes_the_place_of_a_good_release(self):
         rows = self.rows()  # 0 is the oldest; the three newest failed.
         host = FakeDocker(rows, [], [])
-        host.prune((WEB,), {self.NAMES[3]}, set(self.NAMES[4:]))
+        host.prune((LIVE,), {self.NAMES[3]}, set(self.NAMES[4:]))
         self.assertEqual(sorted(host.removed()), sorted([*self.NAMES[:4 - KEPT_RELEASES], self.NAMES[4], self.NAMES[5]]))
 
     def test_a_failed_candidate_older_than_the_routed_version_goes_entirely(self):
         host = FakeDocker(self.rows(), [], [])
-        removed = host.prune((WEB,), {self.NAMES[3]}, set(self.NAMES[4:]), set(), frozenset({self.NAMES[6]}))
+        removed = host.prune((LIVE,), {self.NAMES[3]}, set(self.NAMES[4:]), set(), frozenset({self.NAMES[6]}))
         self.assertEqual(sorted(removed), sorted(self.NAMES[index] for index in (0, 1, 4, 6)),
                          "the routed version and the previous good one stay, and the newest failed one not older")
 
@@ -773,8 +745,8 @@ class PruneTests(unittest.TestCase):
                 (root / "failed" / sha).write_text("")
             host = Mock(state=root)
             host.disk_route.return_value = WEB + A
-            host.prune.return_value = [WEB + B]
-            host.managed.side_effect = lambda prefix, running_only=False: [WEB + D] if prefix == WEB else []
+            host.prune.return_value = [LIVE + B]
+            host.managed.side_effect = lambda prefix, running_only=False: [LIVE + D] if prefix == LIVE else []
             paper.return_value.host.disk_route.return_value = PAPER + A
             paper.return_value.host.managed.return_value = []
             github = Mock()
@@ -782,10 +754,10 @@ class PruneTests(unittest.TestCase):
             checked = Release(host, github, live=IdleLive(host))
             checked.prune()
             self.assertEqual(host.prune.call_args.args[4], frozenset(prefix + sha for sha in (B, D)
-                                                                     for prefix in (WEB, PAPER, LIVE)))
+                                                                     for prefix in (PAPER, LIVE)))
             self.assertEqual(sorted(path.name for path in (root / "failed").iterdir()), [C, D],
                              "a newer failed version stays blocked; one whose container stays keeps its marker")
-            self.assertEqual(checked.cleaned, [WEB + B, f"failed/{B}"])
+            self.assertEqual(checked.cleaned, [LIVE + B, f"failed/{B}"])
 
     def test_failed_records_name_the_containers_of_their_kind(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(Release, "paper") as paper:
@@ -801,8 +773,8 @@ class PruneTests(unittest.TestCase):
             host.managed.return_value = []
             Release(host, Mock(), live=IdleLive(host)).prune()
             paper.return_value.host.runtime.assert_called_once_with(PAPER + A)
-            self.assertEqual(host.prune.call_args.args[:2], ((WEB, PAPER, LIVE), {WEB + A, PAPER + A}))
-            self.assertEqual(host.prune.call_args.args[2], {WEB + B, PAPER + B, LIVE + B})
+            self.assertEqual(host.prune.call_args.args[:2], ((PAPER, LIVE), {LIVE + A, PAPER + A}))
+            self.assertEqual(host.prune.call_args.args[2], {PAPER + B, LIVE + B})
             self.assertEqual(host.prune.call_args.args[3], {runtime}, "the Paper controller's runtime stays")
 
     def test_settled_tick_prunes_and_a_failure_changes_nothing(self):
@@ -813,14 +785,14 @@ class PruneTests(unittest.TestCase):
             paper.return_value.host.disk_route.return_value = PAPER + A
             release = Release(host, Mock(), live=IdleLive(host))
             release.prune()
-            host.prune.assert_called_once_with((WEB, PAPER, LIVE), {WEB + A, PAPER + A}, set(), set(),
+            host.prune.assert_called_once_with((PAPER, LIVE), {LIVE + A, PAPER + A}, set(), set(),
                                                frozenset(), frozenset())
             host.prune.side_effect = RuntimeError("docker rm failed")
             release.prune()
 
     def test_a_tick_prunes_only_after_it_settled(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(Release, "paper"):
-            host = Mock(state=Path(directory))
+            host = Mock(state=Path(directory), containers={LIVE + A: True})
             host.managed.return_value = []
             host.disk_route.return_value = WEB + A
             host.follower.return_value = None  # no compose service of the service image to move
@@ -837,7 +809,7 @@ class PruneTests(unittest.TestCase):
                 Release(host, github, live=IdleLive(host)).tick()
             host.prune.assert_not_called()
 
-    def test_retired_live_controllers_go_except_those_of_remaining_webs(self):
+    def test_the_committed_control_is_never_pruned_and_directories_follow_the_controls(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(Release, "paper") as paper:
             root = Path(directory)
             (root / "failed").mkdir()
@@ -845,7 +817,7 @@ class PruneTests(unittest.TestCase):
             host = Mock(state=root)
             host.disk_route.return_value = WEB + B
             paper.return_value.host.disk_route.return_value = PAPER + A
-            host.managed.side_effect = lambda prefix: {WEB: [WEB + B, WEB + C]}.get(prefix, [])
+            host.managed.return_value = []
             host.prune.return_value = []
             live = Mock()
             live.runtimes.return_value = {"ghcr.io/qoeop/trade-runtime@sha256:" + "f" * 64}
@@ -853,10 +825,10 @@ class PruneTests(unittest.TestCase):
             release.prune()
             prefixes, active, failed, runtimes, *_ = host.prune.call_args.args
             self.assertEqual(runtimes, live.runtimes.return_value)
-            self.assertEqual(prefixes, (WEB, PAPER, LIVE))
-            self.assertEqual(active, {WEB + B, PAPER + A, LIVE + B, LIVE + C})
+            self.assertEqual(prefixes, (PAPER, LIVE))
+            self.assertEqual(active, {PAPER + A, LIVE + B})
             self.assertIn(LIVE + D, failed)
-            live.prune.assert_called_once_with({B, C})
+            live.prune.assert_called_once_with()
 
     def test_live_directories_go_with_their_controllers(self):
         from deploy.live_host import LiveHost
@@ -867,15 +839,15 @@ class PruneTests(unittest.TestCase):
                 (root / sha / "socket").mkdir(parents=True)
                 (root / sha / "configuration.json").write_text(json.dumps({"runtime": "r-" + sha[0]}))
             (root / ".configuration-backup").write_text("{}")
-            web = Mock(state=Path(directory))
-            web.managed.return_value = [LIVE + B]
+            held = Mock(state=Path(directory))
+            held.managed.return_value = [LIVE + A, LIVE + B]
             custody = Path(directory) / "live-root"  # the custody root, beside live/: no revision's directory
             (custody / "runs" / "live-1" / "inputs").mkdir(parents=True)
             (custody / "runs" / "live-1" / "inputs" / "manifest.json").write_text(json.dumps({"runtime": {"image_ref": "r-run"}}))
-            live = LiveHost(web, Mock())
+            live = LiveHost(held, Mock())
             self.assertEqual(live.runtimes(), {"r-a", "r-b", "r-c", "r-d", "r-run"}, "a Live run never pulls again")
-            live.prune({A})
-            web.managed.assert_called_once_with(LIVE)
+            live.prune()
+            held.managed.assert_called_once_with(LIVE)
             self.assertEqual(sorted(path.name for path in root.iterdir()), sorted([".configuration-backup", A, B]))
             self.assertTrue((custody / "runs" / "live-1" / "inputs" / "manifest.json").exists())
 
@@ -954,23 +926,22 @@ class SelectionTests(unittest.TestCase):
         self.assertIs(line.call_args.args[0], github)
         self.assertIs(drift.call_args.args[1], github)
 
-    def test_the_host_domain_and_data_root_come_from_the_installed_env_file(self):
+    def test_the_hosts_data_root_comes_from_the_installed_env_file(self):
         def compose(stdout, code=0):
             return Mock(return_value=Mock(returncode=code, stdout=stdout, stderr="no such flag"))
         env = Path("/etc/trade/remote.env")
-        run = compose("HOME=/root\nTRADE_DOMAIN=www.trade.test\nTRADE_DATA=/data/trade\nX=a=b\n")
+        run = compose("HOME=/root\nTRADE_DATA=/data/trade\nX=a=b\n")
         config = Config.installed(env, run)
-        self.assertEqual((config.domain, config.data, config.paper_memory), ("www.trade.test", Path("/data/trade"), ""))
+        self.assertEqual((config.data, config.paper_memory), (Path("/data/trade"), ""))
         self.assertEqual(run.call_args.args[0][:4], ["docker", "compose", "--env-file", str(env)])
-        base = "TRADE_DOMAIN=x.test\nTRADE_DATA=/data\n"
+        base = "TRADE_DATA=/data\n"
         for memory in ("", "3584m", "4g"):
             self.assertEqual(Config.installed(env, compose(f"{base}TRADE_PAPER_MEMORY={memory}\n")).paper_memory, memory)
         for memory in ("4G", "0m", "4gb", "4 g"):
             with self.assertRaisesRegex(RuntimeError, "TRADE_PAPER_MEMORY"):
                 Config.installed(env, compose(f"{base}TRADE_PAPER_MEMORY={memory}\n"))
-        for stdout in ("TRADE_DATA=/data/trade\n", "TRADE_DOMAIN=x.test\nTRADE_DATA=relative\n",
-                       "TRADE_DOMAIN=a.test/evil\nTRADE_DATA=/data\n"):
-            with self.assertRaisesRegex(RuntimeError, "must set TRADE_DOMAIN"):
+        for stdout in ("X=a\n", "TRADE_DATA=relative\n"):
+            with self.assertRaisesRegex(RuntimeError, "must set TRADE_DATA"):
                 Config.installed(env, compose(stdout))
         with self.assertRaisesRegex(RuntimeError, "Compose 2.28 or newer"):
             Config.installed(env, compose("", 1))
@@ -979,12 +950,11 @@ class SelectionTests(unittest.TestCase):
     def test_compose_resolves_the_env_file_quotes_and_comments(self):
         with tempfile.TemporaryDirectory() as root:
             env = Path(root) / "remote.env"
-            env.write_text("# TRADE_DOMAIN=commented.test\nTRADE_DOMAIN=www.trade.test # the public name\n"
-                           "TRADE_DATA='/data/trade'\n")
+            env.write_text("# TRADE_DATA=/commented\nTRADE_DATA='/data/trade'\nTRADE_PAPER_MEMORY=4g # a cap\n")
             with patch.dict(os.environ, {}, clear=False) as values:
-                values.pop("TRADE_DOMAIN", None), values.pop("TRADE_DATA", None)
+                values.pop("TRADE_PAPER_MEMORY", None), values.pop("TRADE_DATA", None)
                 config = Config.installed(env)
-        self.assertEqual((config.domain, config.data), ("www.trade.test", Path("/data/trade")))
+        self.assertEqual((config.data, config.paper_memory), (Path("/data/trade"), "4g"))
 
     @unittest.skipUnless(shutil.which("docker"), "needs Docker Compose")
     def test_the_workstation_paper_service_gets_the_paper_memory_budget_from_the_env_file(self):
@@ -1003,37 +973,32 @@ class SelectionTests(unittest.TestCase):
                 self.assertEqual(json.loads(result.stdout)["services"]["paper"]["environment"]["TRADE_PAPER_MEMORY"],
                                  memory)
 
-    def test_router_state_and_docker_lifecycle_reject_non_web_names(self):
+    def test_the_commit_record_and_docker_lifecycle_reject_names_of_no_release(self):
         self.assertEqual(route_name(route_config(WEB + A)), WEB + A)
-        host = web_host.WebHost(Config())
+        host = ExecHost(Config())
         host.docker = Mock()
-        for name in ("atelier-paper", "trade-paper-runner", "atelier-ledger", WEB + "invalid"):
+        for name in ("atelier-paper", "trade-paper-runner", "atelier-ledger", LIVE + "invalid"):
             with self.assertRaises(RuntimeError):
-                host.stop(name)
+                host.checked(name, LIVE)
         host.docker.assert_not_called()
 
     def test_the_release_reads_its_health_through_the_execution_interface_and_names_one_not_running(self):
-        """E1 (docs/plans/remote-execution-removal-20261220.zh.md): the Web neither binds nor mounts the execution
-        socket; the release reads Paper and Live through the compose service exec, as the trade-exec account does,
-        and one that is not running is a named reader failure, never a read of the Web."""
-        env, base = Path("/etc/trade/remote.env"), "TRADE_DOMAIN=x.test\nTRADE_DATA=/data\n"
+        """E1 (docs/plans/remote-execution-removal-20261220.zh.md): the release reads Paper and Live through the compose service exec, as the trade-exec account does,
+        and one that is not running is a named reader failure."""
+        env, base = Path("/etc/trade/remote.env"), "TRADE_DATA=/data\n"
         compose = lambda stdout: Mock(return_value=Mock(returncode=0, stdout=stdout, stderr=""))
         self.assertFalse(Config.installed(env, compose(base)).live_execution_only)
         self.assertTrue(Config.installed(env, compose(base + "TRADE_LIVE_EXECUTION_ONLY=1\n")).live_execution_only)
         with self.assertRaisesRegex(RuntimeError, "TRADE_LIVE_EXECUTION_ONLY"):
             Config.installed(env, compose(base + "TRADE_LIVE_EXECUTION_ONLY=yes\n"))
-        host = web_host.WebHost(Config())
-        host.docker, host.discard_failed = Mock(return_value=""), Mock()
-        host.create(WEB + B, TARGET["image"])
-        create = next(call.args for call in host.docker.call_args_list if call.args[0] == "create")
-        self.assertFalse([arg for arg in create if "trade-exec" in arg])
+        host = ExecHost(Config())
         host.follower = Mock(return_value={"image": TARGET["service"]})
         host.docker = Mock(side_effect=lambda *args, timeout=None: json.dumps(
-            {"status": 200, "ok": True} if args[-3] in ("/api/paper/health", "/api/live") else {"status": 503}))
+            {"status": 200, "ok": True} if args[-2] in ("/api/paper/health", "/api/live") else {"status": 503}))
         host.exec_health()
-        self.assertEqual([call.args[:2] + call.args[-3:] for call in host.docker.call_args_list],
-                         [("exec", release_host.EXEC, "/api/paper/health", "exec", release_host.EXEC_SOCKET),
-                          ("exec", release_host.EXEC, "/api/live", "exec", release_host.EXEC_SOCKET)])
+        self.assertEqual([call.args[:2] + call.args[-2:] for call in host.docker.call_args_list],
+                         [("exec", release_host.EXEC, "/api/paper/health", release_host.EXEC_SOCKET),
+                          ("exec", release_host.EXEC, "/api/live", release_host.EXEC_SOCKET)])
         host.docker.reset_mock()
         host.exec_health(live=False)
         self.assertEqual(len(host.docker.call_args_list), 1, "no Live listing under the account lock")
@@ -1047,48 +1012,20 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(failure_summary(raised.exception), "execution interface unhealthy at /api/paper/health: not running")
         host.docker.assert_not_called()
 
-    def test_web_reads_market_imports_status_file_as_the_workstations_ide_does(self):
-        """#4248: deploy/compose.yaml gives the ide market-import's volume and --market-import; a remote Web had
-        neither, so its status bar never showed whether the market lags."""
-        host = web_host.WebHost(Config())
-        host.docker, host.discard_failed = Mock(return_value=""), Mock()
-        host.create(WEB + B, TARGET["image"])
-        create = next(call.args for call in host.docker.call_args_list if call.args[0] == "create")
-        mount = "--mount=type=volume,src=atelier-market-import,dst=/run/trade/market-import,readonly"
-        self.assertIn(mount, create)
-        self.assertIn("--market-import=/run/trade/market-import/market-import/status.json", create)
-        self.assertIn("--execution-plane", create, "the release host's Web serves no research graph")
-        self.assertFalse([arg for arg in create if "market," in arg], "the release host's Web reads no market directory")
-        self.assertEqual(create[create.index("--pids-limit") + 1], "512")  # #4272
-
-    def test_readiness_reads_the_line_list_instead_of_warming_a_graph(self):
-        """The release host's Web serves no research graph (--execution-plane): readiness shows it reads the research
-        mirror the version picker lists, an empty ledger included, and an unreadable one refuses."""
-        host = web_host.WebHost(Config())
-        answers = {"/api/lines": {"status": 200, "lines": 0}}
-        host.probe = Mock(side_effect=lambda name, path, routed=False: answers.get(path, {"status": 200, "ok": True}))
-        host.health(WEB + B, paper=False)
-        asked = [call.args[1] for call in host.probe.call_args_list]
-        self.assertEqual(asked, ["/api/lines"], "only the line list to probe on the release host's Web")
-        self.assertFalse(any("/api/view" in path for path in asked))
-        for refused in ({"status": 409}, {"status": 200, "lines": None}):
-            answers["/api/lines"] = refused
-            with self.subTest(answer=refused), self.assertRaises(RuntimeError):
-                host.health(WEB + B)
 
 class RetryTests(unittest.TestCase):
     """Deleting a failed marker retries the revision: what the earlier attempt left must not refuse it."""
 
     def host(self, found):
-        host = web_host.WebHost(Config())
+        host = ExecHost(Config())
         host.docker = Answers({("ps", "-a"): "\n".join(found), ("rm",): ""})  # type: ignore[method-assign]
         host.inspect = lambda name: found[name]  # type: ignore[method-assign]
         return host
 
     def test_a_stopped_candidate_of_the_same_revision_is_removed_before_it_is_created_again(self):
-        host = self.host({WEB + B: {"revision": B, "running": False}})
-        host.discard_failed(WEB + B, WEB)
-        self.assertEqual(host.docker.ran("rm"), [WEB + B])
+        host = self.host({LIVE + B: {"revision": B, "running": False}})
+        host.discard_failed(LIVE + B, LIVE)
+        self.assertEqual(host.docker.ran("rm"), [LIVE + B])
 
     def test_a_paper_controller_left_by_a_failed_attempt_is_removed(self):
         host = self.host({PAPER + B: {"revision": B, "running": False}})
@@ -1097,44 +1034,44 @@ class RetryTests(unittest.TestCase):
 
     def test_a_running_container_or_one_of_another_revision_still_refuses(self):
         for found in ({"revision": B, "running": True}, {"revision": C, "running": False}):
-            host = self.host({WEB + B: found})
+            host = self.host({LIVE + B: found})
             with self.assertRaisesRegex(RuntimeError, "already retained"):
-                host.discard_failed(WEB + B, WEB)
+                host.discard_failed(LIVE + B, LIVE)
             self.assertEqual(host.docker.ran("rm"), [])
 
     def test_nothing_to_remove_creates_as_before(self):
         host = self.host({})
-        host.discard_failed(WEB + B, WEB)
+        host.discard_failed(LIVE + B, LIVE)
         self.assertEqual(host.docker.ran("rm"), [])
 
 
 OLD_SERVICE = "ghcr.io/qoeop/trade-service@sha256:" + "0" * 64
 COMPOSE = ["/var/lib/trade-release/control/" + A + "/deploy/compose.yaml"]  # what DockerHost.definition gives
 PROXY, OLD_PROXY = ("ghcr.io/qoeop/trade-docker-api@sha256:" + digit * 64 for digit in "34")
-WEB_CREATED, BEFORE, AFTER = ("2026-11-15T10:00:00Z", "2026-11-11T08:00:00.5Z", "2026-11-15T10:00:00.1Z")
+RELEASED, BEFORE, AFTER = ("2026-11-15T10:00:00Z", "2026-11-11T08:00:00.5Z", "2026-11-15T10:00:00.1Z")
 
 
 def running(image, created, definition=None):
     """FollowHost's facts of a running compose service; `definition` names the service whose version definition it
     was created from (the stand-in for compose's configuration hash), None for an older one."""
-    return {"image": image, "created": moment(created), "hash": definition, "mounts": {}}
+    return {"image": image, "created": moment(created), "hash": definition}
 
 
 def wanted(service=TARGET["service"], proxy=PROXY):
     """Follow.definitions of version A, as compose would create each service: the stand-in hash is its name."""
-    images = {"ledger": service, "market-import": service, "docker-api": proxy, "ide-router": "caddy",
-              "paper-router": "caddy", "oauth2": "oauth2-proxy", "edge": "caddy"}
+    images = {"ledger": service, "market-import": service, "docker-api": proxy,
+              "paper-router": "caddy"}
     return {name: {"image": image, "hash": name, "configs": {}} for name, image in images.items()}
 
 
-def hours_after_web(hours):
-    """A Docker creation time `hours` after the routed Web's, and the clock reading at it."""
+def hours_after_release(hours):
+    """A Docker creation time `hours` after the committed Live control's, and the clock reading at it."""
     return (moment(f"2026-11-15T{10 + int(hours):02d}:{int(hours % 1 * 60):02d}:00.1Z"),
-            services.epoch(moment(WEB_CREATED)) + hours * 3600 + 0.1)
+            services.epoch(moment(RELEASED)) + hours * 3600 + 0.1)
 
 
-class FollowHost(WebHost):
-    """The settled host of version A: Web, Paper controller and the compose services the release may move."""
+class FollowHost(ExecStandIn):
+    """The settled host of version A: its controllers and the compose services the release may move."""
 
     def __init__(self, state):
         super().__init__(state)
@@ -1156,8 +1093,8 @@ class FollowHost(WebHost):
         self.exec_absent = False  # whether the execution interface Paper is read through is not running
 
     def created(self, name):
-        assert name == WEB + A
-        return moment(WEB_CREATED)
+        assert name == LIVE + A
+        return moment(RELEASED)
 
     def follower(self, name):
         if name == release_host.EXEC:  # running, and on no definition the tests compare
@@ -1181,7 +1118,7 @@ class FollowHost(WebHost):
         self.pulls.append(pull)
         # What compose creates from the version's files: its definition when on the version's image.
         wanted = {OLD_SERVICE: None, OLD_PROXY: None}.get(image, service)
-        self.services[name] = {"image": image, "created": self.stamp, "hash": wanted, "mounts": {}}
+        self.services[name] = {"image": image, "created": self.stamp, "hash": wanted}
         if name in self.on_recreate:
             self.on_recreate[name]()
         if self.after_move is not None:
@@ -1415,17 +1352,17 @@ class FollowTests(unittest.TestCase):
                                                ("market-import", OLD_SERVICE, False), ("ledger", OLD_SERVICE, True)])
         self.unfrozen()
         self.host.recreated.clear()
-        self.release.follow(WEB + A)  # both are now newer than the active Web: no outage every tick
+        self.release.follow(WEB + A)  # both are now newer than the control: no outage every tick
         self.assertEqual(self.host.recreated, [])
 
     def test_an_undone_move_is_tried_again_an_hour_later_at_most_three_times_per_version(self):
-        # Doctor 20261117-02: the undo recreates both services after the routed Web, which read as the operator's
+        # Doctor 20261117-02: the undo recreates both services after the release, which read as the operator's
         # recreation, so 0.4.1 never moved them again.
         self.host.broken = {"ledger", TARGET["service"]}
         del self.host.services[MARKET_IMPORT]  # untouched by a move that failed first on ledger
         attempts = []
         for hours in (0, 1, 2):
-            self.host.stamp, self.now = hours_after_web(hours + 0.01)
+            self.host.stamp, self.now = hours_after_release(hours + 0.01)
             with self.assertRaises(RuntimeError) as raised:
                 self.release.follow(WEB + A)
             self.assertEqual(failure_summary(raised.exception), "service move failed and was undone")
@@ -1441,7 +1378,7 @@ class FollowTests(unittest.TestCase):
         self.release.follow(WEB + A)
         self.assertEqual(self.host.recreated, [], "three attempts, then the next version")
         self.host.broken = set()  # an operator's recreation on its own image within the window moves like an undo
-        self.host.services[LEDGER]["created"], self.now = hours_after_web(0.5)
+        self.host.services[LEDGER]["created"], self.now = hours_after_release(0.5)
         self.now += FOLLOW_RETRY_SECONDS
         self.release.follow(WEB + A)
         self.assertEqual(self.host.recreated[0], ("ledger", TARGET["service"], True))
@@ -1462,9 +1399,8 @@ class FollowTests(unittest.TestCase):
 
 
 class DefinitionFollowTests(unittest.TestCase):
-    """Doctor 20261122-32: only an image change moved a service, so a version that changed the Caddyfile, OAuth2
-    Proxy's settings or a router's definition needed the operator's `--force-recreate`, and OAuth2 Proxy and edge kept
-    mounting files of a control directory the handoff had removed."""
+    """Doctor 20261122-32: only an image change moved a service, so a version that changed a router's definition needed
+    the operator's `--force-recreate`."""
 
     unfrozen = FollowTests.unfrozen
 
@@ -1473,44 +1409,41 @@ class DefinitionFollowTests(unittest.TestCase):
         self.host.services = {LEDGER: running(TARGET["service"], BEFORE, "ledger"),
                               MARKET_IMPORT: running(TARGET["service"], BEFORE, "market-import"),
                               DOCKER_API: running(PROXY, BEFORE, "docker-api"),
-                              "atelier-ide-router": running("caddy", BEFORE, "ide-router"),
-                              "atelier-paper-router": running("caddy", BEFORE, "paper-router"),
-                              "atelier-oauth2": running("oauth2-proxy", BEFORE, None),  # an older definition
-                              "atelier-edge": running("caddy", BEFORE, None)}
+                              "atelier-paper-router": running("caddy", BEFORE, None)}  # an older definition
 
     def test_a_service_whose_definition_changed_is_recreated_under_the_same_conditions(self):
         seen = []
         self.host.during = lambda: seen.append((self.controller.live, list(self.live.held)))
         self.release.follow(WEB + A)
-        self.assertEqual(self.host.recreated, [("oauth2", "oauth2-proxy", False), ("edge", "caddy", False)])
-        self.assertEqual(self.host.pulls, [True, True], "an image the definition pins by digest")
-        self.assertEqual(seen, [(paper_route(PAPER + A, "all"), [(WEB + A, True)])] * 2)
+        self.assertEqual(self.host.recreated, [("paper-router", "caddy", False)])
+        self.assertEqual(self.host.pulls, [True], "an image the definition pins by digest")
+        self.assertEqual(seen, [(paper_route(PAPER + A, "all"), [(WEB + A, True)])])
         self.unfrozen()
         self.host.recreated.clear()
         self.release.follow(WEB + A)
         self.assertEqual(self.host.recreated, [], "a service on the version's definition stays")
 
     def test_a_new_paper_router_is_paused_again_for_the_rest_of_the_move(self):
-        self.host.services["atelier-paper-router"]["hash"] = None
-        self.host.services[LEDGER]["hash"] = None
+        self.host.services[DOCKER_API]["hash"] = None
         router = "atelier-paper-router"
         # A new router loads the unpaused route from disk.
         self.host.on_recreate[router] = lambda: setattr(self.controller, "live", self.controller.disk)
         seen = []
-        self.host.during = lambda: seen.append(self.controller.live)
+        switch = self.controller.switch
+        self.controller.switch = lambda *args: (switch(*args), seen.append((len(self.host.recreated), self.controller.live)))
         self.release.follow(WEB + A)
-        self.assertEqual([name for name, _, _ in self.host.recreated][:2], ["ledger", "paper-router"])
-        self.assertEqual(seen[-1], paper_route(PAPER + A, "all"), "Paper writes still wait after the new router")
+        self.assertEqual([name for name, _, _ in self.host.recreated], ["docker-api", "paper-router"])
+        self.assertEqual(seen[-1], (2, paper_route(PAPER + A, "all")), "Paper writes still wait after the new router")
         self.unfrozen()
 
     def test_a_failed_definition_move_is_not_put_back_and_fails_the_tick(self):
         self.host.services[LEDGER]["image"] = OLD_SERVICE  # the image moves too, and is put back
-        self.host.broken = {"edge", "caddy"}
+        self.host.broken = {"paper-router", "caddy"}
         with self.assertRaises(RuntimeError) as raised:
             self.release.follow(WEB + A)
         self.assertEqual(failure_summary(raised.exception), "service move failed and was undone")
-        self.assertEqual(self.host.recreated, [("ledger", TARGET["service"], True), ("oauth2", "oauth2-proxy", False),
-                                               ("edge", "caddy", False), ("ledger", OLD_SERVICE, True)],
+        self.assertEqual(self.host.recreated, [("ledger", TARGET["service"], True), ("paper-router", "caddy", False),
+                                               ("ledger", OLD_SERVICE, True)],
                          "a definition cannot be put back; an image a variable names can")
         self.unfrozen()
 
@@ -1520,27 +1453,14 @@ class DefinitionTests(unittest.TestCase):
 
     MARKET = '{"name": "market", "holds": "market", "kind": null, "root": "/srv/trade/market"}\n'
 
-    def setUp(self):
-        self.controls = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.caddyfile = self.controlled(A, ":443 {\n}\n")
-
-    def controlled(self, revision, text):
-        """A version's copy of the Caddyfile under its own control/<revision>/ directory."""
-        path = self.controls / revision / "deploy/remote/Caddyfile"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
-        return str(path)
-
     def follow(self, held):
         host = Mock()
-        project = {"services": {"edge": {"image": "caddy", "configs": [{"source": "remote-caddy",
-                                                                       "target": "/etc/caddy/Caddyfile"}]},
-                                "market-import": {"image": TARGET["service"], "configs": [{"source": "market"}]}},
-                   "configs": {"remote-caddy": {"file": self.caddyfile}, "market": {"content": self.MARKET}}}
+        project = {"services": {"market-import": {"image": TARGET["service"], "configs": [{"source": "market"}]}},
+                   "configs": {"market": {"content": self.MARKET}}}
 
         def compose(files, *args, env):
             self.assertEqual(env, RecreateTests.ENV)
-            return "edge 1111\nmarket-import 2222\n" if "--hash" in args else json.dumps(project)
+            return "market-import 2222\n" if "--hash" in args else json.dumps(project)
 
         def docker(*args, binary=False, **kwargs):
             self.assertEqual(args[:2], ("cp", "atelier-market-import:/market"))
@@ -1555,33 +1475,16 @@ class DefinitionTests(unittest.TestCase):
         host.compose, host.docker = compose, docker
         return host
 
-    def test_compose_hash_config_file_and_inline_content_are_each_compared(self):
+    def test_a_container_follows_its_image_compose_s_hash_and_what_its_configs_hold(self):
         host = self.follow(self.MARKET)
-        wanted = services.definitions(host, COMPOSE, RecreateTests.ENV)
-        self.assertEqual(wanted["edge"], {"image": "caddy", "hash": "1111",
-                                          "configs": {"/etc/caddy/Caddyfile": {"file": self.caddyfile}}})
-        edge = {"image": "caddy", "hash": "1111", "mounts": {"/etc/caddy/Caddyfile": self.caddyfile}}
-        self.assertTrue(services.follows(host, "atelier-edge", edge, wanted["edge"]))
-        self.assertFalse(services.follows(host, "atelier-edge", {**edge, "hash": "0000"}, wanted["edge"]))
-        changed = {"/etc/caddy/Caddyfile": self.controlled(B, ":443 {\n  respond 404\n}\n")}
-        self.assertFalse(services.follows(host, "atelier-edge", {**edge, "mounts": changed}, wanted["edge"]))
-        gone = {"/etc/caddy/Caddyfile": str(self.controls / C / "deploy/remote/Caddyfile")}
-        self.assertFalse(services.follows(host, "atelier-edge", {**edge, "mounts": gone}, wanted["edge"]))
-        self.assertFalse(services.follows(host, "atelier-edge", {**edge, "mounts": {}}, wanted["edge"]))
-        market = {"image": TARGET["service"], "hash": "2222", "mounts": {}}
-        self.assertTrue(services.follows(host, "atelier-market-import", market, wanted["market-import"]))
+        wanted = services.definitions(host, COMPOSE, RecreateTests.ENV)["market-import"]
+        self.assertEqual(wanted, {"image": TARGET["service"], "hash": "2222", "configs": {"/market": self.MARKET}})
+        found = {"image": TARGET["service"], "hash": "2222"}
+        self.assertTrue(services.follows(host, "atelier-market-import", found, wanted))
+        for changed in ({"image": OLD_SERVICE}, {"hash": "3333"}):
+            self.assertFalse(services.follows(host, "atelier-market-import", {**found, **changed}, wanted))
         stale = self.follow(self.MARKET.replace("/srv/trade", "/srv/other"))
-        self.assertFalse(services.follows(stale, "atelier-market-import", market, wanted["market-import"]))
-
-    def test_an_unchanged_config_file_under_an_earlier_revision_is_followed(self):
-        """#5529: each release copies its definition under its own control/<revision>/, so oauth2 and edge mount a
-        new host path every version; a version whose Caddyfile is the same leaves edge running."""
-        host = self.follow(self.MARKET)
-        wanted = services.definitions(host, COMPOSE, RecreateTests.ENV)
-        earlier = {"/etc/caddy/Caddyfile": self.controlled(B, Path(self.caddyfile).read_text())}
-        self.assertNotEqual(earlier["/etc/caddy/Caddyfile"], self.caddyfile)
-        edge = {"image": "caddy", "hash": "1111", "mounts": earlier}
-        self.assertTrue(services.follows(host, "atelier-edge", edge, wanted["edge"]))
+        self.assertFalse(services.follows(stale, "atelier-market-import", found, wanted))
 
 
 class ReaderDiagnosisTests(unittest.TestCase):
@@ -1631,8 +1534,8 @@ class ReaderDiagnosisTests(unittest.TestCase):
         self.assertEqual(self.run_probe(CONTROLLER_PROBE, ["/api/paper/runs"], hung),
                          {"status": None, "error": "TimeoutError"})
         socket_path = self.exec_socket(502, self.SECRET.encode())
-        self.assertEqual(self.run_probe(PROBE, ["/api/paper/health", "exec", socket_path]), {"status": 502})
-        self.assertEqual(self.run_probe(PROBE, ["/api/paper/health", "exec", socket_path + ".gone"]),
+        self.assertEqual(self.run_probe(PROBE, ["/api/paper/health", socket_path]), {"status": 502})
+        self.assertEqual(self.run_probe(PROBE, ["/api/paper/health", socket_path + ".gone"]),
                          {"status": None, "error": "FileNotFoundError"})
 
     def test_the_runs_probe_passes_unprotected_position_ids_a_scheduled_start_and_a_seals_end_only(self):
@@ -1643,20 +1546,12 @@ class ReaderDiagnosisTests(unittest.TestCase):
                              "readings": {"last_bar_ns": None, "input_start_ns": 7}},
                             {"paper_id": 4, "candidate": None, "state": "sealed", "seal": seal}], "starting": []}
 
-        found = self.run_probe(PROBE, ["/api/paper/runs", "exec", self.exec_socket(200, json.dumps(listing).encode())])
+        found = self.run_probe(PROBE, ["/api/paper/runs", self.exec_socket(200, json.dumps(listing).encode())])
         self.assertEqual([run["unprotected"] for run in found["runs"]], [["P-1"], []])
         self.assertEqual([[run["last"], run["start"]] for run in found["runs"]], [[None, 7], [None, None]])
         self.assertEqual([[run[key] for key in ("stop_reason", "stopped_ns", "reasons")] for run in found["runs"]],
                          [[None, None, None], ["PAPER_CACHE_UNAVAILABLE", 5, ["STOPPED:PAPER_CACHE_UNAVAILABLE"]]])
         self.assertNotIn("daily_returns", found["runs"][1])
-
-    def test_a_web_health_failure_names_the_reader_path_and_status(self):
-        host = web_host.WebHost(Config())
-        host.probe = Mock(side_effect=lambda name, path, routed=False:
-                          {"status": 503} if path == "/api/lines" else {"status": 200, "ok": True})
-        with self.assertRaises(RuntimeError) as raised:
-            host.health(WEB + A)
-        self.assertEqual(failure_summary(raised.exception), "Web unhealthy at /api/lines: HTTP 503")
 
     def test_a_paper_controller_failure_names_its_path_and_error_class(self):
         controller = PaperHost(Config(state=Path(tempfile.mkdtemp())))
@@ -1675,7 +1570,7 @@ class ReaderDiagnosisTests(unittest.TestCase):
                          "Paper controller unhealthy at /api/paper/health: another runtime")
 
     def test_a_failed_docker_command_names_its_subcommand_status_and_caller_without_stderr(self):
-        host = web_host.WebHost(Config(state=Path(tempfile.mkdtemp())))
+        host = ExecHost(Config(state=Path(tempfile.mkdtemp())))
         self.addCleanup(shutil.rmtree, host.state)
         failed = subprocess.CompletedProcess([], 1, "", self.SECRET)
         with patch("deploy.release_host.subprocess.run", return_value=failed):
@@ -1704,7 +1599,7 @@ class RecreateTests(unittest.TestCase):
     ENV = {"TRADE_SERVICE_IMAGE": TARGET["service"], "TRADE_DOCKER_API_IMAGE": PROXY}
 
     def test_compose_recreates_one_service_from_the_host_definition_with_the_digests_in_its_environment(self):
-        host = web_host.WebHost(Config(state=Path(tempfile.mkdtemp())))
+        host = ExecHost(Config(state=Path(tempfile.mkdtemp())))
         self.addCleanup(shutil.rmtree, host.state)
         done = subprocess.CompletedProcess([], 0, "", "")
         with patch("deploy.release_host.subprocess.run", return_value=done) as run, \
@@ -1731,7 +1626,7 @@ class RecreateTests(unittest.TestCase):
 
     def test_a_service_not_healthy_after_compose_s_wait_did_not_start(self):
         # Compose's wait can time out and exit 0.
-        host = web_host.WebHost(Config(state=Path(tempfile.mkdtemp())))
+        host = ExecHost(Config(state=Path(tempfile.mkdtemp())))
         self.addCleanup(shutil.rmtree, host.state)
         started = {"image": TARGET["service"], "running": True, "restarts": 0}
         with patch("deploy.release_host.subprocess.run", return_value=subprocess.CompletedProcess([], 0, "", "")), \
@@ -1748,15 +1643,15 @@ class RecreateTests(unittest.TestCase):
             host.recreate("ledger", LEDGER, TARGET["service"], True, COMPOSE, self.ENV)
 
     def test_a_third_party_image_pinned_by_the_definition_is_pulled_by_compose(self):
-        host = web_host.WebHost(Config(state=Path(tempfile.mkdtemp())))
+        host = ExecHost(Config(state=Path(tempfile.mkdtemp())))
         self.addCleanup(shutil.rmtree, host.state)
         done = subprocess.CompletedProcess([], 0, "", "")
         with patch("deploy.release_host.subprocess.run", return_value=done) as run, \
                 patch("deploy.release_host.time.sleep"), \
                 patch.object(DockerHost, "inspect", return_value={"image": "caddy", "running": True, "restarts": 0}):
-            host.recreate("edge", "atelier-edge", "caddy", False, COMPOSE, self.ENV, pull=True)
+            host.recreate("paper-router", "atelier-paper-router", "caddy", False, COMPOSE, self.ENV, pull=True)
         command = run.call_args.args[0]
-        self.assertEqual((command[command.index("--pull") + 1], command[-1]), ("missing", "edge"))
+        self.assertEqual((command[command.index("--pull") + 1], command[-1]), ("missing", "paper-router"))
 
     def test_the_compose_definition_is_read_once_from_the_running_versions_service_image(self):
         root = Path(tempfile.mkdtemp())
@@ -1786,8 +1681,7 @@ class RecreateTests(unittest.TestCase):
         host = Extracting()
         files = host.definition(TARGET["service"], A)
         self.assertEqual(files, [str(Extracting.CODE / name) for name in
-                                 ("compose.yaml", "remote/compose.yaml", "remote/cd.compose.yaml",
-                                  "remote/paper-cd.compose.yaml")])
+                                 ("compose.yaml", "remote/compose.yaml", "remote/paper-cd.compose.yaml")])
         for name in DEFINITION:
             self.assertEqual((Extracting.CODE / name).read_text(), image[name])
         self.assertEqual(host.calls, [("pull", TARGET["service"], A), ("rm",), ("create",), ("cp",), ("rm",)])
@@ -1797,8 +1691,8 @@ class RecreateTests(unittest.TestCase):
         self.assertEqual(host.calls, [], "read once")
         with self.assertRaisesRegex(RuntimeError, "running control is not the version"):
             host.definition(TARGET["service"], B)
-        (Extracting.CODE / "remote/Caddyfile").unlink()
-        del image["remote/Caddyfile"]
+        (Extracting.CODE / "remote/compose.yaml").unlink()
+        del image["remote/compose.yaml"]
         with self.assertRaisesRegex(RuntimeError, "holds no compose definition"):
             host.definition(TARGET["service"], A)
 
@@ -1816,25 +1710,25 @@ class DriftTests(unittest.TestCase):
         FollowTests.setUp(self)
         self.host.services = {LEDGER: running(TARGET["service"], BEFORE, "ledger"),
                               DOCKER_API: running(PROXY, BEFORE, "docker-api"),
-                              "atelier-edge": running("caddy", BEFORE, "edge")}
+                              "atelier-paper-router": running("caddy", BEFORE, "paper-router")}
 
     def drift(self):
         return services.drift(self.host, self.github)
 
     def test_services_on_the_version_say_nothing(self):
         self.assertEqual(self.drift(), {})
-        self.assertEqual(self.host.definitions, [], "nothing recreated since the Web: nothing to compare")
+        self.assertEqual(self.host.definitions, [], "nothing recreated since the release: nothing to compare")
 
     def test_a_service_the_release_no_longer_moves_is_named_once_per_version(self):
-        for name, image in ((DOCKER_API, OLD_PROXY), ("atelier-edge", "caddy")):
+        for name, image in ((DOCKER_API, OLD_PROXY), ("atelier-paper-router", "caddy")):
             with self.subTest(name=name):
                 service = name.removeprefix("atelier-")
                 self.host.services[name] = running(image, BEFORE, None)
                 self.assertEqual(self.drift(), {}, "the next settled tick moves it (Release.follow)")
                 self.host.services[name]["created"] = moment(AFTER)  # a move undone, or the operator's recreate
                 self.assertEqual(self.drift(), {}, "the release tries it again")
-                self.host.services[name]["created"] = hours_after_web(2.5)[0]  # the third undone move
-                self.now = hours_after_web(3)[1]
+                self.host.services[name]["created"] = hours_after_release(2.5)[0]  # the third undone move
+                self.now = hours_after_release(3)[1]
                 facts = self.drift()
                 self.assertEqual(list(facts), [f"drift:{service}:{A}"])
                 self.assertIn(f"{service} runs {OLD_PROXY}, but the active version {A[:12]} runs {PROXY}"
@@ -1842,40 +1736,35 @@ class DriftTests(unittest.TestCase):
                               f"{service} differs from the definition of the active version {A[:12]}",
                               facts[f"drift:{service}:{A}"])
                 self.host.services[name] = running(wanted()[service]["image"], AFTER, service)
-                self.host.services[name]["created"] = hours_after_web(2.7)[0]  # past the release's own retries
+                self.host.services[name]["created"] = hours_after_release(2.7)[0]  # past the release's own retries
                 self.assertEqual(self.drift(), {}, "recreated by hand from the version's files")
                 self.now = services.epoch(moment(AFTER)) + 1
 
     def test_a_newer_admitted_version_leaves_drift_to_its_release(self):
         self.host.services[LEDGER] = running(OLD_SERVICE, BEFORE, None)
-        self.host.services[LEDGER]["created"] = hours_after_web(2.5)[0]
-        self.now = hours_after_web(3)[1]
+        self.host.services[LEDGER]["created"] = hours_after_release(2.5)[0]
+        self.now = hours_after_release(3)[1]
         self.assertIn(f"drift:ledger:{A}", self.drift())
         self.github.approved.return_value = TARGET  # B, not yet released or failed: its own notices say so
         self.assertEqual(self.drift(), {})
 
 
 class SettledHost:
-    """The release containers and compose services of version A as Docker reports them, its Web routed."""
+    """The release containers and compose services of version A as Docker reports them."""
 
     def __init__(self, state: Path):
-        image, service = TARGET["image"], TARGET["service"]
+        service = TARGET["service"]
         self.state = state
         self.config = release.Config(state=state, data=state / "unread")  # no disk of this machine is judged
-        self.containers = {WEB + A: [True, A, image], PAPER + A: [True, A, service],
-                           LIVE + A: [True, A, service], WEB + D: [False, D, image], LIVE + D: [False, D, service]}
+        self.containers = {PAPER + A: [True, A, service], LIVE + A: [True, A, service], LIVE + D: [False, D, service]}
         self.services = {}
-        for container in (LEDGER, MARKET_IMPORT, DOCKER_API, "atelier-edge"):
+        for container in (LEDGER, MARKET_IMPORT, DOCKER_API, "atelier-paper-router"):
             name = container.removeprefix("atelier-")
             self.services[container] = running(wanted()[name]["image"], BEFORE, name)
-        self.routed, self.about = WEB + A, {"status": 200, "version": "0.5.0"}
         self.unlike = []  # DockerHost.installed: what install-release.sh installed unlike the version's copies
 
     def disk_route(self):
         return WEB + A
-
-    def live_route(self):
-        return self.routed
 
     def exists(self, name):
         return name in self.containers
@@ -1891,13 +1780,12 @@ class SettledHost:
     def follower(self, name):
         return self.services.get(name)
 
+    def exec_probe(self, path):
+        raise AssertionError("this stand-in's notices are not watched")
+
     def definition(self, service, sha):
         assert (service, sha) == (TARGET["service"], A), "the routed version's own compose files"
         return COMPOSE
-
-    def probe(self, name, path, routed=False):
-        assert (name, path, routed) == (WEB + A, "/api/about", True)
-        return self.about
 
     def installed(self, service, sha):
         assert (service, sha) == (TARGET["service"], A)
@@ -1915,6 +1803,7 @@ class SettledTests(unittest.TestCase):
         self.github = Mock()
         self.github.approved.return_value = {**TARGET, "revision": A}
         self.github.docker_api.return_value = PROXY
+        self.github.version.return_value = "0.5.0"
         self.paper = Mock()
         self.paper.disk_route.return_value = self.paper.live_route.return_value = PAPER + A
         self.release = Mock(host=self.host, github=self.github, failed=self.host.state / "failed",
@@ -1939,22 +1828,21 @@ class SettledTests(unittest.TestCase):
     def test_a_host_on_the_routed_version_is_reported_live_once_with_what_stays(self):
         self.release.failed.mkdir()
         (self.release.failed / C).write_text("")
-        facts = self.settled([WEB + "0" * 40, "ghcr.io/qoeop/trade-service@sha256:" + "0" * 64])
+        facts = self.settled([LIVE + "0" * 40, "ghcr.io/qoeop/trade-service@sha256:" + "0" * 64])
         self.assertEqual(facts, {f"settled:{A}": (
-            f"v0.5.0 live: 7/7 services on {A[:12]} (Web, Paper controller, Live control, ledger, "
-            f"market-import, docker-api, edge). Kept for a return by hand: {D[:12]}. Cleaned this tick: "
-            f"trade-release-web-{'0' * 12}, trade-service@{'0' * 12}. Failed markers: {C[:12]}.")})
+            f"v0.5.0 live: 6/6 services on {A[:12]} (Paper controller, Live control, ledger, "
+            f"market-import, docker-api, paper-router). Kept for a return by hand: {D[:12]}. Cleaned this tick: "
+            f"trade-release-live-{'0' * 12}, trade-service@{'0' * 12}. Failed markers: {C[:12]}.")})
         self.assertEqual(list(self.settled()), [f"settled:{A}"], "the same fact: sent once (deploy/notices.py)")
 
     def test_each_part_off_the_version_is_named(self):
         cases = {
-            "Web is not routed": lambda: setattr(self.host, "routed", WEB + D),
             f"Paper controller runs {OLD_SERVICE}": lambda: self.host.containers[PAPER + A].__setitem__(2, OLD_SERVICE),
             "Paper controller is not routed": lambda: setattr(self.paper.live_route, "return_value", PAPER + D),
             "Live control is stopped": lambda: self.host.containers[LIVE + A].__setitem__(0, False),
             "Live control is not routed": lambda: self.host.containers[LIVE + D].__setitem__(0, True),
-            "edge differs from the version's definition":
-                lambda: self.host.services["atelier-edge"].__setitem__("hash", None),
+            "paper-router differs from the version's definition":
+                lambda: self.host.services["atelier-paper-router"].__setitem__("hash", None),
             "ledger differs from the version's definition":
                 lambda: self.host.services[LEDGER].__setitem__("image", OLD_SERVICE),
         }
@@ -1965,7 +1853,7 @@ class SettledTests(unittest.TestCase):
                 [(key, text)] = self.settled().items()
                 self.assertEqual(key, f"settled:{A}:diverged")
                 self.assertIn(said, text)
-                self.assertIn("v0.5.0 is routed, but 1 of 7 services do not match its admitted record", text)
+                self.assertIn("v0.5.0 is committed, but 1 of 6 services do not match its admitted record", text)
 
     def test_a_launcher_or_unit_unlike_the_versions_copy_is_named_beside_the_live_notice(self):
         # Doctor 20261122-34: the release service cannot write /opt or /etc, and nothing said a version changed them.
@@ -1999,9 +1887,7 @@ class SettledTests(unittest.TestCase):
             installed[2][1].unlink()
             self.assertEqual(host.installed(TARGET["service"], A), [str(installed[0][1]), str(installed[2][1])])
 
-    def test_an_unread_version_names_the_revision_and_a_newer_admitted_version_says_nothing(self):
-        self.host.about = {"status": 502}
-        self.assertIn(f"{A[:12]} live: 7/7 services on {A[:12]}", self.settled()[f"settled:{A}"])
+    def test_a_newer_admitted_version_says_nothing(self):
         self.github.approved.return_value = TARGET  # B is on its way, or failed: its own notices say so
         self.assertEqual(self.settled(), {})
 
@@ -2051,14 +1937,13 @@ def compose_services(path: Path) -> dict[str, dict[str, str]]:
 
 class ContainerLimitTests(unittest.TestCase):
     ROOT = Path(__file__).resolve().parents[2] / "deploy"
-    FILES = ("compose.yaml", "remote/compose.yaml", "remote/cd.compose.yaml", "remote/paper-cd.compose.yaml")
+    FILES = ("compose.yaml", "remote/compose.yaml", "remote/paper-cd.compose.yaml")
 
     def test_every_memory_limited_compose_service_swaps_nothing_and_the_proxies_cap_pids(self):
         services = {(name, file): keys for file in self.FILES for name, keys in compose_services(self.ROOT / file).items()}
         for (name, file), keys in services.items():
             if "mem_limit" in keys:
                 self.assertEqual(keys.get("memswap_limit"), keys["mem_limit"], f"{file} {name}")
-        for name, file in (("docker-api", "compose.yaml"), ("oauth2", "remote/compose.yaml"), ("edge", "remote/compose.yaml"),
-                           ("ide-router", "remote/cd.compose.yaml"), ("paper-router", "remote/paper-cd.compose.yaml")):
+        for name, file in (("docker-api", "compose.yaml"), ("paper-router", "remote/paper-cd.compose.yaml")):
             self.assertIn("mem_limit", services[name, file], name)
             self.assertIn("pids_limit", services[name, file], name)

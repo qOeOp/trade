@@ -1,5 +1,5 @@
-"""Live's companion container in the existing Web transaction; no separate release state machine. Every release
-host pairs one: the product owns the custody root, its account lock and every input a control reads."""
+"""A release's Live control, in the release's own transaction; no separate release state machine. Every release
+pairs one: the product owns the custody root, its account lock and every input a control reads."""
 
 from contextlib import contextmanager
 from collections.abc import Callable
@@ -65,8 +65,8 @@ CONTROL_RUNTIME = [*UNPRIVILEGED, "--cap-add", "DAC_READ_SEARCH", "--env", "TRAD
                    "--mount", "type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock"]
 
 class LiveHost:
-    def __init__(self, web, source):
-        self.web, self.source, self.state = web, source, web.state
+    def __init__(self, host, source):
+        self.host, self.source, self.state = host, source, host.state
         self.root = self.state / ROOT
 
     def directory(self, name: str) -> Path:
@@ -78,14 +78,14 @@ class LiveHost:
     def socket(self, name: str) -> Path:
         return self.directory(name) / "socket"
 
-    def name(self, web: str) -> str:
-        return LIVE + revision(web)
+    def name(self, release: str) -> str:
+        return LIVE + revision(release)
 
     def facts(self) -> dict:
         """What this host gives every control (HOST_FIELDS): the reader profile each tick writes and the market
         directory, in its controls' snapshot format: execution only on a host that set TRADE_LIVE_EXECUTION_ONLY."""
-        return {"format": EXECUTION if self.web.config.live_execution_only else CONTROL, "root": str(self.root),
-                "research_ledger": str(self.state / READER), "market_root": str(self.web.config.data / "market")}
+        return {"format": EXECUTION if self.host.config.live_execution_only else CONTROL, "root": str(self.root),
+                "research_ledger": str(self.state / READER), "market_root": str(self.host.config.data / "market")}
 
     def snapshot(self, name: str) -> dict:
         return snapshot(self.configuration(name), self.socket(name) / "control.sock")
@@ -145,7 +145,7 @@ class LiveHost:
         """Build the candidate's snapshot from this host's inputs, creating the custody root on a new host's install.
 
         A running control and its prepared runs keep what they started with. The custody root never moves.
-        `owner` is the revision of the routed Web, whose control owns the account; None only at install.
+        `owner` is the committed revision, whose control owns the account; None only at install.
         """
         self.ensure_root()
         host = self.facts()
@@ -155,9 +155,9 @@ class LiveHost:
                 raise RuntimeError("Live custody root changed; a release cannot move the account's runs")
             self.checked(previous)
         sha = target["revision"]
-        self.web.pull(target.get("service"), SERVICE_REF, sha)
+        self.host.pull(target.get("service"), SERVICE_REF, sha)
         # The record pairs the runtime with the service and CI checked their build inputs (ceremony audit A3).
-        if not self.source.ancestor(self.web.pull(target.get("runtime"), RUNTIME_REF), sha):
+        if not self.source.ancestor(self.host.pull(target.get("runtime"), RUNTIME_REF), sha):
             raise RuntimeError("admitted runtime was not built from main")
         self.source.ensure(target)
         name = WEB + sha
@@ -166,7 +166,7 @@ class LiveHost:
         path = self.configuration(name)
         if os.path.lexists(path) and read_object(path) != value:
             # Left by an attempt that created no control before the host's inputs changed; a control binds it.
-            if self.web.exists(self.name(name)):
+            if self.host.exists(self.name(name)):
                 raise RuntimeError("retained Live configuration binds different inputs")
             durable_json(path, value, mode=0o600)
         elif not os.path.lexists(path):
@@ -191,8 +191,6 @@ class LiveHost:
         # Every mount is the release's own state or an existing reader volume; never load key bytes. The state mount
         # holds the reader profile (research_ledger); the custody root and socket directory are writable over it.
         args = ["--user", f"{owner.st_uid}:{owner.st_gid}", *CONTROL_RUNTIME, "--network", BACKEND,
-                # Telegram notices end with the run's page here (live/notify.py).
-                "--env", f"TRADE_PAGE=https://{self.web.config.domain}",
                 "--group-add", str(DOCKER_SOCKET.stat().st_gid),
                 "--mount", f"type=bind,src={root},dst={root}" + (",readonly" if helper else ""),
                 "--mount", f"type=bind,src={self.state},dst={self.state},readonly"]
@@ -215,22 +213,22 @@ class LiveHost:
 
     def create(self, name: str, service: str) -> None:
         control = self.name(name)
-        self.web.discard_failed(control, LIVE)
-        self.web.docker("create", "--name", control, "--init", *contained("768m", "0.75"), *self.common(name), service, "python", "-m", "cli.main", "live", "serve",
+        self.host.discard_failed(control, LIVE)
+        self.host.docker("create", "--name", control, "--init", *contained("768m", "0.75"), *self.common(name), service, "python", "-m", "cli.main", "live", "serve",
                         "--configuration", str(self.configuration(name)),
                         "--release-state", str(self.state), "--release-web", name)
         self.checked(name)
 
     def checked(self, name: str) -> dict:
         control = self.name(name)
-        found = self.web.checked(control, LIVE)
+        found = self.host.checked(control, LIVE)
         value = self.snapshot(name)
-        command = json.loads(self.web.docker("inspect", "--format", "{{json .Config.Cmd}}", found["id"]))
+        command = json.loads(self.host.docker("inspect", "--format", "{{json .Config.Cmd}}", found["id"]))
         expected = ["python", "-m", "cli.main", "live", "serve", "--configuration", str(self.configuration(name)),
                     "--release-state", str(self.state), "--release-web", name]
         if command != expected or not SERVICE_REF.fullmatch(found["image"]):
-            raise RuntimeError("Live controller command or image differs from its bound Web release")
-        mounts = json.loads(self.web.docker("inspect", "--format", "{{json .Mounts}}", found["id"]))
+            raise RuntimeError("Live controller command or image differs from its bound release")
+        mounts = json.loads(self.host.docker("inspect", "--format", "{{json .Mounts}}", found["id"]))
         bindings = {row["Destination"]: (row["Source"], row["RW"]) for row in mounts if row["Type"] == "bind"}
         for path, writable in ((value["root"], True), (str(self.state), False), (str(self.socket(name)), True)):
             if bindings.get(path) != (path, writable):
@@ -242,12 +240,12 @@ class LiveHost:
     def start(self, name: str) -> None:
         facts = self.checked(name)
         if not facts["running"]:
-            self.web.docker("start", facts["id"])
+            self.host.docker("start", facts["id"])
 
-    def restore(self, web: str) -> None:
-        """Keep the routed Web's control running: it owns the account."""
-        self.start(web)
-        self.health(web)
+    def restore(self, name: str) -> None:
+        """Keep the committed release's control running: it owns the account."""
+        self.start(name)
+        self.health(name)
 
     def health(self, name: str) -> None:
         facts = self.checked(name)
@@ -258,7 +256,7 @@ class LiveHost:
             "r=c.getresponse();d=json.loads(r.read());assert r.status==200 and d['ok'] is True;"
             "assert isinstance(d['data']['runs'],list)"
         )
-        self.web.docker("exec", facts["id"], "python", "-c", code,
+        self.host.docker("exec", facts["id"], "python", "-c", code,
                         str(self.socket(name) / "control.sock"), timeout=30)
 
     def warm(self, name: str) -> None:
@@ -307,7 +305,7 @@ class LiveHost:
                     raise RuntimeError("Live idle inspection needs the admitted immutable service image")
                 inputs = self.common(name, helper=True)  # a directory the host lacks is no busy Live (#6984)
                 try:
-                    value = json.loads(self.web.docker(
+                    value = json.loads(self.host.docker(
                         "run", "--rm", "--init", "--read-only", "--tmpfs", "/tmp:rw,nosuid,size=67108864",
                         "--memory", "256m", *inputs, "--entrypoint", "python", service,
                         "-m", "cli.main", "live", "release-inspect", "--configuration", str(self.configuration(name)),
@@ -316,7 +314,7 @@ class LiveHost:
                     value = {"state": "unavailable"}
                 held()
                 if value in ({"state": "busy"}, {"state": "unavailable"}):
-                    raise LiveBusy("Live is active or unresolved; keep the current Web/control pair")
+                    raise LiveBusy("Live is active or unresolved; keep the current release")
                 elif value != {"state": "idle"}:
                     raise ReleaseRefusal("Live idle observation is unavailable", "Live idle observation unavailable")
             yield held
@@ -332,22 +330,22 @@ class LiveHost:
         runs = self.root / "runs"
         return found | {read_object(path)["runtime"]["image_ref"] for path in runs.glob("*/inputs/manifest.json")}
 
-    def prune(self, kept: set[str]) -> None:
-        """After the controllers are pruned, remove each revision directory that neither a kept revision nor a
-        remaining controller uses. Its configuration is a derived snapshot; the custody root is no revision's."""
+    def prune(self) -> None:
+        """After the controllers are pruned, remove each revision directory that no remaining controller uses. Its
+        configuration is a derived snapshot; the custody root is no revision's."""
         directory = self.state / "live"
         if not directory.is_dir():
             return  # no control was paired yet
-        here = kept | {revision(name, LIVE) for name in self.web.managed(LIVE)}
+        here = {revision(name, LIVE) for name in self.host.managed(LIVE)}
         for path in directory.iterdir():
             if REVISION.fullmatch(path.name) and path.name not in here and not path.is_symlink() and path.is_dir():
                 shutil.rmtree(path)
 
     def stop_others(self, kept: str) -> None:
-        """Stop every running control but the one of Web `kept`, which owns the account. The caller holds the account
+        """Stop every running control but release `kept`'s, which owns the account. The caller holds the account
         lock and saw Live idle (or holds a pending journal, under which no other control admits an effect), so no
         other control holds a run or an unresolved request. A stopped control keeps its restart policy: a rollback
         starts it again (`restore`), and Docker does not restart a container stopped by hand."""
-        for control in self.web.managed(LIVE, running_only=True):
+        for control in self.host.managed(LIVE, running_only=True):
             if WEB + revision(control, LIVE) != kept:
-                self.web.docker("stop", "--time", "30", self.web.checked(control, LIVE)["id"], timeout=60)
+                self.host.docker("stop", "--time", "30", self.host.checked(control, LIVE)["id"], timeout=60)

@@ -1,9 +1,9 @@
 """Replacement of the Paper API, never of its independently running strategies.
 
 The Paper controller moves only inside the release of the same version (deploy/release.py Release.apply): 0.x keeps
-no compatibility between versions, so Web N never serves beside a Paper controller N-1 once a release settles.
+no compatibility between versions, so Live control N never serves beside a Paper controller N-1 once a release settles.
 `prepare` refuses before the release's journal; `start` warms the candidate beside the routed controller, unrouted;
-`switch` hands it the API in one route change, under the Live account lock, right after the Web's route is committed
+`switch` hands it the API in one route change, under the Live account lock, right after the release is committed
 (ceremony audit D3: the release's one journal covers Paper too, so there is no second journal or held-starts phase).
 A rollback stops the candidate, or routes the previous controller back when a return by hand routed it (`restore`).
 """
@@ -37,8 +37,7 @@ class PaperRelease:
         sha = target["revision"]
         self.host.normalize()  # also ends a held-starts route an earlier version's control left (ceremony audit D3)
         # The release's one memory wait: its Paper and Live control candidates start beside the routed ones
-        # (RELEASE_MEMORY_MIB), the Live control one also when Paper already serves this revision. The Web is replaced in
-        # place.
+        # (RELEASE_MEMORY_MIB), the Live control one also when Paper already serves this revision.
         if not self.host.memory_available():
             raise HostCondition("insufficient memory for the release's candidates",
                                 f"host memory below the {RELEASE_MEMORY_MIB} MiB a handoff needs; the release waits")

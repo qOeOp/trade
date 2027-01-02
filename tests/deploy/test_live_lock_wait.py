@@ -137,7 +137,7 @@ class LiveLockWaitTests(unittest.TestCase):
         recover.assert_not_called()
         self.assertEqual(self.clock.sleeps, [.1])
         self.assertEqual(len(inspections), 3)  # the owner's, the candidate's, the final admission's
-        self.assertEqual((self.host.disk, self.host.live), (WEB + B, WEB + B))
+        self.assertEqual(self.host.disk, WEB + B)
         self.assertFalse(self.release.transaction.exists())
         self.assertFalse(self.release.failed.exists())
 
@@ -185,8 +185,8 @@ class LiveLockWaitTests(unittest.TestCase):
         self.assertEqual(inspections, [True, True])  # the owner's and the candidate's; none after expiry
         self.assertTrue(self.release.transaction.exists())
         self.assertFalse(self.release.failed.exists())
-        self.assertFalse(self.host.containers[WEB + B], "the rollback stopped it before its lock wait expired")
-        self.assertEqual((self.host.disk, self.host.live), (WEB + A, WEB + A))
+        self.assertTrue(self.host.containers[self.live.name(WEB + A)], "the previous control answers a stop meanwhile")
+        self.assertEqual(self.host.disk, WEB + A)
         diagnostic = self.errors.getvalue()
         self.assertIn("Primary release failure: account lock wait expired", diagnostic)
         self.assertIn("Release recovery failure: account lock wait expired", diagnostic)
@@ -199,7 +199,6 @@ class LiveLockWaitTests(unittest.TestCase):
         self.fake_clock()
         self.live.prepare(A, PAIR)
         self.release.journal(WEB + B, WEB + A)
-        self.host.live = WEB + B
         self.host.idle = "busy"
         self.host.inspect_hook = Mock(side_effect=AssertionError("recovery must not inspect idle"))
         self.hold_reader()
@@ -207,7 +206,7 @@ class LiveLockWaitTests(unittest.TestCase):
         self.release.recover()
         self.host.inspect_hook.assert_not_called()
         self.assertEqual(self.clock.sleeps, [.1])
-        self.assertEqual((self.host.disk, self.host.live), (WEB + A, WEB + A))
+        self.assertEqual(self.host.disk, WEB + A)
         self.assertTrue(self.release.failed.joinpath(B).exists())
 
     def test_replaced_lock_is_not_reopened_after_wait(self):
@@ -305,7 +304,6 @@ class LiveLockWaitTests(unittest.TestCase):
         self.release.paper().host.running[PAPER + B] = True
         self.release.journal(WEB + B, WEB + A)
         self.durable_routes(WEB + B)
-        self.host.live = WEB + B
         self.host.idle = "busy"
         self.host.inspect_hook = Mock(side_effect=AssertionError("recovery must not inspect idle"))
         original_transaction = self.release.transaction.read_bytes()
@@ -346,7 +344,7 @@ class LiveLockWaitTests(unittest.TestCase):
         self.clock.after_sleep = withdraw
         with self.assertRaisesRegex(RuntimeError, "CI eligibility"):
             self.release.apply(PAIR)
-        self.assertEqual((self.host.disk, self.host.live), (WEB + A, WEB + A))
+        self.assertEqual(self.host.disk, WEB + A)
         self.assertIn("Primary release failure: CI eligibility changed", self.errors.getvalue())
 
     def test_protected_change_during_wait_is_rechecked_before_commit(self):
@@ -358,7 +356,7 @@ class LiveLockWaitTests(unittest.TestCase):
             self.host.protected_identity["paper-worker"]["id"] = "independent-replacement"
 
         self.clock.after_sleep = change
-        with self.assertRaises(AssertionError):
+        with self.assertRaisesRegex(RuntimeError, "protected identity changed"):
             self.release.apply(PAIR)
         self.assertEqual(self.host.disk, WEB + A)
         self.assertEqual(self.host.protected_identity["paper-worker"]["id"], "independent-replacement")
@@ -371,15 +369,15 @@ class LiveLockWaitTests(unittest.TestCase):
             finally:
                 os.close(descriptor)
 
-        warm = self.host.warm
-        self.host.warm = Mock(side_effect=lambda *args, **kwargs: (assert_health_unlocked(), warm(*args, **kwargs)))
-        self.live.health = self.live.warm = Mock(side_effect=assert_health_unlocked)
+        warm = self.live.warm
+        self.live.warm = Mock(side_effect=lambda name: (assert_health_unlocked(), warm(name)))
+        self.live.health = Mock(side_effect=assert_health_unlocked)
         self.release.apply(PAIR)
         self.host.on_warm = lambda _: setattr(self.host, "idle", "busy")
         self.release.apply({**PAIR, "revision": C})  # rolled back, waits (doctor 20261122-31)
         self.assertEqual(list(self.release.waits), [f"wait:host:{C}:Live account admission unavailable"])
         self.live.health.assert_called()
-        self.host.warm.assert_called()
+        self.live.warm.assert_called()
 
 
 class ReleaseDiagnosticTests(unittest.TestCase):
@@ -458,7 +456,7 @@ class ReleaseDiagnosticTests(unittest.TestCase):
         output = io.StringIO()
         with patch.object(sys, "argv", ["deploy.release", "tick"]), \
                 patch("deploy.release_host.Config.installed", return_value=Config()), \
-                patch("deploy.web_host.WebHost", side_effect=RuntimeError(secret)), \
+                patch("deploy.exec_host.ExecHost", side_effect=RuntimeError(secret)), \
                 redirect_stderr(output), self.assertRaises(SystemExit) as raised:
             runpy.run_module("deploy.release", run_name="__main__")
         self.assertEqual(raised.exception.code, 1)

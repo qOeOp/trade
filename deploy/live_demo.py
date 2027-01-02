@@ -28,7 +28,7 @@ from .durable import durable_json
 from .live_host import CONTROL_RUNTIME
 from .release_host import BACKEND, LEDGER, READERS, until_ready
 from .update import Docker, read_env
-from .web_host import reader_profiles
+from .exec_host import reader_profiles
 
 
 NAME = "trade-live-demo"
@@ -90,7 +90,7 @@ def install(directory: Path, values: dict[str, str], retire: Callable[[], None])
         os.close(os.open(staged / "account.lock", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600))
         os.rename(staged, root)
     socket.mkdir(mode=0o700, exist_ok=True)
-    reader_profiles(directory / "profiles")  # as the release host's Web has them
+    reader_profiles(directory / "profiles")  # as the release host's controls have them
     value = {"format": LOCAL, "root": str(root), "research_ledger": str(directory / READER),
              "market_root": str(market), "runtime": runtime, "socket": str(socket / "control.sock")}
     file = directory / "configuration.json"

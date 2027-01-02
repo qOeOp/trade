@@ -1,5 +1,5 @@
-"""The owner's host commands for execution over SSH (deploy/remote/exec-passphrase, deploy/remote/live-key): the
-passphrase hash the Live control checks, and API keys typed on the host that reach only the control's stdin."""
+"""The owner's commands on the execution host (deploy/remote/exec-passphrase, live-key, live-stop): the passphrase hash
+the Live control checks, API keys typed on the host that reach only the control's stdin, and a stop without the workstation."""
 
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
@@ -9,11 +9,13 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from live import passphrase, state
+from deploy.release_host import route_config
+from live import passphrase, runs, state
 
 REMOTE = Path(__file__).resolve().parents[2] / "deploy" / "remote"
 SECRET = "correct horse battery staple"
@@ -130,6 +132,90 @@ class LiveKeyCommandTests(unittest.TestCase):
                 self.command.main(["remove", "--environment", "live", "--ref", "a" * 32])
         with self.assertRaises(SystemExit):
             self.command.main(["remove", "--environment", "live", "--ref", "not-a-ref"])
+
+
+class LiveStopCommandTests(unittest.TestCase):
+    """deploy/remote/live-stop: the host's own stop, which must work at every moment of a release."""
+
+    A, B = "a" * 40, "b" * 40
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.base = Path(directory.name).resolve()
+        self.command = load("live-stop")
+        self.command.STATE, self.command.ROOT = self.base, self.base / "live-root"
+        self.controls = [self.B, self.A]  # newest first, as `docker ps` lists them
+        self.calls, self.failing = [], None
+
+    def commit(self, sha):
+        (self.base / "router").mkdir(exist_ok=True)
+        (self.base / "router/active.json").write_text(json.dumps(route_config("trade-release-web-" + sha)))
+
+    def docker(self, argv, **kwargs):
+        self.calls.append(argv)
+        if argv[1] == self.failing:
+            return subprocess.CompletedProcess(argv, 1, "", "the daemon said no")
+        out = {"inspect": "image-of-" + argv[-1][-1] + "\n", "run": '{"state": "stop_requested"}'}.get(argv[1])
+        if argv[1] == "ps":
+            out = "live-7\n" if "-a" not in argv else "".join(f"trade-release-live-{sha}\n" for sha in self.controls)
+        return subprocess.CompletedProcess(argv, 0, out, "")
+
+    def run_command(self, *argv):
+        with patch.object(self.command.subprocess, "run", side_effect=self.docker), \
+                patch("sys.stdout", io.StringIO()) as printed:
+            self.assertEqual(self.command.main(list(argv)), 0)
+        return printed.getvalue()
+
+    def used(self):
+        return next(arg for arg in self.calls[-1] if arg.startswith("image-of-"))
+
+    def test_it_takes_the_committed_releases_image_else_the_newest_controls(self):
+        self.commit(self.A)  # while B is being prepared beside it
+        self.run_command("live-7")
+        self.assertEqual(self.used(), "image-of-a")
+        self.controls = [self.B]  # the committed control was removed by hand
+        self.run_command("live-7")
+        self.assertEqual(self.used(), "image-of-b")
+        (self.base / "router/active.json").unlink()
+        self.controls = [self.B, self.A]
+        self.run_command("live-7")
+        self.assertEqual(self.used(), "image-of-b")
+
+    def test_without_a_run_it_names_those_whose_runner_is_up(self):
+        self.assertEqual(self.run_command(), "live-7\n")
+        self.assertEqual([call[1] for call in self.calls], ["ps"], "it starts nothing")
+
+    def test_a_wrong_argument_no_control_or_a_docker_failure_is_said(self):
+        for argv, said in ((["--root=/x"], "usage"), (["live-7", "x"], "usage"), (["live-7"], "the daemon said no")):
+            self.failing = "run"
+            with self.subTest(argv), self.assertRaisesRegex(SystemExit, said):
+                self.run_command(*argv)
+        self.controls = []
+        with self.assertRaisesRegex(SystemExit, "no Live control"):
+            self.run_command("live-7")
+
+    def test_what_it_runs_writes_the_products_stop_beside_a_control_that_is_down(self):
+        """The command it gives the container, run here on a custody root no control serves."""
+        root = self.base / "live-root"
+        inputs = root / "runs/live-7/inputs"
+        inputs.mkdir(parents=True, mode=0o700)
+        (root / "runs/live-7/out").mkdir(mode=0o700)
+        for path in (root, root / "runs", root / "runs/live-7"):
+            path.chmod(0o700)
+        for path, text in ((root / "account.lock", ""), (inputs / "manifest.json", json.dumps({
+                "format": runs.MANIFEST_FORMAT, "run_id": "live-7", "research_at": "0" * 32}))):
+            path.write_text(text)
+            path.chmod(0o600)
+        self.commit(self.A)
+        self.run_command("live-7")
+        command = self.calls[-1][self.calls[-1].index("image-of-a") + 1:]
+        self.assertEqual(command[:3], ["python", "-m", "cli.main"])
+        done = subprocess.run([sys.executable, *command[1:]], capture_output=True, text=True, check=False, timeout=60,
+                              cwd=REMOTE.parents[1])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(done.stdout)["state"], "stop_requested")
+        self.assertTrue((root / "runs/live-7/out/STOP").exists())
 
 
 if __name__ == "__main__":

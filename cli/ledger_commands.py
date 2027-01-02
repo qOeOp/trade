@@ -137,7 +137,7 @@ COMMANDS = [
         "head; status gives running false "
         "when the ledger is not readable, and adds remote: where it is published, null when nowhere, and unpublished: "
         "whether that copy's last known head lacks a commit of the ledger's, behind_seconds: the age of the oldest "
-        "commit it lacks, and diverged: its head is not an ancestor of the ledger's, so another writer changed it); check adds ledger_commit; "
+        "commit it lacks, and diverged: its head is not an ancestor of the ledger's, so another writer changed it); check adds ledger_commit, paper_backup_behind_seconds and origin_diverged; "
         "run adds server_exit"),
          option("action", choices=("start", "stop", "status", "check", "run"),
                 help="start (a ledger the service holds: ledger init), stop (not a service compose runs) or status; "

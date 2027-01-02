@@ -607,10 +607,20 @@ def paper_backup_behind() -> int | None:
         return None  # the check says whether the ledger answers; an unknown delay never fails it
 
 
+def origin_diverged(ledger: db.LedgerProfile) -> bool | None:
+    """Whether the ledger's origin no longer continues its history (publish.state), which a mirror cannot follow; None
+    when it cannot be told."""
+    try:
+        with db.connect(ledger, "reader") as conn:
+            return publish.state(conn)["diverged"]
+    except Exception:
+        return None  # as above: the check says whether the ledger answers
+
+
 def check(ledger: db.LedgerProfile, controllers: Path | None = None) -> dict:
     """ledger service check: the ledger read with its reader account at the schema version this code reads
-    (the container's healthcheck), and how long Paper's backup has been behind, which the host's release tick reads
-    (deploy/notices.py). With `controllers`, also both databases with the accounts of
+    (the container's healthcheck), and how long Paper's backup has been behind and whether its origin diverged, which the host's
+    release tick reads (deploy/notices.py). With `controllers`, also both databases with the accounts of
     `<controllers>/service.json`, as the Paper controller reads them: a start writes that file last, after it made
     the Paper database, so until then (or while it still holds a previous service's accounts) the check fails."""
     with db.read_as_of(ledger) as conn:
@@ -620,4 +630,4 @@ def check(ledger: db.LedgerProfile, controllers: Path | None = None) -> dict:
             with db.read_as_of(db.LedgerProfile(name, name, Path(controllers), kind=None, holds=holds)):
                 pass
     return {"action": "check", "running": True, "ledger_commit": commit,
-            "paper_backup_behind_seconds": paper_backup_behind()}
+            "paper_backup_behind_seconds": paper_backup_behind(), "origin_diverged": origin_diverged(ledger)}

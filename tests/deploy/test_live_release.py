@@ -21,10 +21,10 @@ from deploy.live_host import LIVE, LiveHost
 from deploy.notices import Notices
 from deploy.release import Release, failure_summary
 from deploy.release_host import PULL_TIMEOUT_SECONDS, PULL_WAIT_SECONDS, RELEASE_MEMORY_MIB
-from deploy.release_host import FRONTEND, RUNTIME_REF, SERVICE_REF, SOURCE, WEB, Config
-from deploy.web_host import WebHost
+from deploy.release_host import RUNTIME_REF, SERVICE_REF, SOURCE, WEB, Config
+from deploy.exec_host import ExecHost
 from deploy.refusals import DockerFailure, HostCondition, ReleaseRefusal
-from tests.deploy._fakes import (A, B, C, OWNER, PAIR, RUNTIME, SERVICE, TARGET, Crash, PairHost, PairLive,
+from tests.deploy._fakes import (A, B, C, OWNER, PAIR, RUNTIME, SERVICE, Crash, PairHost, PairLive,
                                  paper_release)
 
 
@@ -56,15 +56,11 @@ class PairedReleaseTests(unittest.TestCase):
 
         self.release.clear = checked_clear
 
-    def test_two_releases_keep_their_companion_and_socket(self):
+    def test_two_releases_each_bring_their_own_control(self):
         self.release.apply(PAIR)
         self.release.apply({**PAIR, "revision": C})
         self.assertEqual(self.host.disk, WEB + C)
-        self.assertEqual(self.host.live, WEB + C)
         self.assertEqual(self.live.created, [(WEB + B, SERVICE), (WEB + C, SERVICE)])
-        self.assertEqual(self.host.socket_mounts, {
-            WEB + B: self.host.state / "live" / B / "socket",
-            WEB + C: self.host.state / "live" / C / "socket"})
         self.assertEqual(self.host.controls, [("start", WEB + B), ("stop", WEB + A),
                                              ("start", WEB + C), ("stop", WEB + B)])
 
@@ -95,7 +91,7 @@ class PairedReleaseTests(unittest.TestCase):
         self.release.apply(PAIR)  # a host condition: the version waits (doctor 20261122-31)
         self.assertEqual(list(self.release.waits), [f"wait:host:{B}:host memory below the {RELEASE_MEMORY_MIB} MiB a "
                                                     "handoff needs; the release waits"])
-        self.assertEqual((self.host.disk, self.host.live, self.host.containers), (WEB + A, WEB + A, before))
+        self.assertEqual((self.host.disk, self.host.containers), (WEB + A, before))
         self.assertFalse(self.release.transaction.exists())
         self.release.recover()
         self.assertFalse(self.release.failed.exists())
@@ -130,7 +126,7 @@ class PairedReleaseTests(unittest.TestCase):
     def test_late_independent_cli_or_unknown_state_rolls_back_without_requiring_idle(self):
         self.host.on_warm = lambda name: name == WEB + B and setattr(self.host, "idle", "busy")
         self.release.apply(PAIR)  # rolled back; a Live run is the host's, not a verdict on B (doctor 20261122-31)
-        self.assertEqual((self.host.disk, self.host.live), (WEB + A, WEB + A))
+        self.assertEqual(self.host.disk, WEB + A)
         self.assertTrue(self.host.containers[LIVE + A])
         self.assertFalse(self.host.containers[LIVE + B])
         self.assertFalse(self.release.transaction.exists())
@@ -138,13 +134,13 @@ class PairedReleaseTests(unittest.TestCase):
         self.assertEqual(list(self.release.waits), [f"wait:host:{B}:Live account admission unavailable"])
 
     def test_failure_and_crash_restore_both_sides_and_never_stop_current_control(self):
-        self.host.fail = "crash"
+        self.live.crash = True
         with self.assertRaises(Crash):
             self.release.apply(PAIR)
         self.assertTrue(self.release.transaction.exists())
         self.assertTrue(self.host.containers[LIVE + A])
         self.assertTrue(self.host.containers[LIVE + B])
-        self.host.fail = None
+        self.live.crash = False
         self.release.recover()
         self.assertEqual(self.host.disk, WEB + A)
         self.assertEqual(self.host.controls, [("start", WEB + B), ("start", WEB + A), ("stop", WEB + B)])
@@ -307,15 +303,15 @@ class LiveHostBoundaryTests(unittest.TestCase):
         self.base = Path(temporary.name).resolve()
         self.market = self.base / "data/market"
         self.market.mkdir(parents=True)
-        self.web = WebHost(Config(state=self.base / "release", data=self.base / "data"))
-        self.web.state.mkdir(mode=0o700)
-        self.web.docker = Mock()
-        self.web.pull = Mock(return_value=A)
-        self.web.exists = Mock(return_value=False)
+        self.host = ExecHost(Config(state=self.base / "release", data=self.base / "data"))
+        self.host.state.mkdir(mode=0o700)
+        self.host.docker = Mock()
+        self.host.pull = Mock(return_value=A)
+        self.host.exists = Mock(return_value=False)
         self.source = Mock()
-        self.live = LiveHost(self.web, self.source)
+        self.live = LiveHost(self.host, self.source)
         self.live.owner = Mock(return_value=OWNER)
-        self.root = self.web.state / "live-root"
+        self.root = self.host.state / "live-root"
         self.live.prepare(None, PAIR)
 
     def test_a_runtime_built_off_main_writes_no_new_control(self):
@@ -333,7 +329,7 @@ class LiveHostBoundaryTests(unittest.TestCase):
     def test_the_snapshot_is_the_hosts_inputs_and_a_changed_market_reaches_only_a_new_control(self):
         self.assertEqual(self.live.snapshot(WEB + B), {
             "format": CONTROL, "root": str(self.root),
-            "research_ledger": str(self.web.state / "profiles/research.json"), "market_root": str(self.market),
+            "research_ledger": str(self.host.state / "profiles/research.json"), "market_root": str(self.market),
             "runtime": RUNTIME, "socket": str(self.live.socket(WEB + B) / "control.sock")})
         self.assertEqual(self.live.configuration(WEB + B).stat().st_mode & 0o777, 0o600)
         with patch.object(self.live, "checked") as checked:
@@ -342,7 +338,7 @@ class LiveHostBoundaryTests(unittest.TestCase):
         self.assertTrue(self.live.current(B))
         moved = self.base / "moved/market"
         moved.mkdir(parents=True)
-        self.web.config = dataclasses.replace(self.web.config, data=moved.parent)
+        self.host.config = dataclasses.replace(self.host.config, data=moved.parent)
         self.assertFalse(self.live.current(B))
         with self.live.barrier(WEB + B) as held:
             held()  # the owner stays inspectable: its custody is unchanged
@@ -352,7 +348,7 @@ class LiveHostBoundaryTests(unittest.TestCase):
         self.assertEqual(self.live.snapshot(WEB + B)["market_root"], str(self.market))
 
     def test_a_switch_to_execution_only_reaches_only_a_new_control_with_the_passphrase_read_only(self):
-        self.web.config = dataclasses.replace(self.web.config, live_execution_only=True)
+        self.host.config = dataclasses.replace(self.host.config, live_execution_only=True)
         self.assertFalse(self.live.current(B), "the owner's full control is not this host's mode")
         with patch.object(self.live, "checked"):
             self.live.prepare(B, {**PAIR, "revision": C})
@@ -389,12 +385,12 @@ class LiveHostBoundaryTests(unittest.TestCase):
                 self.live.configuration(WEB + B).write_bytes(original)
 
     def test_a_snapshot_without_a_control_follows_the_host_and_one_with_a_control_is_kept(self):
-        self.web.config = dataclasses.replace(self.web.config, data=self.base / "moved")
+        self.host.config = dataclasses.replace(self.host.config, data=self.base / "moved")
         (self.base / "moved/market").mkdir(parents=True)
         self.live.prepare(None, PAIR)  # the earlier attempt at B created no control
         self.assertEqual(self.live.snapshot(WEB + B)["market_root"], str(self.base / "moved/market"))
-        self.web.config = dataclasses.replace(self.web.config, data=self.base / "data")
-        self.web.exists.return_value = True
+        self.host.config = dataclasses.replace(self.host.config, data=self.base / "data")
+        self.host.exists.return_value = True
         with self.assertRaisesRegex(RuntimeError, "binds different inputs"):
             self.live.prepare(None, PAIR)
         self.assertEqual(self.live.snapshot(WEB + B)["market_root"], str(self.base / "moved/market"))
@@ -445,7 +441,7 @@ class LiveHostBoundaryTests(unittest.TestCase):
 
     def test_an_unfinished_creation_is_started_again_and_no_other_state_is_touched(self):
         shutil.rmtree(self.root)
-        staged = self.web.state / "live-root.new"
+        staged = self.host.state / "live-root.new"
         staged.mkdir(mode=0o700)
         (staged / "account.lock").touch(mode=0o600)
         (staged / "stray").write_text("")
@@ -454,20 +450,20 @@ class LiveHostBoundaryTests(unittest.TestCase):
         self.assertFalse(os.path.lexists(staged))
 
     def test_prune_and_runtimes_without_any_paired_control(self):
-        shutil.rmtree(self.web.state / "live")
+        shutil.rmtree(self.host.state / "live")
         shutil.rmtree(self.root)
-        self.web.managed = Mock(return_value=[])
-        self.live.prune(set())
+        self.host.managed = Mock(return_value=[])
+        self.live.prune()
         self.assertEqual(self.live.runtimes(), set())
-        self.assertFalse(os.path.lexists(self.web.state / "live"))
+        self.assertFalse(os.path.lexists(self.host.state / "live"))
 
     def test_control_and_inspector_mount_scopes_and_immutable_image_pair(self):
-        self.web.pull.assert_any_call(SERVICE, SERVICE_REF, B)
-        self.web.pull.assert_any_call(RUNTIME, RUNTIME_REF)
+        self.host.pull.assert_any_call(SERVICE, SERVICE_REF, B)
+        self.host.pull.assert_any_call(RUNTIME, RUNTIME_REF)
         self.source.ancestor.assert_any_call(A, B)  # the runtime's build commit is held to main
         with patch("deploy.live_host.DOCKER_SOCKET", self.root / "account.lock"), patch.object(self.live, "checked"):
             self.live.create(WEB + B, SERVICE)
-            control = self.web.docker.call_args.args
+            control = self.host.docker.call_args.args
             inspector = self.live.common(WEB + B, helper=True)
         self.assertIn(f"type=bind,src={self.root},dst={self.root}", control)
         self.assertIn(f"type=bind,src={self.root},dst={self.root},readonly", inspector)
@@ -475,7 +471,6 @@ class LiveHostBoundaryTests(unittest.TestCase):
         self.assertFalse(any("research.json" in arg for arg in control), "the state mount holds the reader profile")
         self.assertIn(f"type=bind,src={self.live.state},dst={self.live.state},readonly", control)
         self.assertIn(f"type=bind,src={self.live.socket(WEB + B)},dst={self.live.socket(WEB + B)}", control)
-        self.assertNotIn(FRONTEND, control)
         self.assertNotIn("--publish", control)
         self.assertIn(SERVICE, control)
         self.assertIn("--release-web", control)
@@ -508,7 +503,7 @@ class LiveHostBoundaryTests(unittest.TestCase):
         return sum(call.args[0] == "pull" for call in host.docker.call_args_list)
 
     def test_a_held_digest_is_checked_without_asking_the_registry(self):
-        host = WebHost(self.web.config)
+        host = ExecHost(self.host.config)
         self.engine(host, True)
         self.assertEqual(host.pull(SERVICE, SERVICE_REF, B), B)
         with self.assertRaisesRegex(RuntimeError, "differs from admission"):  # held or not, it is held to admission
@@ -516,7 +511,7 @@ class LiveHostBoundaryTests(unittest.TestCase):
         self.assertEqual(self.pulled(host), 0)
 
     def test_a_pull_that_fails_is_tried_again_and_fails_the_tick_only_when_every_try_fails(self):
-        host, out = WebHost(self.web.config), io.StringIO()
+        host, out = ExecHost(self.host.config), io.StringIO()
         failed = DockerFailure("pull", 1, self.NO_LOOKUP)
         with patch("deploy.release_host.time.sleep") as sleep, contextlib.redirect_stdout(out):
             self.engine(host, False, failed, failed, None)
@@ -539,7 +534,7 @@ class LiveHostBoundaryTests(unittest.TestCase):
         self.assertNotIn("SECRET", out.getvalue())
 
     def test_a_signature_whose_url_was_cut_off_is_not_logged(self):
-        host, out = WebHost(self.web.config), io.StringIO()
+        host, out = ExecHost(self.host.config), io.StringIO()
         said = 'Get "https://x.example/blob?sig=' + "SECRET" * 300 + '": dial tcp: i/o timeout'
         error = subprocess.CompletedProcess([], 1, "", said)
         with patch("deploy.release_host.subprocess.run", return_value=error), \
@@ -550,7 +545,7 @@ class LiveHostBoundaryTests(unittest.TestCase):
         self.assertNotIn("SECRET", out.getvalue())
 
     def test_the_tries_of_one_pull_share_its_time(self):
-        host, clock = WebHost(self.web.config), [0.0]
+        host, clock = ExecHost(self.host.config), [0.0]
         self.engine(host, False, *[DockerFailure("pull", 1, "EOF")] * 4)
         docker = host.docker.side_effect
 
@@ -570,7 +565,7 @@ class LiveHostBoundaryTests(unittest.TestCase):
     def test_execution_image_admission_checks_actual_platform_source_revision_and_digest(self):
         image = {"Architecture": "amd64", "RepoDigests": [SERVICE], "Config": {"Labels": {
             "org.opencontainers.image.revision": B, "org.opencontainers.image.source": SOURCE}}}
-        host = WebHost(self.web.config)
+        host = ExecHost(self.host.config)
         host.docker = Mock(side_effect=lambda *args, **kwargs: json.dumps(image) if args[0] == "image" else "")
         self.assertEqual(host.pull(SERVICE, SERVICE_REF, B), B)
         variants = []
@@ -602,8 +597,8 @@ class LiveHostBoundaryTests(unittest.TestCase):
         mounts = [{"Type": "bind", "Source": path, "Destination": path, "RW": writable}
                   for path, writable in ((value["root"], True), (str(self.live.state), False),
                                          (str(self.live.socket(name)), True))]
-        self.web.checked = Mock(return_value={"id": "control-id", "image": SERVICE, "running": True})
-        self.web.docker.side_effect = lambda *args, **kwargs: json.dumps(command if "Cmd" in args[2] else mounts)
+        self.host.checked = Mock(return_value={"id": "control-id", "image": SERVICE, "running": True})
+        self.host.docker.side_effect = lambda *args, **kwargs: json.dumps(command if "Cmd" in args[2] else mounts)
         self.assertEqual(self.live.checked(name)["id"], "control-id")
         mounts[1]["RW"] = True
         with self.assertRaisesRegex(RuntimeError, "mounts differ"):
@@ -623,21 +618,11 @@ class LiveHostBoundaryTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "private release binding"):
             self.live.prepare(None, PAIR)
 
-    def test_web_mount_is_read_only(self):
-        self.web.docker.reset_mock()
-        self.web.create(WEB + B, TARGET["image"], live_socket=self.live.socket(WEB + B))
-        command = self.web.docker.call_args_list[0].args
-        self.assertIn(f"type=bind,src={self.live.socket(WEB + B)},dst=/run/trade-live,readonly", command)
-        self.assertIn("--live-socket=/run/trade-live/control.sock", command)
-        self.assertIn("--live-router=ide-router", command)
-        self.assertFalse(any(str(self.root) in arg for arg in command))
-        self.assertFalse(any("docker.sock" in arg for arg in command))
-
     def test_stopping_the_other_controls_stops_each_verified_id_and_never_the_kept_one(self):
-        self.web.managed = Mock(return_value=[LIVE + A, LIVE + B, LIVE + C])
-        self.web.checked = Mock(side_effect=lambda name, prefix: {"id": "id-" + name.removeprefix(prefix)[:1]})
+        self.host.managed = Mock(return_value=[LIVE + A, LIVE + B, LIVE + C])
+        self.host.checked = Mock(side_effect=lambda name, prefix: {"id": "id-" + name.removeprefix(prefix)[:1]})
         self.live.stop_others(WEB + B)
-        self.web.managed.assert_called_once_with(LIVE, running_only=True)
-        self.assertEqual([call.args for call in self.web.docker.call_args_list[-2:]],
+        self.host.managed.assert_called_once_with(LIVE, running_only=True)
+        self.assertEqual([call.args for call in self.host.docker.call_args_list[-2:]],
                          [("stop", "--time", "30", "id-a"), ("stop", "--time", "30", "id-c")])
-        self.assertFalse(any(call.args[0] in {"rm", "kill", "update"} for call in self.web.docker.call_args_list))
+        self.assertFalse(any(call.args[0] in {"rm", "kill", "update"} for call in self.host.docker.call_args_list))

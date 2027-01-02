@@ -283,7 +283,7 @@ class Pass(unittest.TestCase):
 class Container(unittest.TestCase):
     INSPECTED = {"Id": "c0ffee", "Image": "sha256:" + "a" * 64,
                  "Config": {"User": "1000:1000", "Env": ["HOME=/tmp", "DOCKER_HOST=unix:///var/run/docker.sock",
-                                                         "TRADE_PAGE=https://x", "DOCKER_CONFIG=/tmp/docker-public"]},
+                                                         "OTHER=x", "DOCKER_CONFIG=/tmp/docker-public"]},
                  "HostConfig": {"NetworkMode": "trade-backend", "GroupAdd": ["988"], "CapDrop": ["ALL"],
                                 "CapAdd": ["DAC_READ_SEARCH"], "SecurityOpt": ["no-new-privileges:true"]}}
 
@@ -298,7 +298,7 @@ class Container(unittest.TestCase):
                      ("--security-opt", "no-new-privileges:true"), ("--env", "HOME=/tmp"),
                      ("--label", f"{container.ROOM}={container.UNRECORDED}")):  # counted at its limit while it runs
             self.assertIn(pair, pairs)
-        self.assertNotIn(("--env", "TRADE_PAGE=https://x"), pairs)
+        self.assertNotIn(("--env", "OTHER=x"), pairs)
         self.assertEqual(argv[argv.index("--entrypoint"):], [
             "--entrypoint", "python", "sha256:" + "a" * 64, "-m", "cli.main", "live", "compare-daily",
             "--root", "/srv/live", "--market-root", "/srv/market", "--today", TODAY])

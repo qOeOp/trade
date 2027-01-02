@@ -265,7 +265,8 @@ class RunTests(unittest.TestCase):
         with db.read_as_of(ledger) as conn:
             checked = service.check(ledger)
             self.assertIsInstance(checked.pop("paper_backup_behind_seconds"), int)
-            self.assertEqual(checked, {"action": "check", "running": True, "ledger_commit": conn.resolved_commit})
+            self.assertEqual(checked, {"action": "check", "running": True, "ledger_commit": conn.resolved_commit,
+                                       "origin_diverged": False})
         self.assertEqual(server.start_service(self.service_root)["pid"], None, "the host only waits for it")
         self.assertEqual(refused(server.stop_service, self.service_root).code, "SERVICE_MANAGED")
         self.assertIsNone(process.poll(), "and never stops it")

@@ -43,9 +43,9 @@ def running(state: Path, code: Path = Path(__file__)) -> str | None:
 
 
 def mounted(host: DockerHost, controls: Path) -> set[str]:
-    """The control directories some container, running or stopped, bind mounts a file from: edge's Caddyfile and
-    oauth2's settings come from the version that last moved them (deploy/services.py), which may be older than the
-    control handing over. A restart mounts them again, so they are kept until no container names them."""
+    """The control directories some container, running or stopped, bind mounts a file from: before 0.11
+    the public entry's containers (oauth2, edge) took their settings from the version that last moved them, and the
+    operator removes them by hand. A restart mounts the files again, so they are kept until no container names them."""
     containers = host.docker("ps", "-aq").split()
     if not containers:
         return set()

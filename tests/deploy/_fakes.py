@@ -1,4 +1,4 @@
-"""Stand-ins shared by the deploy tests: the Web, Paper and Live sides of a release and the version image's archive.
+"""Stand-ins shared by the deploy tests: the Paper and Live sides of a release and the version image's archive.
 Each answers only what the release code asks of it, in memory or on temporary directories; never a host, ledger or
 venue."""
 
@@ -56,13 +56,21 @@ class Answers(Docker):
 
 
 class IdleLive:
-    """A Live control that is always idle; every release pairs one (tests/deploy/test_live_release.py covers it)."""
+    """A Live control that is always idle (tests/deploy/test_live_release.py covers the real one): its containers are
+    the host stand-in's."""
 
     def __init__(self, host):
         self.host = host
+        self.fail = None  # "warm": the candidate never answers; "crash": the process dies while it warms
+
+    def name(self, release):
+        return LIVE + revision(release)
 
     def current(self, owner):
         return True
+
+    def checked(self, name):
+        return self.host.checked(self.name(name))
 
     def prepare(self, owner, target):
         pass
@@ -71,26 +79,48 @@ class IdleLive:
     def barrier(self, name, service=None, *, idle=False, wait_for_lock=False):
         yield lambda: None
 
-    def create(self, *args):
+    def create(self, name, service):
+        assert not self.host.containers.get(self.name(name)), "a running control is never replaced"
+        self.host.containers[self.name(name)] = False
+
+    def start(self, name):
+        self.host.calls.append(("start", name))
+        self.host.containers[self.name(name)] = True
+
+    def warm(self, name):
+        if getattr(self.host, "on_warm", None):
+            self.host.on_warm(name)
+        if self.fail == "warm" and name == WEB + B:
+            raise RuntimeError("bad candidate")
+        if self.fail == "crash" and name == WEB + B:
+            raise Crash()
+
+    def health(self, name):
         pass
 
-    start = warm = health = restore = create
+    def restore(self, name):
+        if self.fail == "restore":
+            raise RuntimeError("previous control unavailable")
+        self.start(name)
 
     def socket(self, name):
         return self.host.state / "live" / revision(name) / "socket"
 
     def stop_others(self, kept):
-        pass
+        for name in self.host.managed(LIVE, running_only=True):
+            if name != self.name(kept):
+                self.host.calls.append(("stop", WEB + revision(name, LIVE)))
+                self.host.containers[name] = False
 
     def runtimes(self):
         return set()
 
-    def prune(self, kept):
+    def prune(self):
         pass
 
 
-class WebHost:
-    """The Web release's DockerHost: containers, routes and readers in memory."""
+class ExecHost:
+    """The release's ExecHost: its containers and commit record in memory. Only the Live controls are its containers."""
 
     route_config, route_name = staticmethod(route_config), staticmethod(route_name)  # DockerHost's
 
@@ -98,27 +128,20 @@ class WebHost:
         self.state = state
         self.config = Config(state=state)  # names no TRADE_RESEARCH_ORIGIN: nothing to compare a version's line with
         self.routes = state / DockerHost.ROUTES
-        self.disk = self.live = WEB + A
-        self.containers = {WEB + A: True}
+        self.disk = WEB + A  # the committed release
+        self.containers = {LIVE + A: True}
         self.calls = []
-        self.readings = []  # each warm and health read: whether it read the Paper controller
-        self.fail = None
-        self.rollback_fails = False
         self.protected_identity = {"paper-worker": {"id": "original", "started": "original"}}
 
     def prepare(self):
         pass
 
-    def checked(self, name, prefix=WEB):
+    def checked(self, name, prefix=LIVE):
         revision(name, prefix)
         return self.inspect(name)
 
     def inspect(self, name):
-        return {
-            "running": self.containers[name],
-            "revision": name.rsplit("-", 1)[-1],
-            "image": TARGET["image"],
-        }
+        return {"running": self.containers[name], "revision": name.rsplit("-", 1)[-1], "image": TARGET["service"]}
 
     def exists(self, name):
         return name in self.containers
@@ -134,16 +157,14 @@ class WebHost:
         return json.loads(json.dumps(self.protected_identity))
 
     def ensure_protected(self, before):
-        assert self.protected() == before
+        if self.protected() != before:
+            raise RuntimeError("protected identity changed")
 
     def memory_available(self):
         return True
 
     def disk_route(self):
         return self.disk
-
-    def live_route(self):
-        return self.live
 
     def pull(self, reference, pattern, sha=None):
         if getattr(self, "on_pull", None):
@@ -153,45 +174,15 @@ class WebHost:
     def definition(self, service, sha):
         return []
 
-    def create(self, name, image, live_socket=None):
-        if self.containers.get(name):  # DockerHost.discard_failed removes only a stopped one of this revision
-            raise RuntimeError("retained identity is not reusable")
-        self.calls.append(("create", name))
-        self.containers[name] = False
-
-    def start(self, name):
-        self.calls.append(("start", name))
-        self.containers[name] = True
-
-    def stop(self, name):
-        self.calls.append(("stop", name))
-        self.containers[name] = False
-
-    def warm(self, name, protected, paper=True):
-        if getattr(self, "on_warm", None):
-            self.on_warm(name)
-        if self.fail == "warm" and name == WEB + B:
-            raise RuntimeError("bad candidate")
-        if self.fail == "protected" and name == WEB + B:
-            raise RuntimeError("protected identity changed")
-        self.readings.append(("warm", name, paper))
-
-    def health(self, name, paper=True):
-        self.readings.append(("health", name, paper))
+    def exec_probe(self, path):
+        raise AssertionError("the tests that read through the interface give their own answers")
 
     def exec_health(self, live=True):
-        """The committed release through the execution interface: the Web the route names."""
-        self.readings.append(("exec", self.disk, live))
-
-    def switch(self, name):
-        self.calls.append(("route", name))
-        if self.rollback_fails and name == WEB + A:
-            raise RuntimeError("router unavailable")
-        self.live = name
-        if self.fail == "crash" and name == WEB + B:
-            raise Crash()
+        """The committed release through the execution interface."""
+        self.calls.append(("exec", self.disk, live))
 
     def persist_route(self, name):
+        self.calls.append(("commit", name))
         self.disk = name
 
 
@@ -303,34 +294,27 @@ class PaperStandIn:
             self.locked = False
 
 
-def paper_release(web):
-    """The real Paper side of a release over a stand-in controller host that shares the Web's state directory
+def paper_release(host):
+    """The real Paper side of a release over a stand-in controller host that shares the release's state directory
     as PaperHost does on the host."""
-    host = PaperStandIn(web.state)
+    host = PaperStandIn(host.state)
     return PaperRelease(host, Mock())
 
 
-class PairHost(WebHost):
+class PairHost(ExecHost):
     def __init__(self, state):
         super().__init__(state)
         self.config = Config(state=state)
-        self.socket_mounts = {}
         self.idle = "idle"
         self.lock = state / "live-root/account.lock"  # as A's pairing created it (LiveHost.ensure_root)
         self.lock.parent.mkdir(mode=0o700)
         self.lock.touch(mode=0o600)
         for path in (self.lock.parent, self.lock):
             os.chown(path, *OWNER)  # the owner's group, not the directory's
-        self.containers[LIVE + A] = True
         self.controls = []
         self.inspect_hook = None
         self.inspected = []
         self.inspect_failure = False
-
-    def create(self, name, image, live_socket=None):
-        super().create(name, image, live_socket)
-        if live_socket:
-            self.socket_mounts[name] = live_socket
 
     def assert_locked(self):
         descriptor = os.open(self.lock, os.O_RDONLY)
@@ -365,7 +349,7 @@ class PairLive(LiveHost):
         super().__init__(host, source)
         self.configs = {WEB + A: self.facts()}
         self.created = []
-        self.health_failure = False
+        self.health_failure = self.crash = False
 
     def owner(self):
         return OWNER
@@ -381,30 +365,35 @@ class PairLive(LiveHost):
         return []
 
     def checked(self, name):
-        return {"id": "control-" + name, "image": SERVICE, "running": self.web.containers[self.name(name)]}
+        return {"id": "control-" + name, "image": SERVICE, "running": self.host.containers[self.name(name)]}
 
     def create(self, name, service):
         self.created.append((name, service))
-        self.web.containers[self.name(name)] = False
+        self.host.containers[self.name(name)] = False
 
     def start(self, name):
-        self.web.controls.append(("start", name))
-        self.web.containers[self.name(name)] = True
+        self.host.controls.append(("start", name))
+        self.host.containers[self.name(name)] = True
 
     def health(self, name):
         if self.health_failure and name != WEB + A:
             raise RuntimeError("control unavailable")
 
-    warm = health
+    def warm(self, name):
+        if getattr(self.host, "on_warm", None):
+            self.host.on_warm(name)
+        if self.crash:
+            raise Crash()
+        self.health(name)
 
     def stop_others(self, kept):
-        self.web.assert_locked()  # Live was seen idle under this lock
-        if kept != self.web.disk or (self.state / "transaction.json").exists():
+        self.host.assert_locked()  # Live was seen idle under this lock
+        if kept != self.host.disk or (self.state / "transaction.json").exists():
             raise AssertionError("a control stopped before its pair was committed or rolled back")
         for name in self.configs:
-            if name != kept and self.web.containers.get(self.name(name)):
-                self.web.controls.append(("stop", name))
-                self.web.containers[self.name(name)] = False
+            if name != kept and self.host.containers.get(self.name(name)):
+                self.host.controls.append(("stop", name))
+                self.host.containers[self.name(name)] = False
 
 
 def run_archive(*arguments) -> str:

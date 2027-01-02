@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tomllib
 
 from .release_host import IMAGE_REF, REVISION, RUNTIME_REF, SERVICE_REF, SOURCE
 from .refusals import ReleaseRefusal
@@ -96,6 +97,10 @@ class GitSource:
             raise RuntimeError("the version pins no single docker-api digest")
         return pins.pop()
 
+    def version(self, sha: str) -> str:
+        """The product version at commit `sha` (its pyproject.toml)."""
+        return tomllib.loads(self.git("show", f"{sha}:pyproject.toml"))["project"]["version"]
+
     def approved(self) -> dict:
         """The admitted record, fetched on the first call only: every reader of a tick (handoff, choose, the
         compose services, the settled and drift checks) decides on the same record. `ensure` fetches again."""
@@ -119,7 +124,7 @@ class GitSource:
             if ref is not None and (not isinstance(ref, str) or not pattern.fullmatch(ref)):
                 raise RuntimeError(f"CI eligibility has no exact {field} identity")
         if image is not None and (value["service"] is None or value["runtime"] is None):
-            raise RuntimeError("admitted Web release has no admitted execution images")
+            raise RuntimeError("admitted release has no admitted execution images")
         return value
 
     def choose(self, active: str, failed: Path) -> dict | None:

@@ -2,17 +2,15 @@
 each is recreated when what the version's own compose definition creates differs from the running container.
 
 What compose creates is compared, not only the image: compose's own configuration hash of the service (its
-`com.docker.compose.config-hash` label), the host file each file-based config is mounted from and the content of each
-inline config (`definitions`, `follows`). So a version that changes a command, a mount, the Caddyfile
-or OAuth2 Proxy's settings reaches the host with no operator step, and a service whose definition is unchanged is left
-alone (docs/plans/release-moves-ledger-mirror-20261116.zh.md; doctor 20261122-32).
+`com.docker.compose.config-hash` label) and the content of each of its configs (`definitions`, `follows`). So a version
+that changes a command, a mount or a setting reaches the host with no operator step, and a service whose definition is
+unchanged is left alone (docs/plans/release-moves-ledger-mirror-20261116.zh.md; doctor 20261122-32).
 """
 
 from collections.abc import Callable
 from datetime import datetime, UTC
 import io
 import json
-from pathlib import Path
 import subprocess
 import tarfile
 import time
@@ -20,10 +18,10 @@ import time
 from .live_host import LIVE, LiveBusy
 from .paper_host import PAPER, PAPER_LISTING_SECONDS, quiet
 from .release_host import (DOCKER_API_IMAGE, DOCKER_API_REF, EXEC, PAPER_ROUTER, REVISION, SERVICE_IMAGE, SERVICE_REF,
-                           SERVICES, VERSION, WEB, DockerHost, revision, until_ready)
+                           SERVICES, DockerHost, revision, until_ready)
 from .refusals import DockerFailure, HostCondition, ReaderFailure, ReleaseRefusal
 from .source import GitSource
-from .web_host import WebHost
+from .exec_host import ExecHost
 
 # The services whose image a version names through a variable of deploy/compose.yaml: only these are put back on the
 # image they ran before when a move fails. The others change only with the definition, which a move cannot put back.
@@ -31,9 +29,9 @@ VARIABLES = {"ledger": SERVICE_IMAGE, "market-import": SERVICE_IMAGE, "exec": SE
              "docker-api": DOCKER_API_IMAGE}
 
 
-# A compose service a move put back (Follow.move) is created after the routed Web, as one the operator recreated is.
+# A compose service a move put back (Follow.move) is created after the committed release's Live control, as one the operator recreated is.
 # Either is moved again once it is FOLLOW_RETRY_SECONDS old, while it was created within
-# (FOLLOW_ATTEMPTS - 1) * FOLLOW_RETRY_SECONDS of the Web: each undone move leaves a container at least that much
+# (FOLLOW_ATTEMPTS - 1) * FOLLOW_RETRY_SECONDS of the control: each undone move leaves a container at least that much
 # newer than the last, so a version tries at most FOLLOW_ATTEMPTS moves, an hour apart, and then leaves the service to
 # the next version with a drift notice (doctor 20261117-02). Nothing is stored: Docker's creation times are the count.
 FOLLOW_RETRY_SECONDS, FOLLOW_ATTEMPTS = 3600, 3
@@ -46,7 +44,7 @@ def epoch(created: tuple[str, str]) -> float:
 
 
 def retry(since: tuple[str, str], created: tuple[str, str], now: float) -> str:
-    """For a service created after the routed Web (created `since`): "due" to be moved again, "wait" for its retry,
+    """For a service created after the release's Live control (created `since`): "due" to be moved again, "wait" for its retry,
     or "over" once this version's attempts are spent."""
     if epoch(created) - epoch(since) >= (FOLLOW_ATTEMPTS - 1) * FOLLOW_RETRY_SECONDS:
         return "over"
@@ -65,21 +63,21 @@ def followers(host: DockerHost) -> dict[str, tuple[str, dict]]:
             if (found := host.follower(container)) is not None}
 
 
-def drift(host: WebHost, github: GitSource, present: dict[str, tuple[str, dict]] | None = None) -> dict[str, str]:
+def drift(host: ExecHost, github: GitSource, present: dict[str, tuple[str, dict]] | None = None) -> dict[str, str]:
     """What on the host does not follow the active version (doctors 20261116-04, 20261122-33): each running compose
     service whose container differs from what the version's own definition creates (`follows`), once the release no
-    longer moves it: it was created after the routed Web (a move undone, or by hand) and its retries are spent.
+    longer moves it: it was created after the release's Live control (a move undone, or by hand) and its retries are spent.
     `present` is `followers` as this tick already read it, when nothing moved them since."""
     sha = revision(host.disk_route())
     target = github.approved()
     if target["revision"] != sha or target["service"] is None:
         return {}  # a newer version is on its way or failed; its own notices say so
-    since, now = host.created(WEB + sha), time.time()
+    since, now = host.created(LIVE + sha), time.time()
     late = {name: (container, found) for name, (container, found) in
             (followers(host) if present is None else present).items()
             if found["created"] > since and retry(since, found["created"], now) == "over"}
     if not late:
-        return {}  # one created before the routed Web, or whose retries are not spent, is moved by Follow.run
+        return {}  # one created before the control, or whose retries are not spent, is moved by Follow.run
     wanted = definitions(host, host.definition(target["service"], sha), images(github, target))
     facts = {}
     for name, (container, found) in late.items():
@@ -106,35 +104,33 @@ def brief(item: str) -> str:
 
 def settled(release, cleaned: list[str], present: dict[str, tuple[str, dict]] | None = None,
             wanted: dict[str, dict] | None = None) -> dict[str, str]:
-    """The routed version against its admitted record on a tick that released nothing (doctor 20261122-33): its Web,
-    Paper controller and Live control by revision label and image digest, the routes, and every running compose service
+    """The committed version against its admitted record on a tick that released nothing (doctor 20261122-33): its Paper
+    controller and Live control by revision label and image digest, the Paper route, and every running compose service
     by its version's definition (`follows`). One fact per version, so its notice is sent once: "vX.Y.Z
     live" with what stays for a return by hand, what this tick cleaned and the failed markers, or what differs; and
     one when the launcher or units installed outside the release's reach differ from the version's (`installed`).
     `present` and `wanted` are `followers` and `definitions` as this tick's follow read them (Release.follow)."""
     host, github = release.host, release.github
-    active = host.disk_route()
-    sha = revision(active)
+    sha = revision(host.disk_route())
     target = github.approved()
-    if target["revision"] != sha or target["image"] is None:
+    if target["revision"] != sha or target["service"] is None:
         return {}  # a newer version is on its way or failed; its own notices say so
     paper = release.paper().host
     differs: dict[str, str | None] = {}  # what was compared -> None when it matches, else how it differs
 
-    def release_container(label: str, name: str, image: str, route: bool = True) -> None:
+    def release_container(label: str, name: str, route: bool) -> None:
+        image = target["service"]
         found = host.inspect(name) if host.exists(name) else None
         differs[label] = ("is absent" if found is None else "is stopped" if not found["running"]
                           else f"carries revision {found['revision']}" if found["revision"] != sha
                           else f"runs {found['image']}, not {image}" if found["image"] != image
                           else None if route else "is not routed")
 
-    release_container("Web", active, target["image"], host.live_route() == active)
     controller = PAPER + sha
-    release_container("Paper controller", controller, target["service"],
-                      paper.disk_route() == controller and paper.live_route() == controller)
+    release_container("Paper controller", controller, paper.disk_route() == controller == paper.live_route())
     control = LIVE + sha  # LiveHost.name
     others = [name for name in host.managed(LIVE, running_only=True) if name != control]
-    release_container("Live control", control, target["service"], not others)
+    release_container("Live control", control, not others)
     if present is None:
         present = followers(host)
     if present:
@@ -143,9 +139,7 @@ def settled(release, cleaned: list[str], present: dict[str, tuple[str, dict]] | 
         for name, (container, found) in present.items():
             differs[name] = None if name in wanted and follows(host, container, found, wanted[name]) \
                 else "differs from the version's definition"
-    about = host.probe(active, "/api/about", routed=True)
-    version = about.get("version") if about.get("status") == 200 else None
-    label = f"v{version}" if isinstance(version, str) and VERSION.fullmatch(version) else sha[:12]
+    label = f"v{github.version(sha)}"
     wrong = [f"{what} {how}" for what, how in differs.items() if how is not None]
     installed = host.installed(target["service"], sha)
     facts = {f"settled:{sha}:installed": (
@@ -154,10 +148,10 @@ def settled(release, cleaned: list[str], present: dict[str, tuple[str, dict]] | 
         "deploy/remote/README.md Release control code).")} if installed else {}
     if wrong:
         return facts | {f"settled:{sha}:diverged": (
-            f"{label} is routed, but {len(wrong)} of {len(differs)} services do not match its admitted record: "
+            f"{label} is committed, but {len(wrong)} of {len(differs)} services do not match its admitted record: "
             f"{'; '.join(wrong)}. The release moves the compose services on settled ticks while Paper and Live are "
             "idle; see journalctl -u trade-release.service.")}
-    kept = sorted(revision(name)[:12] for name in host.managed(WEB) if name != active)
+    kept = sorted(revision(name, LIVE)[:12] for name in host.managed(LIVE) if name != control)
     failed = sorted(path.name[:12] for path in release.failed.iterdir()) if release.failed.is_dir() else []
     return facts | {f"settled:{sha}": (
         f"{label} live: {len(differs)}/{len(differs)} services on {sha[:12]} ({', '.join(differs)}). "
@@ -168,8 +162,7 @@ def settled(release, cleaned: list[str], present: dict[str, tuple[str, dict]] | 
 def definitions(host: DockerHost, files: list[str], env: dict[str, str]) -> dict[str, dict]:
     """What compose creates for each service of `files` with the image variables `env` over the env file: its
     image, compose's configuration hash of it (`config --hash`, the CONFIG_HASH label of what `up` creates) and
-    each config it puts in the container by target: a file's host path, which compose bind mounts, or inline
-    content, which it copies in. The hash leaves out what a config holds and where its file is."""
+    the content of each config it copies into the container by target, which the hash leaves out."""
     hashes = dict(line.split(" ", 1) for line in host.compose(files, "config", "--hash", "*", env=env).splitlines()
                   if line.strip())
     project = json.loads(host.compose(files, "config", "--format", "json", env=env))
@@ -179,28 +172,16 @@ def definitions(host: DockerHost, files: list[str], env: dict[str, str]) -> dict
         for used in service.get("configs") or []:
             source = project["configs"][used["source"]]
             target = used.get("target") or f"/{used['source']}"
-            configs[target] = {"file": source["file"]} if "file" in source else {"content": source.get("content")}
+            configs[target] = source["content"]
         found[name] = {"image": service["image"], "hash": value.strip(), "configs": configs}
     return found
 
 
 def follows(host: DockerHost, name: str, found: dict, wanted: dict) -> bool:
-    """Whether the running container `name` (`follower`'s facts) is what `wanted` (`definitions`) creates. A file
-    config is compared by what its bind mount holds, not by its host path: each version's copy lies under its own
-    control/<revision>/ directory, so the path changes on every release while the file rarely does."""
+    """Whether the running container `name` (`follower`'s facts) is what `wanted` (`definitions`) creates."""
     if found["image"] != wanted["image"] or found["hash"] != wanted["hash"]:
         return False
-    return all(held(found["mounts"].get(target)) == held(config["file"]) is not None if "file" in config
-               else content(host, name, target) == config["content"]
-               for target, config in wanted["configs"].items())
-
-
-def held(path: str | None) -> bytes | None:
-    """The bytes of the host file `path`; None when there is none or it cannot be read."""
-    try:
-        return Path(path).read_bytes() if path is not None else None
-    except OSError:
-        return None
+    return all(content(host, name, target) == text for target, text in wanted["configs"].items())
 
 
 def content(host: DockerHost, name: str, path: str) -> str | None:
@@ -253,7 +234,7 @@ class Follow:
     def run(self, active: str) -> None:
         """Recreate each running service of SERVICES whose container differs from what the committed version's own
         compose files create (DockerHost.definition, `definitions`), the image variables naming its service
-        digest and its docker-api pin. A running service created after the active Web was recreated since this
+        digest and its docker-api pin. A running service created after the release's Live control was recreated since this
         version committed, by a move undone or by the operator: it is moved again under the same conditions once
         `retry` says so, at most FOLLOW_ATTEMPTS moves per version, and then stays until the next version (`drift`
         sends the notice). One that is absent or stopped is the operator's and is never started."""
@@ -267,7 +248,7 @@ class Follow:
         env = images(self.github, target)
         files = self.host.definition(target["service"], sha)
         self.wanted = wanted = definitions(self.host, files, env)
-        since, now = self.host.created(active), time.time()
+        since, now = self.host.created(LIVE + sha), time.time()
         moving = []
         for name, container, healthy in SERVICES:
             found = present[name][1] if name in present else None
@@ -275,11 +256,11 @@ class Follow:
                 continue
             again = retry(since, found["created"], now) if found["created"] > since else "due"
             if again == "over":
-                print(f"{name} was recreated after {active} and its retries are spent; it stays as it is until the "
+                print(f"{name} was recreated after {sha} was released and its retries are spent; it stays as it is until the "
                       "next version", flush=True)
                 continue
             if again == "wait":
-                print(f"{name} was recreated after {active} (a move undone, or by hand); the release moves it again "
+                print(f"{name} was recreated after {sha} was released (a move undone, or by hand); the release moves it again "
                       f"{FOLLOW_RETRY_SECONDS // 60} minutes after that", flush=True)
                 continue
             moving.append((name, container, healthy, found["image"]))
@@ -303,8 +284,8 @@ class Follow:
 
     def hold(self, live: str, service: str | None, body: Callable, busy: Callable,
              skip: Callable[[], bool] = lambda: False, runners: Callable[[], list] = list) -> bool:
-        """Run `body(held, controller)` under the class's conditions (no `runners` either; `live` names the Web whose
-        Live configuration inspects it), `paper_quiet` read before it (unread with `skip()`), and
+        """Run `body(held, controller)` under the class's conditions (no `runners` either; `live` names the release
+        whose Live configuration inspects it), `paper_quiet` read before it (unread with `skip()`), and
         return True; otherwise call `busy` with the LiveBusy or HostCondition, or None for Paper, and return False."""
         skipped = skip()
         if not skipped and self.host.follower(EXEC) is None:  # Paper's listing is read through it: no pause for nothing

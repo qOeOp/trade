@@ -15,12 +15,10 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext, suppress
 import copy
 from datetime import date, timedelta
-import os
 from pathlib import Path
 import re
 import stat
 import time
-import urllib.parse
 
 from engine.live_errors import LiveRefusal
 from engine.warmup_log import utc
@@ -46,7 +44,6 @@ DAILY = "@daily:"  # a run ID never holds "@", so a run's "<run_id>:" keys never
 FINAL = frozenset({"clean_stopped", "reconciled_flat", "venue_flat", "not_armed"})
 NAMES = {"clean_stopped": "stopped flat", "reconciled_flat": "reconciled flat", "venue_flat": "flat at Binance",
          "not_armed": "ended before arming, no order placed"}
-PAGE = re.compile(r"https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?\Z")  # TRADE_PAGE, set by the release on the control
 
 
 Call = Callable[[str, str, dict], dict]
@@ -367,18 +364,6 @@ def _result(run: dict) -> str | None:
     return next((value for _, value in reversed(run.get("minute_results") or []) if value is not None), None)
 
 
-def _link(run_id: str) -> str:
-    """The run's page on this deployment's IDE (a phone opens it as the run's page), where the release names it."""
-    page = os.environ.get("TRADE_PAGE", "")
-    return f"\n{page}/?live={urllib.parse.quote(run_id, safe='')}" if PAGE.fullmatch(page) else ""
-
-
-def messages(run: dict) -> list[tuple[str, str]]:
-    """(key, text) for what this run's current facts say, in order, each ending with the run's page."""
-    link = _link(run["run_id"])
-    return [(key, text + link) for key, text in _messages(run)]
-
-
 def _group(made: Callable[[dict, str], list[tuple[str, str]]], run: dict, name: str) -> list[tuple[str, str]]:
     """What `made` says of the run; one notice in its place when a record cannot be put into words, which would end the run's
     other notices, its end among them, and every other run's (#6916)."""
@@ -390,7 +375,8 @@ def _group(made: Callable[[dict, str], list[tuple[str, str]]], run: dict, name: 
                  f"its {kind.replace('_', ' ')} notices are missing. Look at the Live page.")]
 
 
-def _messages(run: dict) -> list[tuple[str, str]]:
+def messages(run: dict) -> list[tuple[str, str]]:
+    """(key, text) for what this run's current facts say, in order."""
     run_id, host = run["run_id"], run.get("host") or {}
     name = f"{title(run)} run {run_id} ({run.get('source_name')})"
     current, mode, terminal = host.get("state"), host.get("mode"), run.get("terminal") or {}

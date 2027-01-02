@@ -14,7 +14,7 @@ from .release_host import (DOCKER_API_NETWORK, LEDGER, PAPER_ROUTER, UNPRIVILEGE
                            router, until_ready, upstream)
 from .refusals import DockerFailure, ReaderFailure
 
-# Like web_host.PROBE: selected public facts, the HTTP status or the error class, never a body.
+# Like exec_host.PROBE: selected public facts, the HTTP status or the error class, never a body.
 # The listing's facts are whether it is a list, how many runs are starting and each run's state (`quiet`). The optional
 # second argument is the Host the controller is asked under (a workstation's allows only paper:8767).
 CONTROLLER_PROBE = """import json,sys,urllib.error,urllib.request
@@ -209,8 +209,7 @@ def mismatch(stderr: str) -> str | None:
 
 
 class PaperHost(DockerHost):
-    ROUTER = PAPER_ROUTER
-    ROUTES = "paper-router"
+    ROUTES = "paper-router"  # mounted in PAPER_ROUTER at /etc/caddy/release
     ROUTE_MODE = 0o644  # public routing metadata, read by the unprivileged controller
     STOP_SECONDS = "30"
     route_config = staticmethod(route_config)
@@ -226,6 +225,16 @@ class PaperHost(DockerHost):
         self.routes.mkdir(exist_ok=True)
         self.routes.chmod(0o755)
         super().write_route(file, config)
+
+    def live_config(self) -> dict:
+        return json.loads(self.docker("exec", PAPER_ROUTER, "wget", "-qO-", "http://127.0.0.1:2019/config/"))
+
+    def live_route(self) -> str:
+        return route_name(self.live_config())
+
+    def reload(self, config: dict) -> None:
+        self.write_route("next.json", config)
+        self.docker("exec", PAPER_ROUTER, "caddy", "reload", "--config", "/etc/caddy/release/next.json")
 
     def switch(self, name: str, freeze: str | None = None) -> None:
         self.reload(route_config(name, freeze))

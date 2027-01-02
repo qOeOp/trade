@@ -18,10 +18,11 @@ from deploy import notices as notices_module, release, release_host, telegram
 from deploy.refusals import ReleaseRefusal
 
 
+PAPER_ROUTER = "atelier-paper-router"
 TOKEN = "123456789:" + "A" * 35
 NOW = 1_763_700_000 * 10**9  # the tick's clock, in ns
 HOUR = 3600 * 10**9
-HEALTHY = {path: {"status": 200, "ok": True} for path, _ in notices_module.WEB_HEALTH}
+HEALTHY = {path: {"status": 200, "ok": True} for path, _ in notices_module.HEALTH}
 
 
 def router_changed() -> ReleaseRefusal:
@@ -120,21 +121,24 @@ class Notices(unittest.TestCase):
         self.call = Telegram()
         self.logged: list[str] = []
 
-    def tick(self, error=None, runs=None, ledger=None, call=None, web=HEALTHY, services=None, waits=None,
+    def tick(self, error=None, runs=None, ledger=None, call=None, answers=HEALTHY, services=None, waits=None,
              new_line=lambda: False):
-        """One tick: its own outcome, then what the routed Web showed (None: the probe failed), and the compose
-        services' containers by name (absent when not named; None: Docker could not be read)."""
-        def probe(path, routed=False):
-            if path in dict(notices_module.WEB_HEALTH):
-                self.assertTrue(routed)
-                if web.get(path) is None:
+        """One tick: its own outcome, then what the execution interface showed (None: the probe failed), and the compose
+        services' containers by name (absent when not named; None: Docker could not be read); `ledger`: whether the
+        ledger's health check says its origin diverged (None: not read)."""
+        def probe(path):
+            if path in dict(notices_module.HEALTH):
+                if answers.get(path) is None:
                     raise RuntimeError("probe failed")
-                return web[path]
-            self.assertFalse(routed)
-            value = runs if path == "/api/paper/runs" else ledger
-            if value is None:
+                return answers[path]
+            if runs is None:
                 raise RuntimeError("probe failed")
-            return {"runs": value} if path == "/api/paper/runs" else {"ledger": value}
+            return {"runs": runs}
+
+        if ledger is not None:
+            services = {**(services or {}), release_host.LEDGER: {
+                "running": True, "health": "healthy", "oom": False, "restarts": 0, "started": "2026-11-01T00:00:00Z",
+                "output": json.dumps({"origin_diverged": ledger, "paper_backup_behind_seconds": 0})}}
 
         def condition(container):
             if services is None:
@@ -159,8 +163,8 @@ class Notices(unittest.TestCase):
                                 "router identity changed")
         self.tick(failed)
         self.tick(failed)
-        self.assertEqual(self.call.texts(), ["Release tick failed on the host: router identity changed. Web and the "
-                                             "Paper controller each stay on the route they last committed; see "
+        self.assertEqual(self.call.texts(), ["Release tick failed on the host: router identity changed. The Live and "
+                                             "Paper controllers stay on the version last committed; see "
                                              "journalctl -u trade-release.service."])
         self.assertEqual(self.call.calls[0][:2], (TOKEN, "sendMessage"))
         self.assertEqual(self.call.calls[0][2]["chat_id"], 42)
@@ -188,7 +192,7 @@ class Notices(unittest.TestCase):
             "its account and originals; see the Paper page.",
             "Paper run 8 stopped and could not resume: other. It stays stopped with its account and originals; "
             "see the Paper page."])
-        self.tick(runs=None)  # the Web did not answer: unknown, not cleared
+        self.tick(runs=None)  # the interface did not answer: unknown, not cleared
         self.tick(runs=runs[:1])
         self.assertEqual(len(self.call.texts()), 2)
         self.tick(runs=[])
@@ -197,7 +201,7 @@ class Notices(unittest.TestCase):
 
     def test_a_paper_run_that_ended_by_itself_is_sent_once_and_a_stop_the_user_asked_for_is_not(self):
         """Two runs ended at the same second on PAPER_CACHE_UNAVAILABLE (2026-11-20) and nothing was sent. The runs
-        are as the runs probe gives them (deploy/web_host.py PROBE)."""
+        are as the runs probe gives them (deploy/exec_host.py PROBE)."""
         def run(paper_id, stop, ended=HOUR, reasons=None, state="sealed"):
             return {"id": paper_id, "candidate": "rsi2@3", "state": state, "containers": 0, "last": None,
                     "recovery": None, "unprotected": [], "stop_reason": stop,
@@ -258,38 +262,34 @@ class Notices(unittest.TestCase):
         self.tick(runs=[{**runs[0], "unprotected": ["P-1"]}])
         self.assertEqual(len(self.call.texts()), 4, "again only after it cleared")
 
-    def test_the_ledger_is_named_once_its_publish_has_failed_for_half_an_hour_or_its_origin_diverged(self):
-        self.tick(ledger={"unpublished": True, "behind_seconds": 600, "diverged": False})
-        self.tick(ledger={"unpublished": True, "behind_seconds": None, "diverged": False})
+    def test_a_mirror_whose_origin_history_was_rewritten_is_named_once(self):
+        self.tick(ledger=False)
         self.assertEqual(self.call.texts(), [])
-        self.tick(ledger={"unpublished": True, "behind_seconds": 1860, "diverged": False})
-        self.tick(ledger={"unpublished": True, "behind_seconds": 2400, "diverged": False})
-        self.assertEqual(self.call.texts(), ["The research ledger has not been published for 31 minutes: its publish "
-                                             "keeps failing (publish_failed)."])
-        self.tick(ledger={"unpublished": True, "behind_seconds": None, "diverged": True})
-        self.assertIn("origin history changed elsewhere", self.call.texts()[-1])
-        self.tick(ledger=None)  # the ledger was not read: nothing clears
-        self.tick(ledger={"unpublished": True, "behind_seconds": None, "diverged": True})
-        self.assertEqual(len(self.call.texts()), 2)
+        self.tick(ledger=True)
+        self.assertEqual(self.call.texts(), ["The research ledger's origin history changed elsewhere, so this host's "
+                                             "mirror no longer follows it: Paper reads the version it last fetched."])
+        self.tick(ledger=None)  # the ledger's check was not read: nothing clears
+        self.tick(ledger="unknown")  # nor by an answer that says neither
+        self.tick(ledger=True)
+        self.assertEqual(len(self.call.texts()), 1)
 
     def test_a_diverged_origin_is_quiet_while_the_version_waits_for_its_new_data_generation(self):
-        diverged = {"unpublished": False, "behind_seconds": None, "diverged": True}
         waiting = {"wait:generation:" + "b" * 40 + ":published": "Version b waits for its new data generation."}
-        self.tick(ledger=diverged, waits=waiting)
-        self.tick(ledger=diverged, waits={"wait:generation:" + "b" * 40 + ":sealed:7": "Paper run 7 is sealed."})
+        self.tick(ledger=True, waits=waiting)
+        self.tick(ledger=True, waits={"wait:generation:" + "b" * 40 + ":sealed:7": "Paper run 7 is sealed."})
         sent = len(self.call.texts())
         self.assertFalse([text for text in self.call.texts() if "origin history" in text])
         asked = []
         # The release waits for Live before it asks about the generation: the admitted version's line says it.
-        self.tick(ledger=diverged, waits={}, new_line=lambda: asked.append(1) or True)
+        self.tick(ledger=True, waits={}, new_line=lambda: asked.append(1) or True)
         self.assertEqual(len(self.call.texts()), sent)
-        self.tick(ledger={**diverged, "diverged": False}, waits={}, new_line=lambda: asked.append(2) or True)
+        self.tick(ledger=False, waits={}, new_line=lambda: asked.append(2) or True)
         self.assertEqual(asked, [1], "asked only of a diverged ledger")
 
         def unreadable():
             raise RuntimeError("the release source cannot be read")
 
-        self.tick(ledger=diverged, waits={}, new_line=unreadable)  # unknown: the alarm stands
+        self.tick(ledger=True, waits={}, new_line=unreadable)  # unknown: the alarm stands
         self.assertIn("origin history changed elsewhere", self.call.texts()[-1])
 
     def test_an_unsent_notice_is_retried_in_order_and_one_telegram_refuses_is_not(self):
@@ -298,8 +298,8 @@ class Notices(unittest.TestCase):
         self.tick(failed, runs, call=Telegram([telegram.Failure("network")]))
         self.assertEqual([line.split(" ", 3)[2:] for line in self.logged], [
             ["release", "release:router identity changed not sent (network): retried next tick: \"Release tick failed "
-                        "on the host: router identity changed. Web and the Paper controller each stay on the route "
-                        "they last committed; see journalctl -u trade-release.service.\""],
+                        "on the host: router identity changed. The Live and Paper controllers stay on the version "
+                        "last committed; see journalctl -u trade-release.service.\""],
             ["paper", "paper:7:PAPER_FAILED not sent (network): retried next tick: \"Paper run 7 (rsi2@3) stopped "
                       "and could not resume: PAPER_FAILED. It stays stopped with its account and originals; see the "
                       "Paper page.\""]])
@@ -308,10 +308,10 @@ class Notices(unittest.TestCase):
         self.assertEqual(len(self.call.texts()), 2)
         self.assertEqual([" sent: " in line for line in self.logged[2:]], [True, True])
         refusing = Telegram([telegram.Failure("http_4xx", 400)])
-        self.tick(failed, [], {"unpublished": True, "behind_seconds": 3600, "diverged": False}, call=refusing)
-        self.tick(failed, [], {"unpublished": True, "behind_seconds": 3600, "diverged": False}, call=refusing)
+        self.tick(failed, [], True, call=refusing)
+        self.tick(failed, [], True, call=refusing)
         self.assertEqual(len(refusing.calls), 1)
-        self.assertIn("ledger:behind refused by Telegram (http_4xx): ", self.logged[-1])
+        self.assertIn("ledger:diverged refused by Telegram (http_4xx): ", self.logged[-1])
         self.assertEqual(len(self.logged), 5, "a fact marked sent is not logged again")
 
     def test_a_host_that_cannot_save_what_it_sends_says_so_once(self):
@@ -333,7 +333,7 @@ class Notices(unittest.TestCase):
         self.assertEqual([path.name for path in self.state.glob("notices*")], ["notices.json"])
         with full:
             self.tick()
-            self.tick(web={})
+            self.tick(answers={})
         self.assertEqual(len(self.call.texts()), 3, "a second full disk is said again")
 
     def test_low_disk_space_is_sent_once_until_there_is_room_again(self):
@@ -413,20 +413,20 @@ class Notices(unittest.TestCase):
         self.assertEqual(len(self.call.texts()), 1)
 
 
-    def test_a_routed_web_that_does_not_answer_is_one_notice_and_each_unhealthy_part_its_own(self):
+    def test_an_execution_interface_that_does_not_answer_is_one_notice_and_each_unhealthy_part_its_own(self):
         paper = {**HEALTHY, "/api/paper/health": {"status": 502, "ok": True}}
-        self.tick(web=paper)
-        self.tick(web=paper)
-        self.assertEqual(self.call.texts(), ["The Paper controller does not answer healthy through the routed Web "
-                                             "(/api/paper/health); its part of the IDE is unavailable."])
-        self.tick(web={**HEALTHY, "/api/live": {"status": 503}})
+        self.tick(answers=paper)
+        self.tick(answers=paper)
+        self.assertEqual(self.call.texts(), ["The Paper controller does not answer healthy through the execution "
+                                             "interface (/api/paper/health); the workstation cannot use it."])
+        self.tick(answers={**HEALTHY, "/api/live": {"status": 503}})
         self.assertIn("The Live control does not answer healthy", self.call.texts()[-1])
-        self.tick(web={})  # nothing answers: the Web itself, not three parts
+        self.tick(answers={})  # nothing answers: one notice, not two
         self.assertEqual(len(self.call.texts()), 3)
-        self.assertIn("The routed Web does not answer on the host", self.call.texts()[-1])
-        self.tick(web={})
+        self.assertIn("stop one on the host with sudo /opt/trade-exec/live-stop", self.call.texts()[-1])
+        self.tick(answers={})
         self.tick()  # answering again clears it
-        self.tick(web={})
+        self.tick(answers={})
         self.assertEqual(len(self.call.texts()), 4)
 
     def test_an_unhealthy_market_import_quotes_what_its_check_printed_and_nothing_else(self):
@@ -466,13 +466,13 @@ class Notices(unittest.TestCase):
         journal = self.state / "generation.json"
         for phase in ("archiving", "archived"):
             journal.write_text(json.dumps({"phase": phase}))
-            self.tick(web=paper)
+            self.tick(answers=paper)
         self.assertEqual(self.call.texts(), [])
-        self.tick(web={**paper, "/api/live": {"status": 503}})
+        self.tick(answers={**paper, "/api/live": {"status": 503}})
         self.assertEqual(len(self.call.texts()), 1)
         self.assertIn("The Live control does not answer healthy", self.call.texts()[0])
         journal.write_text(json.dumps({"phase": "started"}))
-        self.tick(web=paper)
+        self.tick(answers=paper)
         self.assertEqual(len(self.call.texts()), 2)
         self.assertIn("/api/paper/health", self.call.texts()[1])
 
@@ -499,7 +499,7 @@ class Notices(unittest.TestCase):
         self.assertEqual(len(self.call.texts()), 6)
 
     def test_every_compose_service_that_exists_and_does_not_run_is_named_once_until_it_runs_again(self):
-        """Nothing told that oauth2 or edge, the sign-in and the public door, had stopped (#6789)."""
+        """Nothing told that a service the release does not watch itself had stopped (#6789)."""
         well = {"running": True, "health": None, "oom": False, "restarts": 0}
         for service, container, _ in release_host.SERVICES:
             with self.subTest(service):
@@ -511,22 +511,21 @@ class Notices(unittest.TestCase):
                 self.assertIn(f"The {service} container is not running", self.call.texts()[-1])
                 self.tick(services={container: {**well, "restarts": 1}})
                 self.assertIn(f"The {service} container has restarted 1 times", self.call.texts()[-1])
-        self.assertEqual({"oauth2", "edge"} - {service for service, _, _ in release_host.SERVICES}, set())
 
     def test_a_container_docker_cannot_show_hides_no_other_service_and_clears_nothing(self):
         stopped = {"running": False, "health": None, "oom": False, "restarts": 0}
-        self.tick(services={release_host.EDGE: stopped})
+        self.tick(services={PAPER_ROUTER: stopped})
         gone = RuntimeError("recreated between docker ps and inspect")
-        self.tick(services={release_host.EDGE: gone, release_host.LEDGER: stopped})
-        self.assertEqual([text.split(" container")[0] for text in self.call.texts()], ["The edge", "The ledger"])
-        self.tick(services={release_host.EDGE: stopped, release_host.LEDGER: stopped})
+        self.tick(services={PAPER_ROUTER: gone, release_host.LEDGER: stopped})
+        self.assertEqual([text.split(" container")[0] for text in self.call.texts()], ["The paper-router", "The ledger"])
+        self.tick(services={PAPER_ROUTER: stopped, release_host.LEDGER: stopped})
         self.assertEqual(len(self.call.texts()), 2)
 
     def test_an_unhealthy_service_without_words_of_its_own_hides_no_other_notice(self):
         sick = {"running": True, "health": "unhealthy", "oom": False, "restarts": 0}
-        self.tick(services={release_host.EXEC: sick, release_host.EDGE: {**sick, "health": None, "running": False}})
+        self.tick(services={release_host.EXEC: sick, PAPER_ROUTER: {**sick, "health": None, "running": False}})
         self.assertEqual(self.call.texts()[0], "The exec service reports unhealthy: its own health check fails.")
-        self.assertIn("The edge container is not running", self.call.texts()[1])
+        self.assertIn("The paper-router container is not running", self.call.texts()[1])
 
     def test_drift_is_sent_once_while_it_lasts_and_an_unreadable_one_clears_nothing(self):
         def tick(read):
@@ -584,7 +583,7 @@ class UnitFailure(Notices):
         environment = {"MONITOR_SERVICE_RESULT": "exit-code", "MONITOR_EXIT_STATUS": "1"}
         with patch.object(release.Config, "state", self.state), patch.object(release, "Notices", notices), \
                 patch.object(release.Config, "installed", side_effect=AssertionError("reads the env file")), \
-                patch.object(release, "WebHost", side_effect=AssertionError("needs Docker")), \
+                patch.object(release, "ExecHost", side_effect=AssertionError("needs Docker")), \
                 patch.dict(release.os.environ, environment), patch.object(release.sys, "argv", ["release", "failed"]):
             release.main()
         self.assertEqual(made, [self.state])
@@ -595,7 +594,7 @@ class Tick(unittest.TestCase):
     def test_a_tick_that_raised_after_its_notices_exits_noticed(self):
         with tempfile.TemporaryDirectory() as directory:
             with patch.object(release.Config, "installed", return_value=release.Config(state=Path(directory))), \
-                    patch.object(release, "WebHost"), patch.object(release, "tick", side_effect=router_changed()), \
+                    patch.object(release, "ExecHost"), patch.object(release, "tick", side_effect=router_changed()), \
                     patch.object(release.sys, "argv", ["release", "tick"]), contextlib.redirect_stderr(io.StringIO()):
                 with self.assertRaises(SystemExit) as ended:
                     release.main()
@@ -629,10 +628,9 @@ class Tick(unittest.TestCase):
                     release.tick(host, notices)  # any other git failure is noticed at once
                 notices.released.assert_called_with("GitHub source unreachable (public git show failed)", None)
 
-    def test_a_failed_tick_is_noticed_and_still_raises_and_the_routed_web_is_read_either_way(self):
+    def test_a_failed_tick_is_noticed_and_still_raises_and_the_execution_interface_is_read_either_way(self):
         host = Mock(state=Path("/never"))
         host.disk_route.return_value = "trade-release-web-" + "a" * 40
-        host.probe.return_value = {"runs": [], "ledger": None}
         notices = Mock()
         error = router_changed()
         with patch.object(release, "Release") as made, patch.object(release, "GitSource") as source:
@@ -645,14 +643,11 @@ class Tick(unittest.TestCase):
             notices.released.assert_called_with(None)
         self.assertEqual(notices.send.call_count, 2)
         probe, condition, new_line = notices.watch.call_args.args
-        probe("/api/about")
-        host.probe.assert_called_with("trade-release-web-" + "a" * 40, "/api/about", False)
-        probe("/api/paper/health", routed=True)
-        host.probe.assert_called_with("trade-release-web-" + "a" * 40, "/api/paper/health", True)
+        self.assertEqual(probe, host.exec_probe)
         self.assertEqual(condition, host.condition)
         with patch.object(release, "new_line", return_value=True) as lined:
             self.assertTrue(new_line())
-        lined.assert_called_once_with(source.return_value, "a" * 40)  # the tick's source, the routed Web's revision
+        lined.assert_called_once_with(source.return_value, "a" * 40)  # the tick's source, the committed revision
         self.assertEqual(notices.drifted.call_count, 2)
         with patch.object(release, "drift", return_value={}) as drift:
             notices.drifted.call_args.args[0]()
