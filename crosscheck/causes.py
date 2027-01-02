@@ -278,7 +278,7 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
             group["by_hand"] = True
         if group["class"] == "same":
             agreed[symbol] = max(first, agreed.get(symbol, start))
-            closed = group["orders"][0]["role"] == "entry" or group["orders"][0]["run"]["fill"]  # else an exit that closed nothing, which shows nothing of the accounts
+            closed = group["orders"][0]["role"] == "entry" or any(row["run"]["fill"] for row in group["orders"])  # else an exit that closed nothing, which shows nothing of the accounts
             if closed or symbol not in moneyed:
                 parted.pop(symbol, None)
             if closed:
