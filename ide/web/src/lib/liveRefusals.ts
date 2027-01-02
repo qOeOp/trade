@@ -2,8 +2,8 @@
 // sends the code (live/control.py error), so a machine of another release reads the same here. tests/live/test_refusal_words.py
 // holds it against engine/live_errors.py. The last ones are the page's own server's (ide/research_graph/exec_remote.py).
 export const REFUSAL_WORDS: Readonly<Record<string, string>> = {
-  LIVE_EVIDENCE_MISSING: "No replay backs this candidate yet. Check the account, then replay it from the wallet at Account: Replay at wallet.",
-  LIVE_EVIDENCE_BALANCE: "No replay started near your wallet's balance. Replay it from the wallet at Account: Replay at wallet.",
+  LIVE_EVIDENCE_MISSING: "No replay backs this candidate yet. New live run replays it once the account is checked (Account: Replay at wallet).",
+  LIVE_EVIDENCE_BALANCE: "No replay started near your wallet's balance. New live run replays it from there (Account: Replay at wallet).",
   LIVE_CANDIDATE_FALSIFIED: "The line's closing history test found this candidate failing the closing rule. Select a candidate it passed.",
   LIVE_HISTORY_UNDECIDED: "The line's closing history test has not decided this candidate; Strategy says what it lacks. Select a candidate the test passed.",
   LIVE_PAPER_UNRECONCILED: "No sealed Paper run of this candidate on these contracts matches its replay yet. Run it in Paper, wait for the market to cover the run, then try again.",
