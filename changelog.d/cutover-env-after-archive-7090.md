@@ -1,0 +1,1 @@
+- Fixed — deploy: a move to a new version line names its images in `deploy/.env` only once the old ledger is archived, so a move that stops before that leaves the earlier version in use. Setup no longer writes `images.env` beside a release's definition, which nothing read (#7090).

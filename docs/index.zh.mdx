@@ -1,16 +1,18 @@
 # 研发长链
 
-研发是一个不停的循环：入口恢复状态并给出综合推荐，用户选研究路线；Agent 在路线内提假设并发布候选，原生预检和独立审查通过后登记并锁定，再回放；完整性审计与实质活动资格决定一次回放算不算经济证据；配对检验给出效应、区间和 p；反馈更新研究优先级，次数触发复盘。所有完整版本都是候选，认不认可由用户看报告后判断。
+研发是一个不停的循环：入口恢复状态并给出综合推荐，用户选研究路线；Agent 在路线内提假设并发布候选，原生预检和独立审查通过后登记并锁定，再回放；完整性审计与实质活动资格决定一次回放算不算经济证据；配对检验给出效应、区间和 p；反馈更新研究优先级，次数触发复盘。
 
-<Mermaid chart={"flowchart LR\n  E[入口：恢复状态与综合推荐] --> H[提假设：候选与来源]\n  H --> P[原生预检与独立审查]\n  P --> N[登记并锁定网格]\n  N --> G[回放：完整性审计与活动资格]\n  G --> V[比较证据：效应、区间、p]\n  V --> F[反馈：优先级与复盘]\n  F --> H\n  F -->|换路线| E\n  V --> T[候选谱系与推荐]\n  T --> E\n  L[策略库：根节点] --> E"} />
+所有完整版本都是候选，认不认可由用户看报告后判断。用户提出结束一条路线时，先跑关线历史回测，按固定门槛判定候选过不过，再写关线记录（[关线判定](/zh/docs/closing/)）。
 
-一级是章，二级是功能（如何组织组件），三级是组件（如何组织能力），四级是能力。章节页写规则，并点名实现它的函数或 skill 文件；函数以代码为准，skill 以 `.agents/skills/` 为准。能力和数据库表可以跳转并悬停预览。能力标验证档位：已验证（有文档依据）、待验证。
+流程图见 [一轮研究走一遍](/zh/docs/tour/)。
+
+每章先讲规则，再举例，并点名实现规则的函数或 skill 文件；函数以代码为准，skill 以 `.agents/skills/` 为准。章节编号和数据库表可以跳转并悬停预览。还没验证的事项集中列在[待定与待验证事项](/zh/docs/appendix-open/)。
 
 ## 开始
 
 <Cards>
-<Card href="/zh/docs/tour/" title="一轮研究走一遍"></Card>
-<Card href="/zh/docs/concepts/" title="核心概念"></Card>
+<Card href="/zh/docs/tour/" title="一轮研究走一遍">用一个设想的例子，从选路线讲到下一个假设。</Card>
+<Card href="/zh/docs/concepts/" title="核心概念">各章常用的术语是什么意思。</Card>
 </Cards>
 
 ## 一、研究怎样开始
@@ -39,6 +41,7 @@
 <Cards>
 <Card href="/zh/docs/ledger-runtime/" title="12 账本">研究证据存在哪、谁能写、怎么证明没被改动、登记在回放之前。</Card>
 <Card href="/zh/docs/runtime/" title="12（续）运行时与复现">回放在什么环境里跑、凭什么能重跑。</Card>
+<Card href="/zh/docs/closing/" title="关线判定">一条研究路线结束前回放哪些历史，凭哪三道门槛判通过，什么情况判不了。</Card>
 <Card href="/zh/docs/principles/" title="13 总则">先看全貌：研究循环怎么转，哪些事由你定，哪些由 Agent 定，哪些交给代码检查。</Card>
 </Cards>
 
@@ -51,6 +54,6 @@
 ## 附录
 
 <Cards>
-<Card href="/zh/docs/appendix-references/" title="参考资料"></Card>
-<Card href="/zh/docs/appendix-open/" title="待定与待验证事项"></Card>
+<Card href="/zh/docs/appendix-references/" title="参考资料">正文引用的论文和文档。</Card>
+<Card href="/zh/docs/appendix-open/" title="待定与待验证事项">还缺证据或还没定的事。</Card>
 </Cards>

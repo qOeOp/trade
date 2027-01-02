@@ -468,6 +468,8 @@ class LiveWebControlTests(unittest.TestCase):
         self.fake_research()
         last = self.enterContext(patch.object(control.paper_records, "last_research_symbols",
                                                 return_value={"trial_id": 4, "pool": False, "symbols": ["ETHUSDT", "MOVRUSDT", "OLDUSDT"]}))
+        coverage = {"effective_config": {"account": {"default_leverage": "5"}}}
+        self.enterContext(patch.object(control.execution, "recorded_coverage", side_effect=lambda _, trial: {4: coverage}[trial]))
         held = {"universe_rule": "fixed", "membership": {"ETHUSDT": [[0, 2**62]], "MOVRUSDT": [[0, 2**62]], "OLDUSDT": [[0, 1]]}}
         stopped = self.enterContext(patch.object(control.prices, "not_trading", return_value={"MOVRUSDT": "SETTLING"}))
         # #4911: the page offers what the current month's universe holds, as Paper does (paper.preparation.defaults)
@@ -476,16 +478,18 @@ class LiveWebControlTests(unittest.TestCase):
         self.assertEqual(status, 200, body)
         self.assertEqual(body["data"], {"candidate": "example@2", "research_at": self.HEAD,
                                         "source_sha256": self.origin()["source_sha256"], "entry_class": "Example",
-                                        "last_symbols": ["ETHUSDT"], "pool": False, "outside": ["OLDUSDT"],
+                                        "last_symbols": ["ETHUSDT"], "last_leverage": "5", "pool": False, "outside": ["OLDUSDT"],
                                         "not_trading": {"MOVRUSDT": "SETTLING"}})
         stopped.assert_called_once_with(["ETHUSDT", "MOVRUSDT"])
         self.assertEqual(last.call_args.args[1], self.origin()["source_sha256"])
         self.assertEqual(universe.call_args.args[:3], ({"root": str(self.config.market_root)}, None,
                                                        ["ETHUSDT", "MOVRUSDT", "OLDUSDT"]))
+        coverage["effective_config"]["account"]["default_leverage"] = "2.5"
         last.return_value["pool"] = True  # #6509: a version replayed on the pool is offered this month's
         with patch("market.universe.selection", return_value=("c", held, ["ETHUSDT", "MOVRUSDT", "NEWUSDT"])) as universe:
             data = self.call("GET", "/api/live/candidates/example/2")[1]["data"]
         self.assertEqual([data[key] for key in ("last_symbols", "pool", "outside")], [["ETHUSDT", "NEWUSDT"], True, []])
+        self.assertIsNone(data["last_leverage"], "a leverage no run can take")
         self.assertIsNone(universe.call_args.args[2])
         stopped.return_value = None
         with patch("market.universe.selection", side_effect=refuse("UNIVERSE_NOT_COVERING_WINDOW", "no month")):
@@ -494,7 +498,7 @@ class LiveWebControlTests(unittest.TestCase):
                          (200, ["ETHUSDT", "MOVRUSDT", "OLDUSDT"], None, True), "before the month's universe, and Binance silent: all, and neither read")
         last.return_value = None
         self.assertEqual({key: self.call("GET", "/api/live/candidates/example/2")[1]["data"][key]
-                          for key in ("last_symbols", "outside")}, {"last_symbols": None, "outside": None})
+                          for key in ("last_symbols", "last_leverage", "outside")}, {"last_symbols": None, "last_leverage": None, "outside": None})
         self.read_candidate.side_effect = refuse("UNKNOWN_CANDIDATE", "no candidate example@9")
         status, body = self.call("GET", "/api/live/candidates/example/9")
         self.assertEqual((status, body["error"]["code"]), (404, "LIVE_SOURCE_MISSING"), body)

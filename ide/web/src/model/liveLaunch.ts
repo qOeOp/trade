@@ -11,7 +11,7 @@ import { brakeFraction, durationSeconds } from "./liveSettings";
 export type LaunchColumn = { id: "strategy" | "account" | "limits"; title: string; rows: LaunchRow[] };
 
 /* The user changes each run setting here (live/configuration.py CONFIG_KEYS) and the contracts, which default to the
- * candidate's last research replay's as for Paper; the candidate is the version selected (in the research graph, or the release host's version picker). */
+ * candidate's last research replay's as for Paper, as the leverage does to that replay's; the candidate is the version selected (in the research graph, or the release host's version picker). */
 /** engine/live_stop.py: the loosest brake (BRAKE_MAX), and the cash floor from a wallet (85%, to the cent). */
 const BRAKE_MAX_PERCENT = 15, cashFloor = (wallet: string) => (Math.floor(Number(wallet) * 85 + 1e-9) / 100).toFixed(2);
 type LaunchInput = {
@@ -23,14 +23,18 @@ type LaunchInput = {
   reading: { annual_return: number | null; max_drawdown: number | null } | null;
 } & Elsewhere;
 const CHECK = "Account check", NO_VERSION = "Select a version: in the research graph, or on the release host in the toolbar's Version.";
-const value = (view: LiveTradingView, edits: LaunchInput["edits"], id: string) =>
-  edits[id] ?? view.planFields.find((field) => field.id === id)?.value ?? null;
+const standard = (view: LiveTradingView, id: string) => view.planFields.find((field) => field.id === id)?.value ?? null;
+const value = (view: LiveTradingView, edits: LaunchInput["edits"], id: string) => edits[id] ?? standard(view, id);
+/** The leverage as typed here, else that of the candidate's last research replay, else Live's default; null while the
+ *  candidate is being read or asked for, so that no default stands where the replay's is about to. */
+const leverageText = (view: LiveTradingView, source: LiveSource | null, edits: LaunchInput["edits"]) =>
+  edits.leverage ?? (source?.read === "reading" || source?.read === "unknown" ? null : source?.lastLeverage ?? standard(view, "leverage"));
 /** The value of each run setting as this page would prepare it. */
-export const launchValues = (view: LiveTradingView, edits: LaunchInput["edits"]): Record<string, string> =>
-  Object.fromEntries(view.planFields.map((field) => [field.id, value(view, edits, field.id) ?? field.value]));
+export const launchValues = (view: LiveTradingView, source: LiveSource | null, edits: LaunchInput["edits"]): Record<string, string> =>
+  Object.fromEntries(view.planFields.map((field) => [field.id, (field.id === "leverage" ? leverageText(view, source, edits) : edits[field.id]) ?? field.value]));
 /** The leverage this page would prepare: a whole number from 1 to 125 (live/configuration.py), or null. */
-export const launchLeverage = (view: LiveTradingView, edits: LaunchInput["edits"]) => {
-  const leverage = value(view, edits, "leverage");
+export const launchLeverage = (view: LiveTradingView, source: LiveSource | null, edits: LaunchInput["edits"]) => {
+  const leverage = leverageText(view, source, edits);
   return leverage !== null && /^(?:[1-9]|[1-9][0-9]|1[01][0-9]|12[0-5])$/.test(leverage) ? leverage : null;
 };
 
@@ -39,7 +43,7 @@ function strategy({ view, source, edits, reading }: LaunchInput, closed: string 
   const missing = closed ?? (!source ? NO_VERSION : source.read === "absent"
     ? "This version is no candidate Live can run: the research ledger does not hold it, or its source does not load."
     : source.read === "reading" ? "Reading the candidate from the research ledger." : "Live did not answer. It is asked again in a moment.");
-  const leverage = value(view, edits, "leverage"), leverageOk = launchLeverage(view, edits) !== null;
+  const leverage = leverageText(view, source, edits), leverageOk = launchLeverage(view, source, edits) !== null;
   const evidence = found && symbols && leverageOk ? source?.evidence ?? null : null;
   const replays = evidence?.replays.map((row) => row.balance).join(" · ");
   // Why the evidence and Paper rows wait on this page's own rows; null once contracts and leverage are valid.
@@ -55,8 +59,9 @@ function strategy({ view, source, edits, reading }: LaunchInput, closed: string 
     { id: "source", label: "Source", value: found ? found.sourceHash!.slice(0, 12) : null, mono: true, source: "The candidate's registered source in the ledger",
       editable: false, required: false, mark: "shown", reason: found ? `Entry class ${found.entryClass}` : null },
     contractsRow(source, edits, closed, missing, waiting ? asked : undefined),
-    { id: "leverage", label: "Leverage", value: leverage, unit: "×", source: `Default ${view.planFields.find((field) => field.id === "leverage")?.value ?? "3"}×`, editable: true,
-      required: true, mark: leverageOk ? "pass" : "fail",
+    { id: "leverage", label: "Leverage", value: leverage, unit: "×", editable: true, required: true,
+      source: leverage === null ? "" : !source?.lastLeverage ? `Default ${standard(view, "leverage") ?? "3"}×` : edits.leverage === undefined ? "Last research replay of this candidate" : `Last research replay ${source.lastLeverage}×`,
+      asked: leverage === null && waiting ? asked : undefined, mark: leverageOk ? "pass" : leverage === null && waiting ? "wait" : "fail",
       reason: leverage === null ? closed ?? missing : !leverageOk ? "A whole number from 1 to 125."
         : `Must equal ${symbols && symbols.length > 1 ? "each contract's" : "the contract's"} leverage at Binance, with cross margin; the account check compares them.` },
     !evidence ? { id: "evidence", label: "Replay evidence", value: null, source: "Research ledger", editable: false, required: true,

@@ -77,7 +77,7 @@ Back up the Live root after each run ([Backing up the Live root](../../deploy/re
 
 | What | Where it lives | Copy |
 |---|---|---|
-| Ledger | the `atelier-dolt-data` volume | DoltHub, on the ledger service's publish round ([how soon](../../ledger/README.md#publishing)), when it has a repository; with or without one, a local backup in `$TRADE_DATA/dolt-backups/research`, synced every 5 minutes while the service runs |
+| Ledger | the `atelier-dolt-data` volume | DoltHub, on the ledger service's publish round ([how soon](../../ledger/README.md#publishing)), when it has a repository; with or without one, a local backup in `$TRADE_DATA/dolt-backups/research`, synced every 5 minutes while the service runs. A ledger kept on this computer can have a second location, an external disk say, set on the IDE's page |
 | Market directory | `$TRADE_DATA/market` | none: market-import recomputes it from Binance's archives |
 | Paper runs | the `paper` database in the same volume; run directories in `$TRADE_DATA/dolt/paper` | a local backup of the database in `$TRADE_DATA/dolt-backups/paper`, synced every 5 minutes while the service runs; never published |
 | Live root (server) | `/var/lib/trade-release/live-root`, outside `TRADE_DATA` | yours to make |
@@ -91,7 +91,9 @@ docker compose -p atelier exec -T ledger python -m cli.main ledger review   # HI
 ```
 
 There is no restore command. A new host with empty directories, given the same DoltHub repository on its first
-start, clones the ledger from it; writes not yet published are lost. Keep `$TRADE_DATA/deploy/.env` (it names the images and
+start, clones the ledger from it; writes not yet published are lost. For a ledger kept on this
+computer only, [the steps back](../../ledger/README.md#back-from-the-local-backup) restore the local backup by hand; that
+replaces the ledger, so it is your decision. Keep `$TRADE_DATA/deploy/.env` (it names the images and
 directories) and the DoltHub key directory `$TRADE_DATA/dolthub`.
 
 ## Update and roll back

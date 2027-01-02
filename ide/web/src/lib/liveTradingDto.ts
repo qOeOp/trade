@@ -34,6 +34,8 @@ export type LiveEvidenceReadDto = {
  *  (or that universe whole when it replayed the pool, `pool`) and Binance trades, which the page offers, and the rest (`outside`; `not_trading`: Binance's status), as Paper offers them. */
 export type LiveCandidateDto = {
   candidate: string; research_at: string; source_sha256: string; entry_class: string; last_symbols: string[] | null; pool: boolean;
+  /** The leverage that replay traded at; null without one. */
+  last_leverage: string | null;
   outside: string[] | null; not_trading: Record<string, string> | null;
 };
 type LiveEvidenceDto = {

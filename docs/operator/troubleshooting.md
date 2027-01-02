@@ -40,7 +40,9 @@ A `DOLT_BINARY` refusal on the host means the command reads a Dolt backup: run i
 | `PUBLISH_REJECTED` | The DoltHub copy changed elsewhere. Nothing is forced; find out who wrote it before anything else. |
 | `REMOTE_MISMATCH` | The ledger already publishes to another repository. Changing it is a decision, not a repair. |
 | `SCHEMA_MISMATCH` | The code and the ledger are different schema generations. Use the checkout and images of the ledger's generation ([Another generation](../../ledger/README.md#another-generation)). |
-| `BACKUP_DIVERGED`, `LEDGER_CORRUPT` | Stop writing and keep everything as it is. DoltHub is the copy a ledger is started from again; a local backup is what `ledger review` checks the ledger against, and no product command restores from it; for a ledger kept on this computer only, [the steps back](../../ledger/README.md#back-from-the-local-backup) need your decision. Keep it: it may hold records DoltHub lacks, and Paper runs have no other copy. `BACKUP_DIVERGED` on `paper` after a reset: the old Paper backup was not moved aside ([First start](../../deploy/README.md#first-start)). |
+| `LEDGER_CORRUPT` | Stop writing and keep everything as it is. A published ledger is started again from DoltHub; no product command restores a local backup. Keep the local backup too: it may hold records DoltHub lacks. For a ledger kept on this computer only, [the steps back](../../ledger/README.md#back-from-the-local-backup) need your decision. |
+| `BACKUP_DIVERGED` on `research` | The local backup holds a commit the ledger's history lacks; nothing was synced. Stop writing and keep both as they are. `ledger review` checks the ledger against the backup, which may hold records DoltHub lacks. |
+| `BACKUP_DIVERGED` on `paper` | Keep the backup: Paper runs have no other copy. After a reset it means that the old Paper backup was not moved aside ([First start](../../deploy/README.md#first-start)). |
 
 ## Market
 
@@ -73,7 +75,7 @@ A `DOLT_BINARY` refusal on the host means the command reads a Dolt backup: run i
 | `PAPER_START_FAILED` | The containers did not start; the run is sealed with the error in its `runner.log`. If the message says it could not be sealed (Docker stopped answering), the run stays declared: once Docker answers, `paper seal` it. Fix Docker, then start a new run. |
 | `EMPTY_SYMBOLS` | An empty contract list or a repeated contract. |
 | `UNIVERSE_EMPTY` | No contracts given and the market has no members for the current month yet. |
-| "Paper daemon offline" | `docker compose -p atelier restart paper`; runs keep going in their own containers meanwhile. |
+| "Paper not answering" in the toolbar | `docker compose -p atelier restart paper`; runs keep going in their own containers meanwhile. |
 
 ## Live
 

@@ -1,0 +1,1 @@
+- Fixed — In replay and Paper, `close_position` closes the position as it is now, as Live does; given a position the source had kept, it took the size of that time, and Nautilus denied the close or left a rest open (#7044).

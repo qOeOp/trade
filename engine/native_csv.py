@@ -90,6 +90,11 @@ class Replayed:
     def leaves(self) -> Decimal:
         return self.quantity - self.filled
 
+    @property
+    def works(self) -> bool:
+        """Submitted, not ended, and with a quantity left, a filled one raised since included; a request alone ends nothing."""
+        return self.status not in {"INITIALIZED", *ENDING_EVENTS.values()} and self.leaves > 0
+
     def apply(self, event: dict) -> None:
         kind = event["type"]
         if kind in PENDING_EVENTS:
@@ -109,7 +114,8 @@ class Replayed:
                 self.status = "PARTIALLY_FILLED"
         elif kind in STATUS_EVENTS:
             # As the native order: an expiry leaves a filled one filled, and a second submission leaves a request pending.
-            if self.status != "FILLED" and not (self.pending and kind == "OrderSubmitted"):
+            # Any other submission with one pending has the order work: no native history holds it, so the checks see it open.
+            if self.status != "FILLED" and not (kind == "OrderSubmitted" and self.pending and self.status not in {"INITIALIZED", *TERMINAL}):
                 self.status, self.pending = STATUS_EVENTS[kind], None
         else:
             raise EventPayloadInvalid(f"unknown native order event type {kind}")
