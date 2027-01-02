@@ -159,7 +159,8 @@ class ReplayedOrderTests(unittest.TestCase):
         for kinds, works in ((), False), (("OrderSubmitted",), True), (("OrderSubmitted", "OrderPendingCancel"), True), \
                 (("OrderSubmitted", "OrderCanceled"), False), (("OrderSubmitted", "OrderFilled 1"), True), \
                 (("OrderSubmitted", "OrderFilled 2"), False), (("OrderSubmitted", "OrderFilled 2", "OrderUpdated 3"), True), \
-                (("OrderSubmitted", "OrderFilled 1", "OrderUpdated 1"), False):
+                (("OrderSubmitted", "OrderFilled 1", "OrderUpdated 1"), False), \
+                (("OrderSubmitted", "OrderExpired", "OrderPendingUpdate", "OrderSubmitted"), True):
             with self.subTest(kinds=kinds):
                 replayed = Replayed({"type": "OrderInitialized", "client_order_id": "O", "strategy_id": "S", "instrument_id": "I",
                                      "order_side": "BUY", "order_type": "LIMIT", "quantity": "2", "reduce_only": False})
