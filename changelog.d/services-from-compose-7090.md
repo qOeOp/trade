@@ -1,0 +1,1 @@
+- Changed — Deployment: setup reads the services it starts and the host directories it makes from the release's `compose.yaml`, not from lists of its own. A `.env` value Compose refuses (a port or a memory limit that is none) now stops a move before it pulls, writes or stops anything; before, an update had named the new images by then (#7090).

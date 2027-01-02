@@ -26,10 +26,7 @@ from .paper_host import (CONTROLLER_PROBE, DATABASES, PAPER_LISTING_SECONDS, bar
 from .release_host import LEDGER, UNPRIVILEGED, answered, limits
 
 
-# The services a move starts and waits on; market-import starts with them, unwaited. live is among them: the IDE reads
-# its socket (compose.yaml).
-FIRST = ("ide", "ledger", "paper", "docker-api", "docker-api-mcp", "mcp", "docker-api-live", "live")
-MARKET_IMPORT = "market-import"
+MARKET_IMPORT = "market-import"  # its compose service, the one a move starts without waiting on it
 # In $TRADE_DATA/deploy, put there by hand once, for the cutover from v0.9: the looks of v0.4 to v0.8, which v0.9's
 # ledger does not hold (docs/plans/carry-holdout-looks-20261225.zh.md §3). The next line removes it.
 SEED = "earlier-looks.json"
