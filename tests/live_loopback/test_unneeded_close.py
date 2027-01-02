@@ -4,6 +4,7 @@ Binance's own has not been read."""
 
 from decimal import Decimal
 import threading
+import time
 import unittest
 
 from tests.live_loopback.harness import TERMS, Loopback
@@ -13,15 +14,15 @@ ONE, KEPT = "BTCUSDT", "ETHUSDT"
 
 
 class OneWay:
-    """Every order request, its answer and every user-stream message takes `ms`. The next `on_close`
-    runs as a regular order's request leaves."""
+    """Every order request, its answer and every user-stream message takes `ms`, a regular order's request `before` less
+    (UnneededCloseTests.close waits that out)."""
 
     def __init__(self):
-        self.ms, self.on_close = 0.0, []
+        self.ms = self.before = 0.0
 
     def draw(self, channel: str) -> float:
-        if channel == "to POST /fapi/v1/order" and self.on_close:
-            self.on_close.pop(0)()
+        if channel == "to POST /fapi/v1/order":
+            return (self.ms - self.before) / 1000
         return self.ms / 1000 if channel == "user stream" or "POST /fapi/v1/" in channel and "rder" in channel else 0.0
 
 
@@ -38,9 +39,17 @@ class UnneededCloseTests(unittest.TestCase):
 
     def close(self, run, meets, ms: float, before: float, *symbols) -> None:
         """The source closes `symbols` on one bar, with `ms` one way; `meets(symbol)` happens `before` ms before that
-        symbol's close arrives: timed from the first close, a slow machine had a second stop filled before its close was sent."""
-        run.venue.delays.ms = ms
-        run.venue.delays.on_close = [threading.Timer((ms - before) / 1000, meets, (symbol,)).start for symbol in symbols]
+        symbol's close arrives, on the close's own thread: a timer that ran late let the close arrive first (#7205)."""
+        venue, answer, closing = run.venue, run.venue.answer, set(symbols)
+        venue.delays.ms, venue.delays.before = ms, before
+
+        def arriving(method, path, params):
+            if (method, path) == ("POST", "/fapi/v1/order") and params["symbol"] in closing:
+                closing.remove(params["symbol"])
+                meets(params["symbol"])
+                time.sleep(before / 1000)
+            return answer(method, path, params)
+        venue.answer = arriving
         for symbol in symbols:
             run.venue.bar(symbol, TERMS["price"], volume=3)
 
