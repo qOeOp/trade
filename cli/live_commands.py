@@ -9,6 +9,7 @@ import sys
 from cli.common import MARKET, MARKET_DAY, OUTPUT, command, option
 from engine.live_errors import LiveRefusal
 from shared import profiles
+from shared.errors import Refusal
 
 
 NOUNS = {"live": "private Binance USD-M execution, prepared, started and reconciled from the Live page. It places real "
@@ -91,8 +92,12 @@ def live_compare_daily(args):
 
 def live_compare_remote(args):
     from live import remote
+    from shared.exec_ssh import RemoteRefusal
     _killed_first()
-    return remote.run(args.root, args.market_root, args.machines, args.machine, args.today)
+    try:
+        return remote.run(args.root, args.market_root, args.machines, args.machine, args.today)
+    except RemoteRefusal as exc:
+        raise Refusal(exc.code, exc.message) from None
 
 
 def _killed_first() -> None:

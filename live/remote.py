@@ -5,7 +5,7 @@ reads (FILES), each with its size, and `GET .../records/<offset>/<file>` with th
 inside the execution interface's 4 MiB. The key's fingerprint (`credential_binding`) never leaves the host.
 
 Here, the research-only control looks once an hour as a host's own control does (live.daily.due) and starts one child for
-each registered machine (`live compare-remote`, `run`). For each of its runs whose latest day is not compared yet, it reads what
+each registered machine (`live compare-remote`, `run`); one whose control does not only execute compares its runs itself. For each run whose latest day is not compared yet, it reads what
 the run wrote since the last look into <root>/remote/<host key>/runs/<run>/, compares the day as live.daily does, and keeps
 the record there; `read_record` gives it, or why the run could not be read, to the page. The copy of a run that is over goes once its last day is compared.
 An execution record: nothing reaches a ledger, and nothing is written on the host.
@@ -38,7 +38,7 @@ COPIES, LOCK, TMP = "remote", "remote-compare.lock", "remote-compare-tmp"
 GROWING = ("out/events.jsonl", "out/evidence/market.jsonl")  # a runner only appends to them: read on from where the copy ends
 WHOLE = ("inputs/manifest.json", "inputs/strategy.py", "inputs/universe.json")
 REPORTS = re.compile(r"out/evidence/reports-[0-9]{1,20}/order_events\.jsonl\.gz\Z")
-OBSERVATION = re.compile(r"out/[a-z][a-z-]{0,60}-[0-9]{1,20}\.json\Z")  # the account reads the journal names
+OBSERVATION = re.compile(r"out/(?:connected|settlement)-account-[0-9]{1,20}\.json\Z")  # the account reads _observed names
 RAW = 8 * 1024 * 1024  # of a file in one answer at most, less where it compresses badly
 PACKED = 2 * 1024 * 1024  # 2.7 MiB in base64
 TAIL = 4096  # of a copy's end, checked against the host's file before it is read on
@@ -345,7 +345,10 @@ def run(root: Path, market_root: Path, machines: Path, machine: str, today: str)
 
         def send(path: str) -> tuple[int, dict]:
             return exec_ssh.send(remote, "GET", path, None, **TIMES)
-        rows = _data(send("/api/live")).get("runs")
+        answered = _data(send("/api/live"))
+        if answered.get("execution_only") is not True:
+            return found
+        rows = answered.get("runs")
         listed = [str(row.get("run_id")) if isinstance(row, dict) else "" for row in rows] if isinstance(rows, list) else [""]
         if not all(state.RUN_ID.fullmatch(run_id) for run_id in listed):
             raise state.fail("LIVE_RECORD_UNAVAILABLE", "the machine's list of its runs is malformed")

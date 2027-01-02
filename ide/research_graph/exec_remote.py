@@ -184,11 +184,15 @@ def started(admission: Path | None, run: dict, body: dict) -> dict:
 
 
 def _compared(answer: tuple[int, dict], admission: Path | None, name: str, run_id: str) -> tuple[int, dict]:
-    """A machine's view of a run with this computer's daily comparison of it (live.remote): an execution-only host makes none."""
+    """A machine's view of a run with this computer's daily comparison of it (live.remote), or the machine's own when that
+    is of a later day: an execution-only host makes none, but has those of the time before it only executed."""
     status, value = answer
-    if status == 200 and isinstance(value.get("data"), dict) and value["data"].get("compare") is None:
+    if status == 200 and isinstance(value.get("data"), dict):
+        own = value["data"].get("compare") or {}
         with suppress(RemoteRefusal):  # the run is shown without it
-            value["data"]["compare"] = _read(admission, f"/live/machines/{name}/runs/{quote(run_id, safe='')}/compare")["compare"]
+            here = _read(admission, f"/live/machines/{name}/runs/{quote(run_id, safe='')}/compare")["compare"]
+            if here and here["day"] >= own.get("day", ""):
+                value["data"]["compare"] = here
     return status, value
 
 

@@ -45,7 +45,7 @@ class RemoteTests(unittest.TestCase):
         self.asked: list[str] = []
         self.compared: list[dict] = []
         config = mock.Mock(spec=configuration.Configuration, root=self.host, admission_only=False)
-        self.listed = {"runs": [{"run_id": self.pack.run_id}]}
+        self.listed = {"execution_only": True, "runs": [{"run_id": self.pack.run_id}]}
 
         def send(machine, method, path, body, **_):
             self.asked.append(path)
@@ -207,7 +207,7 @@ class RemoteTests(unittest.TestCase):
 
     def test_copies_go_with_their_machine_and_their_run(self):
         self.look()
-        self.listed = {"runs": [{"run_id": "another-run"}]}
+        self.listed = {"execution_only": True, "runs": [{"run_id": "another-run"}]}
         self.look()
         self.assertEqual(list((self.root / remote.COPIES).glob("*/runs/trial-1")), [])
         self.register("another", "another key")
@@ -227,7 +227,7 @@ class RemoteTests(unittest.TestCase):
         with mock.patch.object(remote.exec_ssh, "names", lambda root: []):
             self.look()
         self.assertEqual(names(self.machines), ["vultr"])
-        self.listed = {"runs": []}
+        self.listed = {"execution_only": True, "runs": []}
         self.look()
         self.assertTrue(kept.is_file())
 
@@ -254,6 +254,11 @@ class RemoteTests(unittest.TestCase):
         self.assertIsNone(remote.read_record(self.root, self.machines, "vultr", "trial-1"))
         self.assertEqual(self.look(), {"trial-1": "done"})
 
+    def test_a_machine_that_compares_its_runs_itself_is_left_to_it(self):
+        self.listed["execution_only"] = False
+        self.assertEqual(self.look(), {})
+        self.assertEqual(self.asked, ["/api/live"])
+
     def test_a_machine_cannot_fill_this_computer(self):
         part = remote.part
         for name, patch in (("a file that never ends", mock.patch.multiple(remote, LARGEST=5000, part=lambda *args: {**part(*args[:3], 0), "offset": args[3]})),
@@ -262,7 +267,7 @@ class RemoteTests(unittest.TestCase):
             with self.subTest(name), patch:
                 self.assertIn("LIVE_RECORD_UNAVAILABLE", self.look()["trial-1"])
         for rows in ({}, [{"run_id": ["x"]}], [{"run_id": "../x"}], ["x"]):
-            self.listed = {"runs": rows}
+            self.listed = {"execution_only": True, "runs": rows}
             with self.subTest(rows), self.assertRaises(state.LiveRefusal):
                 self.look()
 
@@ -282,12 +287,13 @@ class RemoteTests(unittest.TestCase):
         secret = self.host / "secret.json"
         secret.write_text('{"api_key": "k"}')
         (self.run / "out" / "linked-1.json").symlink_to(secret)
-        (self.run / "out" / "armed.json").write_text("{}")
+        for name in ("armed.json", "final-account-5.json"):
+            (self.run / "out" / name).write_text("{}")
         names = remote.listing(self.host, "trial-1")["files"]
         self.assertTrue({"inputs/strategy.py", "out/events.jsonl", "out/evidence/market.jsonl", "out/connected-account-1.json",
                          "out/evidence/reports-9/order_events.jsonl.gz"} <= set(names))
-        self.assertFalse({"out/linked-1.json", "out/armed.json"} & set(names))
-        for name in ("out/linked-1.json", "out/armed.json", "lifecycle.jsonl", "out/../../../secret.json", "../trial-1/out/events.jsonl"):
+        self.assertFalse({"out/linked-1.json", "out/armed.json", "out/final-account-5.json"} & set(names))
+        for name in ("out/linked-1.json", "out/armed.json", "out/final-account-5.json", "lifecycle.jsonl", "out/../../../secret.json", "../trial-1/out/events.jsonl"):
             with self.subTest(name), self.assertRaises(state.LiveRefusal):
                 remote.part(self.host, "trial-1", name, 0)
 

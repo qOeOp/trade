@@ -558,6 +558,13 @@ class RemoteLiveTests(Sockets):
                 value = json.loads(result.read())["data"]
                 self.assertEqual((result.status, value["symbols"], value.get("compare")), (200, ["BTCUSDT"], found))
 
+    def test_of_the_machines_own_comparison_and_this_computers_the_later_is_shown(self):
+        here = {"day": "2026-11-11", "state": "done"}
+        for day, shown in (("2026-11-10", "2026-11-11"), ("2026-11-12", "2026-11-12")):  # the host's, from before it only executed
+            with self.subTest(day=day), patch.object(exec_remote, "_read", lambda *_: {"compare": here}):
+                answer = exec_remote._compared((200, {"data": {"compare": {"day": day}}}), None, "box", "r")
+                self.assertEqual(answer[1]["data"]["compare"]["day"], shown)
+
     def test_candidate_reads_stay_on_this_computer(self):
         result = ask(self, self.server, "GET", "/api/exec/live/candidates/s/2")
         self.assertEqual((result.status, json.loads(result.read())["data"]), (200, {"candidate": "s@2"}))
