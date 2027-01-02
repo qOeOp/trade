@@ -50,7 +50,8 @@ class Hardening(unittest.TestCase):
     def test_the_setup_container_reads_every_service_and_data_directory_of_the_workstation(self):
         """One it does not name stays on the version before (#5914), or dockerd makes its directory as root (#5678)."""
         with tempfile.TemporaryDirectory() as root:
-            data = Path(root).resolve()
+            data = Path(root).resolve() / "cost$-data"
+            data.mkdir()
             values = {**dict.fromkeys(setup.IMAGES, "i"), **setup.first_env(data / ".env", data, False)}
             services, directories = setup.defined(Docker(), data / ".env", values, DEPLOY / "compose.yaml", data)
             self.assertEqual([*data.iterdir()], [])

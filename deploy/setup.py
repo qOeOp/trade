@@ -345,8 +345,9 @@ def defined(docker: Docker, env: Path, values: dict, definition: Path, data: Pat
         named.write_text(env.read_text() if env.exists() else "")
         write_env(named, values)
         found = json.loads(docker(*compose(named, definition), "config", "--format", "json"))["services"]
-    return sorted(found), sorted({path for service in found.values() for mount in service.get("volumes", [])
-                                  if mount["type"] == "bind" and data in (path := Path(mount["source"])).parents})
+    sources = {Path(mount["source"].replace("$$", "$"))  # as Compose prints a `$`
+               for service in found.values() for mount in service.get("volumes", []) if mount["type"] == "bind"}
+    return sorted(found), sorted(path for path in sources if data in path.parents)
 
 
 def prepare(docker: Docker, data: Path, release: dict, definition: Path, progress: Progress, check: bool) -> str:
