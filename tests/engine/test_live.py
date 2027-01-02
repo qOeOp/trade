@@ -1452,9 +1452,21 @@ class LiveTests(unittest.TestCase):
             self.assertIn(says.encode(), native)  # as the installed Nautilus says it
         # A source that never ran is not asked for its findings, which may need what its start sets.
         self.assertEqual(start_again(self.flat_snapshot(), findings=AttributeError("bars")), live.INTERRUPTED)
+        def first(session):
+            session.armed_ns = None
+        for says in live.NOT_CONNECTED:  # #7165: a first start that only could not connect
+            with self.subTest("a first start", says=says):
+                if says in live.CONNECTING:
+                    self.assertEqual(start_again(self.flat_snapshot(), before=first, says=says), live.INTERRUPTED)
+                    self.assertTrue(live.resumable(self.output))
+                    continue
+                with self.assertRaisesRegex(RuntimeError, says):
+                    start_again(self.flat_snapshot(), before=first, says=says)
+                self.assertFalse(live.resumable(self.output))
         ends = {"the Observer had started": lambda session: setattr(session, "started", 1.0),
                 "a STOP": lambda session: (self.output / "STOP").touch(),
-                "a first start": lambda session: setattr(session, "armed_ns", None)}
+                "a first start whose storage failed": lambda session: (first(session), setattr(session, "persistence_failed", True)),
+                "a reconciliation": lambda session: (first(session), setattr(session, "mode", "reconcile"))}
         for name, before in ends.items():
             with self.subTest(name), self.assertRaisesRegex(RuntimeError, "data-connect"):
                 start_again(self.flat_snapshot(), before=before)
