@@ -216,7 +216,7 @@ class GenerationTests(unittest.TestCase):
         self.live = Live()
         paper_release = SimpleNamespace(host=self.paper)
         self.release = SimpleNamespace(host=self.host, waits={}, github=Mock(), live=self.live,
-                                       paper=lambda: paper_release)
+                                       paper=lambda: paper_release, unpause=self.paper.normalize)
         self.release.github.approved.return_value = TARGET
         self.generation = Generation(self.release)
         self.published = ("data", "2", "v0.6")  # what the repository's main holds
@@ -392,8 +392,8 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(steps, [("stop", "--time"), ("stop", "--time"), ("rm", LEDGER)])
         self.assertEqual([call[-1] for call in self.host.composed], ["ledger", "market-import"])
         self.assertNotIn("--force-recreate", self.host.composed[0])
-        self.assertEqual(self.paper.frozen, ["all", None, "all", None], "Paper's writes wait for the archive and "
-                         "the start only")
+        self.assertEqual(self.paper.frozen, ["all", None, "all", None, None], "Paper's writes wait for the archive and "
+                         "the start only; the last step ends a pause a killed one left (#7068)")
         self.assertTrue(self.generation.done())
 
     def test_each_tick_of_a_cutover_fits_well_within_the_release_unit_s_start_timeout(self):
@@ -460,7 +460,7 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(self.journal()["phase"], "archived")
         self.assertEqual(len([call for call in self.docker.calls if call[0] == "stop"]), stops + 1,
                          "the stopped ledger is gone; market import is stopped again")
-        self.assertEqual(self.live.inspected, [WEB + B, WEB + A], "the resumed archive takes the same hold")
+        self.assertEqual(self.live.inspected, [WEB + B, WEB + B], "the resumed archive takes the same hold (#7067)")
         self.host.compose_fail = True
         with self.assertRaises(RuntimeError):
             self.generation.resume(B)
@@ -579,7 +579,10 @@ class GenerationTests(unittest.TestCase):
             self.generation.resume(newer["revision"])
         self.assertEqual(self.journal()["revision"], B)
         self.docker.line = "v0.6"
-        self.assertTrue(self.generation.resume(newer["revision"]))
+        with patch.object(self.live, "prepare") as prepared:
+            self.assertTrue(self.generation.resume(newer["revision"]))
+        prepared.assert_called_once_with(A, newer)
+        self.assertEqual(self.live.inspected[-1], WEB + newer["revision"], "its own control's configuration, now there")
         self.assertEqual((self.journal()["revision"], self.journal()["phase"]), (newer["revision"], "archived"))
 
 

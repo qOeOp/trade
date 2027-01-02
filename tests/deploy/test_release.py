@@ -181,6 +181,29 @@ class JointReleaseTests(unittest.TestCase):
         self.settled(B)
         self.assertIn("Committed release unhealthy", errors.getvalue())
 
+    def test_a_docker_failure_after_the_commit_that_recovery_made_good_is_no_failed_release(self):
+        """#7069. A refusal the release names still fails the tick, whatever the recovery did."""
+        for error, raised in ((DockerFailure("exec", 1, "reload"), False),
+                              (ReleaseRefusal("the lock changed", "lock changed"), True)):
+            with self.subTest(error=type(error).__name__):
+                self.setUp()
+                left, switch = [error], self.controller.switch
+
+                def once(*args, left=left, switch=switch):
+                    if left:
+                        raise left.pop()
+                    switch(*args)
+
+                with patch.object(self.controller, "switch", once), redirect_stderr(io.StringIO()):
+                    if raised:
+                        with self.assertRaises(ReleaseRefusal):
+                            self.release.apply(TARGET)
+                    else:
+                        self.release.apply(TARGET)
+                        self.assertEqual(self.host.readings[-1], ("exec", WEB + B, True), "it goes on as after a commit")
+                self.settled(B)
+                self.assertEqual((self.release.failed.exists(), self.release.waits), (False, {}))
+
     def test_a_paper_failure_rolls_the_web_back_and_marks_the_version_failed(self):
         self.controller.failure = "warm"
         with self.assertRaisesRegex(RuntimeError, "never became ready"):
@@ -355,6 +378,17 @@ class GenerationTests(unittest.TestCase):
         with patch.object(release, "running", return_value=B), patch.object(Release, "handoff", return_value=False), \
                 patch.object(Release, "follow"), patch.object(Release, "prune"), patch.object(Release, "settle"):
             fresh.tick()
+
+    def test_a_pause_of_paper_that_a_killed_tick_left_ends_on_the_next_one_whatever_that_does(self):
+        """#7068: nothing that pauses them again, and so opens them after, need run: a release may wait on Live."""
+        controller = self.release.paper().host
+        controller.switch(PAPER + A, "all")
+        self.settled_tick()
+        self.assertEqual((controller.disk, controller.live), (paper_route(PAPER + A),) * 2)
+        errors = io.StringIO()
+        with patch.object(controller, "normalize", side_effect=RuntimeError("independent change")), redirect_stderr(errors):
+            self.settled_tick()  # an operator's own route: said, and the tick goes on
+        self.assertIn("Paper's writes not checked", errors.getvalue())
 
     def test_a_host_of_the_earlier_names_is_refused_before_anything_changes(self):
         """#5928: its ledger is in a volume this control would not find, so it would start an empty one beside it."""

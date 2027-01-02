@@ -163,7 +163,7 @@ def _check_mounts(mounts: Sequence[tuple[Path | Volume, str, bool]],
         normal = _normal(target)
         source = host if isinstance(host, Volume) else Path(host).resolve()  # --mount names the resolved source
         if (normal is None or not target.startswith("/") or normal in targets or normal == "/"
-                or any(mark in normal + str(getattr(source, "name", source)) for mark in MOUNT_SEPARATORS)
+                or any(mark in normal + (source.name if isinstance(source, Volume) else str(source)) for mark in MOUNT_SEPARATORS)
                 or any(_covers(normal, protected) for protected in PROTECTED_TARGETS)):
             raise _invalid(f"mount target {target!r} is not absolute, repeats, is the root, or lies over or "
                            "under /tmp or the image's code")
