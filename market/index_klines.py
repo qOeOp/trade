@@ -66,18 +66,18 @@ def _archive(path: Path) -> pa.Table:
         pcsv.ConvertOptions(include_columns=list(READ), column_types=dict.fromkeys(READ, pa.string()))).select(list(READ))
 
 
-def _rest(series: Series, symbol: str, day_ms: int, patient: bool = True) -> pa.Table:
-    """What public REST gives of a UTC day, as _archive gives an archive."""
-    rows = sources.rest_index_day(series.path, series.parameter, symbol, INTERVAL, day_ms, patient)
+def _rest(series: Series, symbol: str, low: int, high: int, patient: bool = True) -> pa.Table:
+    """What public REST gives of the klines that open in [low, high), as _archive gives an archive."""
+    rows = sources.rest_index_klines(series.path, series.parameter, symbol, INTERVAL, low, high, patient)
     return pa.table({name: pa.array([row[at] for row in rows], pa.string()) for at, name in enumerate(READ)})
 
 
 def rest_rows(table: str, symbol: str, low: int, high: int) -> Rows:
-    """The rows public REST gives that open in [low, high), the first refusal by Binance's limits raised, not waited out."""
-    found = [sound(_rest(SERIES[table], symbol, day, patient=False), low, high, f"{symbol} {table}", SERIES[table].signed)[0]
-             for day in range(low - low % sources.DAY, high, sources.DAY)]
-    opens, closes = (np.concatenate([np.empty(0, np.int64), *(part[at] for part in found)]) for at in (0, 1))
-    return opens, closes
+    """The rows public REST gives that open in [low, high), asked for from `low` on and not by the day: a day and a few
+    minutes lacking are one request. The first refusal by Binance's limits is raised, not waited out."""
+    if low >= high:
+        return np.empty(0, np.int64), np.empty(0, np.int64)
+    return sound(_rest(SERIES[table], symbol, low, high, patient=False), low, high, f"{symbol} {table}", SERIES[table].signed)[0]
 
 
 def rows_of(table: str, symbol: str, rows: Rows) -> pa.Table:
@@ -119,7 +119,7 @@ def gather(table: str, cache: Path, symbol: str, month: date, days: list[date], 
     for day in sorted(left):
         archive("daily", day, day + timedelta(days=1))
     for day in sorted(day for day in left if (today - day).days > 1):
-        take(_rest(series, symbol, clock.day_ms(day)), day, day + timedelta(days=1), "REST")
+        take(_rest(series, symbol, clock.day_ms(day), clock.day_ms(day) + sources.DAY), day, day + timedelta(days=1), "REST")
     opens, closes = (np.concatenate([np.empty(0, np.int64), *(part[at] for part in found)]) for at in (0, 1))
     order = np.argsort(opens)
     return (opens[order], closes[order]), left
