@@ -23,7 +23,8 @@ def snapshot(directory: Path, **changes) -> Path:
     file = directory / "configuration.json"
     value = {"format": installed.ADMISSION, "root": str(directory / "root"),
              "research_ledger": str(directory / installed.READER), "market_root": str(directory / "market"),
-             "runtime": RUNTIME, "socket": str(directory / "socket/control.sock"), **changes}
+             "runtime": RUNTIME, "socket": str(directory / "socket/control.sock"),
+             "machines": str(directory / "remote"), **changes}
     file.write_text(json.dumps(value))
     return file
 

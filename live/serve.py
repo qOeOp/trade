@@ -25,10 +25,10 @@ from urllib.parse import unquote, urlsplit
 from engine.live_errors import LiveRefusal
 from engine.membership import Tries
 from shared import leftovers
-from shared.exec_ssh import MATERIAL_BODY
+from shared.exec_ssh import MATERIAL_BODY, NAME
 from shared.http import send_json, trusted
 from live import authority, configuration, control, credentials, daily, notify, prices as market_prices, reconcile, release, runs, state
-from live import wallet_replay
+from live import remote, wallet_replay
 from market import universe
 
 
@@ -37,7 +37,7 @@ MAX_BODY = 64 * 1024  # but an execution-only control's preparation, which carri
 # the owner, 2026-12-20: 「在远程主机上输入」), never over the execution interface.
 ON_HOST = frozenset({"credential_save", "credential_remove"})
 # Capture groups of the module patterns: only these reach the fixed CLI's --target.
-RUN, REF = ("(" + pattern.pattern.removesuffix(r"\Z") + ")" for pattern in (state.RUN_ID, credentials.REF))
+RUN, REF, MACHINE = ("(" + pattern.pattern.removesuffix(r"\Z") + ")" for pattern in (state.RUN_ID, credentials.REF, NAME))
 ACTION = "(" + "|".join(sorted(control.RUN_ACTIONS)) + ")"
 # A candidate strategy_id/revision (configuration.CANDIDATE), and contracts as SYMBOL,SYMBOL… in the path's
 # percent-encoding (a non-ASCII coin arrives as its UTF-8 bytes), which configuration.symbols checks once decoded.
@@ -172,6 +172,12 @@ def read(config: configuration.Configuration, path: str, held: Background, *, bi
     if match:  # a run's chart, at its own environment's venue
         [symbol] = configuration.symbols([unquote(match[2])])
         return {"minutes": market_prices.minutes(match[1], symbol, int(match[3]), int(match[4]))}
+    match = None if start else re.fullmatch(r"/api/live/runs/" + RUN + r"/records(?:/([0-9]{1,15})/([a-z0-9._/-]{1,200}))?", path)
+    if match:  # what the workstation's daily comparison of this run reads (live.remote)
+        return remote.part(config.root, match[1], match[3], int(match[2])) if match[3] else remote.listing(config.root, match[1])
+    match = None if start else re.fullmatch(r"/api/live/machines/" + MACHINE + "/runs/" + RUN + "/compare", path)
+    if match and config.admission_only:
+        return {"compare": remote.read_record(config.root, config.machines, match[1], match[2])}
     match = None if start else re.fullmatch(r"/api/live/runs/" + RUN, path)
     if match:
         return control.run_view(config, match[1])
@@ -435,7 +441,8 @@ def serve(config_file: Path, *, binding: release.Binding | None = None) -> None:
         # A host where no run needs a comparison (daily.needed) starts none.
         last = None
         while not done.is_set():
-            last = daily.tick(config.root, config.market_root, time.time_ns(), last)
+            last = remote.tick(config.root, config.market_root, config.machines, time.time_ns(), last) \
+                if config.admission_only else daily.tick(config.root, config.market_root, time.time_ns(), last)
             done.wait(60)
 
     previous = {}
@@ -467,8 +474,8 @@ def serve(config_file: Path, *, binding: release.Binding | None = None) -> None:
                 sender.start()
                 pricing.start()
                 listing.start()
-                if not config.execution_only:  # the workstation compares for an execution-only one
-                    comparing.start()
+            if not config.execution_only:  # the workstation's compares for an execution-only one
+                comparing.start()
             try:
                 server.serve_forever()
             finally:
