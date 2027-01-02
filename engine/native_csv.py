@@ -114,8 +114,8 @@ class Replayed:
                 self.status = "PARTIALLY_FILLED"
         elif kind in STATUS_EVENTS:
             # As the native order: an expiry leaves a filled one filled, and a second submission leaves a request pending.
-            # No native order is submitted once ended: that history has it work again, which the checks then refuse.
-            if self.status != "FILLED" and not (kind == "OrderSubmitted" and self.pending and self.status not in TERMINAL):
+            # Any other submission with one pending has the order work: no native history holds it, so the checks see it open.
+            if self.status != "FILLED" and not (kind == "OrderSubmitted" and self.pending and self.status not in {"INITIALIZED", *TERMINAL}):
                 self.status, self.pending = STATUS_EVENTS[kind], None
         else:
             raise EventPayloadInvalid(f"unknown native order event type {kind}")
