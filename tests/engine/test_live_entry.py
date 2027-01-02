@@ -118,6 +118,29 @@ def with_margin_rate(rate):
     return mark
 
 
+# Hands the next mark price it receives to its `decide`, once.
+DECIDING = SOURCE.replace("self.findings = []", "self.findings, self.decide, self.iid = [], None, instrument_id") + '''
+    def on_start(self):
+        self.subscribe_mark_prices(self.iid)
+    def on_mark_price(self, mark):
+        decide, self.decide = self.decide, None
+        if decide:
+            decide(mark)
+'''
+
+
+def with_deciding_source(test):
+    """Run the test on the source DECIDING instead of SOURCE."""
+    test.source = DECIDING
+    return test
+
+
+def with_liquidity_consumption(test):
+    """Run the test on a venue where a fill takes the quote's size, so a small quote fills an entry in part."""
+    test.liquidity_consumption = True
+    return test
+
+
 class NativeEntryTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(rest_pace._spent, clear=True))  # each test its own minute of Binance's weight
@@ -134,11 +157,12 @@ class NativeEntryTests(unittest.TestCase):
         filters = self.snapshot["symbols"]["BTCUSDT"]["instrument"]["filters"]
         filters[0]["notional"] = filters[1]["tickSize"] = "0.01"
         path, universe = self.root / "source.py", self.root / "universe.json"
-        path.write_text(SOURCE)
+        source = getattr(getattr(self, self._testMethodName), "source", SOURCE)
+        path.write_text(source)
         universe.write_text('{"membership":{"BTCUSDT":[[0,9999999999999999999]]}}')
         self.manifest.update(strategy_file=str(path), universe_file=str(universe),
             universe_sha256=hashlib.sha256(universe.read_bytes()).hexdigest(),
-            source=dict(entry_class="Source", source_sha256=hashlib.sha256(SOURCE.encode()).hexdigest()))
+            source=dict(entry_class="Source", source_sha256=hashlib.sha256(source.encode()).hexdigest()))
         self.reader = DeferredAccount(self.snapshot)
         self.venue_mirrors = True
         self.addCleanup(self.reader.release.set)
@@ -163,7 +187,8 @@ class NativeEntryTests(unittest.TestCase):
             min_notional=Money.from_str("0.01 USDT"), margin_init=getattr(getattr(self, self._testMethodName), "margin_rate", Decimal(0)), margin_maint=Decimal(0))
         self.engine.add_venue(Venue("BINANCE"), OmsType.HEDGING, AccountType.MARGIN,
             [Money(10000, usdt)], base_currency=usdt, default_leverage=Decimal(1),
-            book_type=BookType.L1_MBP, fee_model=MakerTakerFeeModel(Decimal(0), Decimal(0)))
+            book_type=BookType.L1_MBP, fee_model=MakerTakerFeeModel(Decimal(0), Decimal(0)),
+            liquidity_consumption=getattr(getattr(self, self._testMethodName), "liquidity_consumption", False))
         self.engine.add_instrument(self.instrument)
         self.engine.add_strategy(self.source)
         # A distinct real native strategy provides foreign ownership fixture state.
@@ -187,8 +212,8 @@ class NativeEntryTests(unittest.TestCase):
         live.strategy_runtime.STRATEGIES.clear()
         gc.collect()
 
-    def advance(self, bid="100.00", ask="101.00", size="100.000"):
-        self.ts += 1_000_000
+    def advance(self, bid="100.00", ask="101.00", size="100.000", step=1_000_000):
+        self.ts += step
         quote = QuoteTick(self.iid, Price.from_str(bid), Price.from_str(ask),
             Quantity.from_str("100.000"), Quantity.from_str(size), self.ts, self.ts)
         self.engine.add_data([quote], None, False, True)
@@ -3370,3 +3395,183 @@ class NativeEntryTests(unittest.TestCase):
         exits = [order for order in self.engine.cache.orders() if order.is_reduce_only]
         self.assertEqual(len(exits), 1)
         self.assertEqual(exits[0].status, OrderStatus.FILLED)
+
+    def all_events(self):
+        return [json.loads(row) for row in (self.root / "events.jsonl").read_text().splitlines()]
+
+    def venue_snapshot(self, base: dict, *, unknown: bool = False, offset: int) -> dict:
+        """The REST read the native cache agrees with: open positions per side and each open order's venue ID."""
+        orders = [{"symbol": "BTCUSDT", "orderId": str(order.venue_order_id)} for order in self.engine.cache.orders_open()]
+        if unknown:
+            orders.append({"symbol": "BTCUSDT", "orderId": "999999"})
+        return {**base, "observed_ns": base["observed_ns"] + offset, "monotonic_ns": base["monotonic_ns"] + offset,
+                "positions": self.venue_positions(), "orders": orders, "algo_orders": [], "clock": venue_clock()}
+
+    def decided(self, gtd=False):
+        """An entry of 0.003 at 90.00 (GTD: to a whole second 605 to 606 s ahead) that the source submits within its own
+        native callback of the next mark price (DECIDING)."""
+        def decide(mark):
+            until = (mark.ts_event // 10**9 + 606) * 10**9
+            self.source.submit_order(self.limit("0.003", "90.00", **(
+                dict(time_in_force=TimeInForce.GTD, expire_time=until) if gtd else {})))
+        self.source.decide = decide
+        self.advance()
+        self.engine.add_data([MarkPriceUpdate(self.iid, Price.from_str("100.00"), self.ts, self.ts)], None, False, True)
+        self.engine.run(None, self.ts, None, True)
+        self.engine.clear_data()
+        [pending] = self.session.pending_entries
+        self.assert_no_orders()
+        return pending.order
+
+    def assert_reopens_and_cancels_unknown(self):
+        self.reader.release.set()
+        base = {**self.reader.snapshot(["BTCUSDT"]), **moment()}
+        now = base["observed_ns"]
+
+        def judge(offset_ns, unknown=False):
+            snapshot = self.venue_snapshot(base, unknown=unknown, offset=offset_ns)
+            with patch("engine.live_venue.time.time_ns", return_value=now + offset_ns):
+                live_connection.judge(self.session, self.engine.cache, snapshot)
+
+        judge(0)  # no live bar since the reconnect: the feed's continuity is not shown yet
+        self.assertEqual(set(self.session.connection.closed), {"unverified"})
+        self.assertIsNone(self.session.connection.agreed)
+        self.session.connection.bar_since_reconnect = True
+        judge(1)
+        self.assertEqual(self.session.connection.agreed, base["monotonic_ns"] + 1)
+        judge(10**9)
+        self.assertTrue(self.session.connection.closed)  # one second apart is not a native reconciliation cycle
+        judge(31 * 10**9)
+        self.assertEqual(self.session.connection.closed, {})
+        # An order at the venue the cache does not know: every order on the contract is canceled, entries stay closed.
+        judge(32 * 10**9, unknown=True)
+        self.assertEqual(set(self.session.connection.closed), {"unknown_orders"})
+        self.assertFalse(self.session.stopping)
+        self.assertEqual([row["event"] for row in self.all_events() if row["event"].startswith("entries_")],
+                         ["entries_closed", "entries_checking", "entries_opened", "entries_closed"])
+
+    @with_deciding_source
+    def test_an_entry_at_a_closed_gate_is_held_unsent_and_sent_once_when_it_reopens(self):
+        observer = SimpleNamespace(session=self.session, cache=self.engine.cache)
+        socket = SimpleNamespace(client_id="BINANCE", endpoint="binance-futures-user-streams",
+                                 state=SocketState.DISCONNECTED)
+        live_lifecycle.Observer._socket_state(observer, socket)
+        entry = self.decided()  # the source decides while the gate is closed
+        self.assertFalse(self.session.stopping or self.session.failed)
+        [held] = self.session.pending_entries
+        self.assertEqual(held.deadline_ns, self.ts + 60_000_000_000)
+        self.assertIsNone(self.session.account_observation)
+        self.assertEqual(self.reader.calls, [])
+        commands.dispatch_entry(self.session)
+        self.assertEqual(self.engine.cache.orders(), [])
+        socket.state = SocketState.CONNECTED
+        live_lifecycle.Observer._socket_state(observer, socket)
+        self.session.connection.bar_since_reconnect = True
+        self.reader.release.set()
+        base = {**self.reader.snapshot(["BTCUSDT"]), **moment()}
+        for offset in (0, 31 * 10**9):
+            clock = Mock(wraps=time)  # live_venue's clock only: the observation the reopening starts reads now
+            clock.time_ns.return_value = base["observed_ns"] + offset
+            with patch("engine.live_venue.time", clock):
+                live_connection.judge(self.session, self.engine.cache, self.venue_snapshot(base, offset=offset))
+        self.assertTrue(live_connection.entries_open(self.session))
+        self.finish_read(self.session.account_observation)
+        commands.dispatch_entry(self.session)
+        self.assertEqual(self.session.pending_entries, [])
+        self.advance()
+        self.assertEqual([order.client_order_id for order in self.engine.cache.orders()], [entry.client_order_id])
+        self.assertEqual(self.engine.cache.order(entry.client_order_id).status, OrderStatus.ACCEPTED)
+        events = self.all_events()
+        names = [row["event"] for row in events]
+        self.assertLess(names.index("entry_held"), names.index("entries_opened"))
+        self.assertLess(names.index("entries_opened"), names.index("entry_released"))
+        released = next(row for row in events if row["event"] == "entry_released")
+        self.assertEqual(released["client_order_id"], str(entry.client_order_id))
+        self.assertNotIn("entry_refused", names)
+        self.assertEqual(live.strategy_runtime.FAILURES, [])
+
+    @with_deciding_source
+    @with_liquidity_consumption
+    def test_disconnect_withdraws_the_entry_and_the_venue_expires_gtd(self):
+        # cancel_reaches_venue=False: the withdrawal is lost, so only the venue's GTD expiry or a fill ends the entry.
+        for disconnected, gtd, cancel_reaches_venue in (
+                (False, True, True), (True, True, True), (True, False, True), (True, True, False), (True, False, False)):
+            with self.subTest(disconnected=disconnected, gtd=gtd, cancel_reaches_venue=cancel_reaches_venue):
+                self.doCleanups()
+                self.setUp()
+                entry = self.decided(gtd)
+                self.assertIsInstance(self.session.account_observation.result, Future)
+                self.finish_read(self.session.account_observation)
+                commands.dispatch_entry(self.session)
+                self.assertEqual(self.session.pending_entries, [])
+                self.assertIsNone(self.session.account_observation)
+                self.assertEqual(self.reader.calls, [("BTCUSDT",)])
+                self.assertEqual(len(self.read_events("entry_verified")), 1)
+                self.assertEqual(len(list(self.root.glob("entry-account-*.json"))), 1)
+
+                # Only this quote crosses the entry; native L1 liquidity supplies .001.
+                self.advance("89.00", "90.00", size="0.001")
+                self.advance("100.00", "101.00", size="0.001", step=49_000_000)
+                order = self.engine.cache.order(entry.client_order_id)
+                self.assertEqual(order.status, OrderStatus.PARTIALLY_FILLED)
+                self.assertEqual((order.quantity, order.filled_qty, order.leaves_qty),
+                                 (Quantity.from_str("0.003"), Quantity.from_str("0.001"), Quantity.from_str("0.002")))
+                self.assertEqual(len(self.engine.cache.orders()), 1)
+                position = self.engine.cache.positions_open()[0]
+                self.assertEqual(position.quantity, Quantity.from_str("0.001"))
+                protection = self.source.order_factory.stop_market(
+                    self.iid, OrderSide.SELL, position.quantity, Price.from_str("80.00"), reduce_only=True)
+                self.source.submit_order(protection, position_id=position.id)
+                self.advance("100.00", "101.00", size="0.001", step=10_000_000)
+                self.assertEqual(self.engine.cache.order(protection.client_order_id).status, OrderStatus.ACCEPTED)
+                observer = SimpleNamespace(session=self.session, cache=self.engine.cache)
+                socket = SimpleNamespace(client_id="BINANCE", endpoint="binance-futures-user-streams",
+                                         state=SocketState.DISCONNECTED)
+                if disconnected:
+                    if not cancel_reaches_venue:
+                        self.session.cancel_entries = Mock()
+                    live_lifecycle.Observer._socket_state(observer, socket)
+                    self.assertTrue(self.source.is_running())
+                    self.session.node.handle().stop.assert_not_called()
+                    self.assertFalse(self.session.failed or self.session.stopping)
+                    self.assertEqual(set(self.session.connection.closed), {"disconnected"})
+                    self.advance("100.00", "101.00", size="0.001", step=10_000_000)
+                self.advance("100.00", "101.00", size="0.001", step=606_000_000_000)
+                withdrawn = disconnected and cancel_reaches_venue
+                self.assertEqual(self.engine.cache.order(entry.client_order_id).status,
+                                 OrderStatus.CANCELED if withdrawn else OrderStatus.EXPIRED if gtd
+                                 else OrderStatus.PARTIALLY_FILLED)
+                self.assertEqual(self.engine.cache.positions_open()[0].quantity, Quantity.from_str("0.001"))
+                self.assertEqual(self.engine.cache.order(protection.client_order_id).status, OrderStatus.ACCEPTED)
+                if disconnected:
+                    if not gtd:
+                        self.advance("88.00", "89.00", size="0.002", step=5_000_000)
+                        self.assertEqual(self.engine.cache.order(entry.client_order_id).status,
+                                         OrderStatus.CANCELED if withdrawn else OrderStatus.FILLED)
+                    socket.state = SocketState.CONNECTED
+                    live_lifecycle.Observer._socket_state(observer, socket)
+                    self.assertTrue(self.session.account_verified)
+                    self.assertEqual(set(self.session.connection.closed), {"unverified"})
+                    if withdrawn and gtd:
+                        self.assert_reopens_and_cancels_unknown()
+                        self.advance("100.00", "101.00", size="0.001", step=10_000_000)
+                        self.assertEqual(self.engine.cache.order(protection.client_order_id).status, OrderStatus.CANCELED)
+                self.assertEqual(live.strategy_runtime.FAILURES, [])
+
+    def test_a_source_that_stops_itself_enters_the_stop_path_and_is_closed(self):
+        for action in ("stop", "fault", "degrade"):
+            with self.subTest(action=action):
+                self.doCleanups()
+                self.setUp()
+                self.owned_position()
+                observer = SimpleNamespace(session=self.session, last_query=live.time.monotonic(), cache=self.engine.cache)
+                live_lifecycle.Observer.observe(observer)
+                self.assertFalse(self.session.stopping)
+                getattr(self.source, action)()
+                self.assertFalse(self.source.is_running())
+                live_lifecycle.Observer.observe(observer)
+                self.assertTrue(self.session.stopping and self.session.failed)
+                live_lifecycle.Observer.observe(observer)  # the STOP path closes what Binance still holds
+                self.advance("95.00", "96.00")
+                self.assertEqual(self.engine.cache.positions_open(), [])
+                self.assertEqual([row.get("reason") for row in self.read_events("stopping")], ["source_not_running"])
