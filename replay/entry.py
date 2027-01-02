@@ -505,6 +505,29 @@ def _check_window(ledger: db.LedgerProfile, market, at: str | None, line: str | 
                                   covered)
 
 
+def _unsealed(ledger: db.LedgerProfile, market, at: str | None, revision: Mapping, output: Path, runtime: str | None,
+              runner_argv: list[str], purpose: str, label: str, fresh: bool) -> tuple[dict, dict, str]:
+    """One explore or precheck replay, its request checked: (what both answer, its market identity, its comparable
+    configuration's hash). `fresh`: its inputs are exported for it alone (registration.inputs.market_inputs)."""
+    identity = registration_seams.current.resolve_runtime(runtime)
+    pairing.check(identity)
+    declared = declared_warmup.declared_klines(identity, [(revision["source"], revision["entry_class"])])  # before the export (#6810)
+    exported = None
+    try:
+        runner, exported = _export(market, at, runner_argv, fresh, ledger, lambda: declared)
+        with admitted(ledger, label, reserved(exported, runner["window"], runner["tracks"])) as held:
+            inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported, None, held)
+            registration_seams.current.require_ci_build(dict(identity), dict(inspection))
+            config_sha256 = trials.comparable_config_sha256(inspection.get("effective_config"))
+            trial_id, argv, mounts = stage_trial(ledger, output, purpose, revision, identity, inspection, exported,
+                                                 runner_argv, runner["window"])
+            found = audit_problems(output, *execute(ledger, trial_id, identity, mounts, output, argv, purpose, held=held))
+        return ({"purpose": purpose, "trial_id": trial_id, "image_ref": identity["image_ref"], "problems": found,
+                 "path": str(output)}, exported["identity"], config_sha256)
+    finally:
+        registration_inputs.cleanup(exported)
+
+
 def explore(ledger: db.LedgerProfile, market, at: str | None, strategy_file: Path, strategy_class: str, output: Path,
             runtime: str | None, runner_argv: list[str], line: str) -> dict:
     """Replay an unpublished strategy file into a new temporary directory, trading inside the open `line`'s
@@ -515,24 +538,10 @@ def explore(ledger: db.LedgerProfile, market, at: str | None, strategy_file: Pat
     _check_window(ledger, market, at, line, runner_argv)
     source = Path(strategy_file).read_bytes()
     revision = {"source": source, "entry_class": strategy_class, "source_sha256": hashlib.sha256(source).hexdigest()}
-    identity = registration_seams.current.resolve_runtime(runtime)
-    pairing.check(identity)
-    declared = declared_warmup.declared_klines(identity, [(source, strategy_class)])  # before the export (#6810)
-    exported = None
-    try:
-        runner, exported = _export(market, at, runner_argv, False, ledger, lambda: declared)
-        with admitted(ledger, "the exploration", reserved(exported, runner["window"], runner["tracks"])) as held:
-            inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported, None, held)
-            registration_seams.current.require_ci_build(dict(identity), dict(inspection))
-            trial_id, argv, mounts = stage_trial(ledger, output, "explore", revision, identity, inspection, exported,
-                                                 runner_argv, runner["window"])
-            found = audit_problems(output, *execute(ledger, trial_id, identity, mounts, output, argv, "explore",
-                                                    held=held))
-        return {"purpose": "explore", "status": "passed" if not found else "invalid", "problems": found,
-                "path": str(output), "trial_id": trial_id, "image_ref": identity["image_ref"],
-                "market": exported["identity"], "metrics": _directory_report(output)}
-    finally:
-        registration_inputs.cleanup(exported)
+    replayed, inputs, _ = _unsealed(ledger, market, at, revision, output, runtime, runner_argv, "explore",
+                                    "the exploration", fresh=False)
+    return {**replayed, "status": "invalid" if replayed["problems"] else "passed", "market": inputs,
+            "metrics": _directory_report(output)}
 
 
 def precheck(ledger: db.LedgerProfile, market, at: str, candidate: str, runtime: str | None, runner_argv: list[str],
@@ -550,33 +559,15 @@ def precheck(ledger: db.LedgerProfile, market, at: str, candidate: str, runtime:
         raise refuse("PRECHECK_WINDOW_TOO_LONG", f"the trading window is {trading_days:g} days; a precheck trades at "
                                                  f"most {source_precheck.PRECHECK_MAX_DAYS}",
                      missing=("--end",), expected=f"at most {source_precheck.PRECHECK_MAX_DAYS} trading days")
-    identity = registration_seams.current.resolve_runtime(runtime)
-    pairing.check(identity)
-    declared = declared_warmup.declared_klines(identity, [(revision["source"], revision["entry_class"])])  # as in explore
-    exported = None
-    try:
-        runner, exported = _export(market, at, runner_argv, True, ledger, lambda: declared)
-        exposure = {"trading_days": trading_days, "maximum_exempt_days": source_precheck.PRECHECK_MAX_DAYS,
-                    "note": "Only this registration's cited precheck with matching source, runtime, inputs and "
-                            "configuration, and the one whose review failed on activity alone before it, can be "
-                            "exempt; a technical pass alone does not grant exemption."}
-        with admitted(ledger, "the precheck", reserved(exported, runner["window"], runner["tracks"])) as held:
-            inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported, None, held)
-            registration_seams.current.require_ci_build(dict(identity), dict(inspection))
-            config_sha256 = trials.comparable_config_sha256(inspection.get("effective_config"))
-            trial_id, argv, mounts = stage_trial(ledger, output, "precheck", revision, identity, inspection, exported,
-                                                 runner_argv, runner["window"])
-            found = audit_problems(output, *execute(ledger, trial_id, identity, mounts, output, argv, "precheck",
-                                                    held=held))
-        return {"purpose": "precheck", "trial_id": trial_id,
-                "source_sha256": revision["source_sha256"], "image_ref": identity["image_ref"],
-                "export_sha256": exported["identity"]["export_content_sha256"],
-                "comparable_config_sha256": config_sha256,
-                "status": "passed" if not found else "failed", "problems": found, "path": str(output),
-                "technical": _technical_report(output), "scope": PRECHECK_SCOPE,
-                "exposure_exemption": exposure}
-    finally:
-        registration_inputs.cleanup(exported)
+    replayed, inputs, config_sha256 = _unsealed(ledger, market, at, revision, output, runtime, runner_argv, "precheck",
+                                                "the precheck", fresh=True)
+    return {**replayed, "source_sha256": revision["source_sha256"], "export_sha256": inputs["export_content_sha256"],
+            "comparable_config_sha256": config_sha256, "status": "failed" if replayed["problems"] else "passed",
+            "technical": _technical_report(output), "scope": PRECHECK_SCOPE, "exposure_exemption": {
+                "trading_days": trading_days, "maximum_exempt_days": source_precheck.PRECHECK_MAX_DAYS,
+                "note": "Only this registration's cited precheck with matching source, runtime, inputs and "
+                        "configuration, and the one whose review failed on activity alone before it, can be "
+                        "exempt; a technical pass alone does not grant exemption."}}
 
 
 # Sealed research replays
