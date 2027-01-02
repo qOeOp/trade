@@ -4,7 +4,8 @@ venue.
 `python -m tests.live_loopback.runner --http ORIGIN --ws ORIGIN --environment ENV [--memory-cache] [--spend PATH] [--clock CLOCK]
 [--fail METHOD PATH] -- <engine.live arguments>`
 
-Only destinations change, and only ENV's: Nautilus's Binance data and execution clients built for ENV's native
+A client that leaves rc7's reload of the contracts' terms at its default, an hour, gets one each 5 seconds. Otherwise only
+destinations change, and only ENV's: Nautilus's Binance data and execution clients built for ENV's native
 environment get the fake's `base_url_http` and `base_url_ws`, and ENV's hosts in engine.live_venue.VENUES (the account
 reader, the klines and funding reads, the kline side connection) the fake's origin, without TLS. The other
 environment's hosts all point at a closed port, so a run that reached for them could not work. The metrics reads
