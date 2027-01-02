@@ -671,6 +671,9 @@ class Sending(Base):
         self.assertIn("flat account", texts[3])
         self.assertIn("waits, at most an hour, before it starts the run again by itself", texts[4])
         self.assertIn("closes its positions and is then over", texts[5])
+        [(key, text)] = [found for found in notify.messages(run(restarts=[restarts[0] | {"text": views.UNCONNECTED_TEXT}])) if ":restart:" in found[0]]
+        self.assertEqual(key, keys[0])
+        self.assertIn("the connection failed or Binance did not let it read the account", text)
         killed = run(state_="interrupted", restarts=restarts)
         killed["host"]["memory_killed"] = True
         told = [text for key, text in notify.messages(killed) if ":restart:" in key]
