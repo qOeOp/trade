@@ -224,7 +224,7 @@ COMMANDS = [
         "market's files linked and the months REST extends rewritten); the market export, into a reused cache "
         "under the temporary directory",
         "path, data_source (archive, or rest: preliminary), until (null, or the moment a running run was cut at), summary {run_orders, run_fills, replay_orders, replay_fills, groups, same, differs, run_only, "
-        "replay_only, consequences, look_ahead_suspects, trail_unknown, missing_bars, late_bars, late_aggregate_bars, unknown_bars, side_down_bars, published_late_bars, early_bars, differing_bars, "
+        "replay_only, consequences, by_hand, look_ahead_suspects, trail_unknown, missing_bars, late_bars, late_aggregate_bars, unknown_bars, side_down_bars, published_late_bars, early_bars, differing_bars, "
         "missing_, late_ and differing_ each of metrics, premium_index and index_price, warmup_differs, terms_differ, equity_max_difference, equity_unexplained_minutes}, replay {status, problems, path}"), PAPER, MARKET, MARKET_DAY, PAPER_ID,
          OUTPUT,
          option("--timeout-seconds", type=float, help="stop the replay after this long"),

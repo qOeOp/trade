@@ -210,6 +210,9 @@ test("the latest comparison and the continuous facts read the control's records 
   // One failed day is not yet a mark; two running is (live/notify.py: "failing two days running").
   assert.deepEqual(mapped({ day: "2026-11-12", state: "failed", code: "LIVE_COMPARE_EMPTY", failures: 1 }).compared,
     { day: "2026-11-12", text: "failed (LIVE_COMPARE_EMPTY)", attention: false });
+  // What a replay that did not pass found before it stopped is a finding (#6908).
+  assert.deepEqual(mapped({ day: "2026-11-12", state: "failed", code: "NATIVE_EXIT_NONZERO", failures: 1, unexplained_count: 2, measures: { groups: 9 } }).compared,
+    { day: "2026-11-12", text: "failed (NATIVE_EXIT_NONZERO); 2 of 9 unexplained", attention: true });
   assert.deepEqual(mapped({ day: "2026-11-12", state: "failed", code: "LIVE_COMPARE_EMPTY", failures: 2 }).compared,
     { day: "2026-11-12", text: "failed (LIVE_COMPARE_EMPTY), 2 days running", attention: true });
   assert.equal(mapped({ day: "2026-11-12", state: "waiting" }).compared.text, "waiting for the market");

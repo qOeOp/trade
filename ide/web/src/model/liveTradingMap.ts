@@ -81,16 +81,14 @@ const reconnectOf = (run: LiveRunDto) => [...run.gate ?? []].reverse().find((row
 function comparedOf(run: LiveRunDto): LiveRun["compared"] {
   const record = run.compare;
   if (!record) return null;
-  const failures = record.failures ?? 0, day = record.day;
+  const failures = record.failures ?? 0, day = record.day, unexplained = record.unexplained_count ?? 0, decisions = record.measures?.groups;
+  const found = `${unexplained}${decisions === undefined ? "" : ` of ${decisions}`} unexplained`;
   switch (record.state) {
-    case "done": {
-      const unexplained = record.unexplained_count ?? 0, decisions = record.measures?.groups;
-      return { day, text: `${unexplained}${decisions === undefined ? "" : ` of ${decisions}`} unexplained`, attention: unexplained > 0 };
-    }
+    case "done": return { day, text: found, attention: unexplained > 0 };
     case "waiting": return { day, text: "waiting for the market", attention: false };
     case "running": return { day, text: "comparing", attention: false };
     case "empty": return { day, text: "nothing traded", attention: false };
-    default: return { day, text: `failed (${record.code ?? "unknown"})${failures > 1 ? `, ${failures} days running` : ""}`, attention: failures > 1 };
+    default: return { day, text: `failed (${record.code ?? "unknown"})${failures > 1 ? `, ${failures} days running` : ""}${unexplained > 0 ? `; ${found}` : ""}`, attention: failures > 1 || unexplained > 0 };
   }
 }
 

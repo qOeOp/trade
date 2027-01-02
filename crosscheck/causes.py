@@ -269,7 +269,7 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
             came = "apart"
         if came and group["stage"] == "decision" and (
                 (row := group["orders"][group["first"]])["class"] == "price" or row not in rest and arose(group) < end - MINUTE_NS):
-            group |= {"stage": "fill", "first": 0}
+            group |= {"stage": "fill", "first": next((i for i, item in enumerate(group["orders"]) if item["stage"] == "fill"), 0)}
         if came in ("unclear", "apart"):
             group["by_hand"] = True
         if group["class"] == "same":

@@ -794,10 +794,12 @@ class Sending(Base):
                              "fees": {"difference": "0.01"}, "equity_change": {"difference": "-0.4"},
                              "holds": {"held": 2, "held_ns_median": 4 * 10**9, "held_ns_p90": 31 * 10**9}}}
         sent = [(key, text) for key, text in notify.messages(run(compare=done)) if ":compare" in key]
-        self.assertEqual([key for key, _ in sent], ["run-a:compare:2026-11-08T03:00:00Z:2", "run-a:compare-week:2026-11-08"])
+        self.assertEqual([key for key, _ in sent], ["run-a:compare:2026-11-08T03:00:00Z:2026-11-08T03:00:00Z:2", "run-a:compare-week:2026-11-08"])
         # A replay that did not pass leaves the same findings fresh the next day: told once (#6908).
         again = {**done, "day": "2026-11-09", "state": "failed", "code": "NATIVE_EXIT_NONZERO", "failures": 1}
-        self.assertEqual([key for key, _ in notify.messages(run(compare=again)) if ":compare" in key], ["run-a:compare:2026-11-08T03:00:00Z:2"])
+        self.assertEqual([key for key, _ in notify.messages(run(compare=again)) if ":compare" in key], [sent[0][0]])
+        later = {**again, "unexplained": [*again["unexplained"], {"at": "2026-11-09T05:00:00Z"}]}  # as many, another among them
+        self.assertNotIn(sent[0][0], [key for key, _ in notify.messages(run(compare=later))])
         self.assertIn("2 of its decisions differ from the replay's with no known cause, or have an order that only one side had refused (the first at "
                       "2026-11-08T03:00:00Z)", sent[0][1])
         self.assertIn("9 decisions, 3 unexplained; entries the replay filled and Live did not: 1; partial fills: 0; "

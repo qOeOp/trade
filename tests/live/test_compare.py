@@ -328,6 +328,13 @@ class Compare(unittest.TestCase):
                 self.assertEqual((len(self.found["unexplained"]), self.found["summary"]["by_hand"], self.found["measures"]["unclear"]),
                                  (told, *[int("by hand" in name)] * 2))
 
+    def test_an_order_to_read_by_hand_counts_when_it_was_decided_not_when_its_trade_began(self):
+        """#6944: a stop moved days after its entry belongs to the week it was moved in."""
+        rows = [{"role": role, "side": "BUY", "class": kind, "stage": stage, "run": {"order": role, "init_ns": at, "fill": None, "qty": None}, "replay": None}
+                for role, kind, stage, at in (("entry", "price", "fill", 2), ("stop", "price", "decision", 50), ("target", "same", None, 60))]
+        found = {"groups": [{"at_ns": 2, "by_hand": True, "cause": "unexplained", "stage": "fill", "orders": rows}], "equity": {"run": [], "replay": []}}
+        self.assertEqual([compare.measures(found, [], *week)["unclear"] for week in ((0, 40), (40, 80))], [0, 1])
+
     def test_a_decision_on_the_windows_last_bar_is_compared_though_it_reached_the_run_after_its_close(self):
         """The window ends at the last bar's close; Live decides on that bar when it arrives, after the close, the
         replay at it. Its fill up to the next close counts with it, and a fill the venue made in the window that reached

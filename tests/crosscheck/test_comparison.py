@@ -727,6 +727,11 @@ class Attribution(unittest.TestCase):
         for fee in ("0.10 USDT", "0.11 USDT"):
             paid = [event | ({"commission": fee} if event["type"] == "OrderFilled" else {}) for event in closed]
             self.assertEqual(compared(paid, trade("r", 5, "100.0", "95.0", hit=False))["groups"][0]["cause"], "window_end")
+        # Beside a target alone that filled at another price, that fill is where the group first differs.
+        paid = [[*trade(name, 5, "100.0", "95.0", hit=False), order(name + "-T", "TAKE_PROFIT", "SELL", close_of(5), price="103.0"),
+                 fill(name + "-T", close_of(9), price, "1", "SELL", name)] for name, price in (("p", "103.1"), ("r", "103.0"))]
+        group = compared([*paid[0], order("p-X", "EXIT", "SELL", close_of(39), price="99.0")], paid[1])["groups"][0]
+        self.assertEqual((group["stage"], group["orders"][group["first"]]["role"]), ("fill", "target"))
         # One that lies in that minute as a whole keeps the window's end as its cause.
         closed = [*trade("p", 39, "100.4", "95.0", hit=False), order("p-X", "EXIT", "SELL", close_of(39), price="99.0")]
         self.assertEqual(compared(closed, trade("r", 39, "100.0", "95.0", hit=False))["groups"][0]["cause"], "window_end")
