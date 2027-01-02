@@ -315,8 +315,7 @@ def _dispatch(session: Session, shared: tuple[dict, str] | None = None) -> tuple
             if session.entry_gate is None:
                 raise
             small, equity = exc, exc.equity
-            if not shared:
-                live_brake.observe(session, snapshot, time.monotonic())
+            live_brake.observe(session, snapshot, time.monotonic())
             if session.stopping:
                 return waits  # at the brake's line this read closes everything
         require_entry(session, pending.order)

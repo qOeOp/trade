@@ -2613,16 +2613,31 @@ class NativeEntryTests(unittest.TestCase):
                 self.assertEqual(self.dispatched(*entries), (sent, 1 if all(sent) else 2))
                 self.assertEqual(len({row["observation"] for row in self.read_events("entry_verified")}), 1)
 
-    def test_a_small_wallet_costs_a_batch_one_read_and_moves_the_brake_once(self):
+    def test_a_small_wallet_costs_a_batch_one_read(self):
         """#6933: each later entry is judged on the same read, which says nothing newer of the account."""
         entries = [self.limit("0.100", f"9{number}.00") for number in range(3)]
         for asset in self.reader.snapshot_value["account"]["assets"]:
             asset.update(walletBalance="84", unrealizedProfit="10")
-        with patch.object(live_brake, "observe", side_effect=live_brake.observe) as seen:
-            self.batch(*entries)
-            self.assertEqual(self.dispatched(*entries)[1], 1)
-        self.assertEqual(seen.call_count, 1)
+        self.batch(*entries)
+        self.assertEqual(self.dispatched(*entries)[1], 1)
         self.assertEqual([row["detail"] for row in self.read_events("entry_denied")], ["entry_wallet_low"] * 3)
+
+    def test_a_batchs_later_entry_too_small_an_account_for_closes_everything_at_the_brakes_line(self):
+        """The first entry passes the same read, so nothing has judged it by the brake yet."""
+        entries, admit, calls = [self.limit("0.100", f"9{number}.00") for number in range(2)], commands.require_admission, []
+        for asset in self.reader.snapshot_value["account"]["assets"]:
+            asset.update(walletBalance="85", unrealizedProfit="0")
+
+        def admitted(snapshot, *args, **kwargs):
+            calls.append(snapshot)
+            if len(calls) == 2:  # as if on another contract, whose smallest order is over 3 times equity
+                snapshot["symbols"]["BTCUSDT"]["mark"]["markPrice"] = "300001"
+            return admit(snapshot, *args, **kwargs)
+        self.batch(*entries)
+        with patch.object(commands, "require_admission", admitted):
+            commands.dispatch_entry(self.session)
+        self.assertIs(calls[0], calls[1])
+        self.assertEqual(([row["reason"] for row in self.read_events("stopping")], self.read_events("entry_denied")), (["drawdown"], []))
 
     def test_an_entry_queued_after_the_read_began_takes_the_next_one(self):
         first, late = self.limit("0.100", "91.00"), self.limit("0.100", "92.00")

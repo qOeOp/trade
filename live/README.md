@@ -152,10 +152,10 @@ short may be uneven for a time.
   stop or a close refused so still ends the run, as does any other code: one about the key, the account or its modes, and an unknown one.
 - `entry_wallet_low`, `entry_minimum_too_large`: the account is too small for the entry. The USDT wallet is under 85% of what the run
   first started with, while open gains keep equity above the brake line; or the contract's smallest order is worth more than 3 times
-  equity. The same read is judged by the drawdown brake first: at its line the run closes everything, as before. Anything else the read
-  shows, such as another order on the account or an entry over 3 times equity for another reason, still ends the run. While the wallet
+  equity. The same read is judged by the drawdown brake first: at its line the run closes everything, as before. Whatever else of
+  the read ended the run still does, such as another order on the account or an entry over 3 times equity for another reason. While the wallet
   stays low every entry is denied, and the old positions stay open with their stops. A start still refuses both. `live compare` names a
-  difference from any of these six `entry_gate`, as for the others; `entry_denied` in the run's events says which one it was.
+  difference from any of these `entry_gate`, as for the others; `entry_denied` in the run's events says which one it was.
 
 An entry whose own account read fails within its 30 seconds (`LIVE_ACCOUNT_UNAVAILABLE`: Binance answers an HTTP error or
 refuses the connection; a 5xx, a 429 or a lost connection is tried three times), or has not ended by then
