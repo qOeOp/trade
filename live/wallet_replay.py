@@ -1,19 +1,19 @@
 """Live admission's replay at the wallet (user 2026-11-29, "Keep gates, add buttons"; docs/plans/stored-fields.zh.md,
 Live 运行清单).
 
-A run starts only near a replay of its source on its own contracts (engine.live_venue.require_evidence: within 10% of the
-USDT wallet), and a sealed run starts at the research balance, a pool's on contracts some of which Binance has since
-delisted. So the serving control replays one itself when the page asks: the newest passed sealed run of the source, in
-either execution environment, at Live's leverage (`base`), over its own window with its own warm-up and tracks
-(replay.reproduce.stored_runner_argv) but always in the bars environment (#7050), on Live's contracts at the market's
-latest day, whose terms Live trades on, from the wallet an account check read, on Live's execution image. A contract that only listed after the window has
-no bar there and takes no part (market.listed_later). Only a candidate its line's closing test judged passing
-is replayed, so the window is one its own research or closing test ran, and no other (owner, 2026-12-27, #6508); a closed
-line stays closed and its trial counts as they were, since no trial is written. The replay says that this image trades
-these contracts from this wallet; it is no reading to change the strategy or choose another one by. It runs in a child
-container of the control's own image (`live wallet-replay`, `replay_one`, under the root's wallet-replay.lock in
-wallet-replay-tmp/), as the Paper comparison does, and passes when the replay's audit does
-(replay.unrecorded.replay_unrecorded).
+A run starts only near a replay of its source on its own contracts (engine.live_venue.require_evidence: within 10% of
+the USDT wallet), and a sealed run starts at the research balance, a pool's on contracts some of which Binance has
+since delisted. So the serving control replays one itself when the page asks: the newest passed sealed run of the
+source, in either execution environment, at Live's leverage (`base`), over its own window with its own warm-up and
+tracks (replay.reproduce.stored_runner_argv) but always in the bars environment (#7050), on Live's contracts at the
+market's latest day, whose terms Live trades on, from the wallet an account check read, on Live's execution image. A
+contract that only listed after the window has no bar there and takes no part (market.listed_later). Only a candidate
+its line's closing test judged passing is replayed, so the window is one its own research or closing test ran, and no
+other (owner, 2026-12-27, #6508); a closed line stays closed and its trial counts as they were, since no trial is
+written. The replay says that this image trades these contracts from this wallet; it is no reading to change the
+strategy or choose another one by. It runs in a child container of the control's own image (`live wallet-replay`,
+`replay_one`, under the root's wallet-replay.lock in wallet-replay-tmp/), as the Paper comparison does, and passes
+when the replay's audit does (replay.unrecorded.replay_unrecorded).
 
 Nothing is stored: the control holds each attempt, passed or not, in memory (`WalletReplays`) and the page shows them;
 a restart loses them. Preparation reads the passed ones through the serving control's evidence view (`ask`) and
