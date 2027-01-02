@@ -158,10 +158,14 @@ ORDER_COMMANDS = frozenset({"submit_order", "modify_order", "modify_orders", "ca
 # The native data commands, which engine.strategy.Subscriptions, history.Warming and Paper refuse or record before
 # the source (#4500). Each route-past check: its refusal, the command names it guards, what they would skip.
 DATA_COMMANDS = ("subscribe_", "unsubscribe_", "request_", "publish_data")
+# What else the runner puts before the source: the read-only cache, the guarded clock, the factory of its order IDs and
+# Live's answer to a shutdown (#7043).
+RUNNER_STATE = frozenset({"cache", "clock", "order_factory", "shutdown_system"})
 BYPASSES: tuple[tuple[str, Callable[[str], bool], str], ...] = (
     ("ORDER_RULE", ORDER_COMMANDS.__contains__, "the native order commands past the order rules (engine.order_rules)"),
     ("SUBSCRIPTION_OUTSIDE_CONTRACT", lambda name: name.startswith(DATA_COMMANDS) and hasattr(Strategy, name),
-     "the native subscriptions and requests past the run's contract (engine.strategy.Subscriptions)"))
+     "the native subscriptions and requests past the run's contract (engine.strategy.Subscriptions)"),
+    ("SOURCE_REACH", RUNNER_STATE.__contains__, "the native cache, clock, order factory or shutdown past the runner's own"))
 
 
 # Hooks through which the language hands a source a class object it never named, and the builtins the bypass
@@ -350,5 +354,5 @@ def check(source: bytes) -> None:
     for code, guarded, what in BYPASSES:
         past = bypass_findings(source, guarded)
         if past:
-            raise Refusal(code, f"{'; '.join(past)}: super() or a strategy class reaches {what}; send them on the "
+            raise Refusal(code, f"{'; '.join(past)}: super() or a strategy class reaches {what}; use them on the "
                                 "instance")
