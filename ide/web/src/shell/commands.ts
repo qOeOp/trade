@@ -2,7 +2,7 @@
 import { cycleTheme, THEME_LABEL, type ThemeChoice } from "../state/theme";
 import { requestFocus } from "../state/linking";
 import { showLineage } from "../state/editors";
-import { activeIsland, hideSide, paletteOpen, shell, showHistoryPage, showLivePage, showMarketPage, showRunsPage, SIDES, toggleSide, toggleToolWindow, type Side } from "../state/shell";
+import { activeIsland, hideSide, paletteOpen, shell, showHistoryPage, showLivePage, showMarketPage, showRunsPage, toggleSide, toggleToolWindow, type Side } from "../state/shell";
 import type { ToolPage } from "../model/toolScope";
 import type { ToolWindow } from "./toolWindows";
 import { executionPlane } from "../lib/plane";
@@ -35,10 +35,10 @@ export function commands(windows: readonly ToolWindow[], market: boolean, page: 
     { id: "live:new", label: "New live run", run: openLiveLaunch },
     { id: "live:credentials", label: "Live settings…", run: openLiveCredentials },
     { id: "side:right", label: "Toggle right tool windows", keys: "⌘B", binding: "$mod+KeyB", run: () => toggleSide("right") },
-    { id: "side:bottom", label: "Toggle bottom tool windows", keys: "⌘J", binding: "$mod+KeyJ", run: () => toggleSide("bottom") },
+    ...(!windows.some((w) => w.side === "bottom") ? [] : [{ id: "side:bottom", label: "Toggle bottom tool windows", keys: "⌘J", binding: "$mod+KeyJ", run: () => toggleSide("bottom") }]),
     { id: "hide-active", label: "Hide active tool window", keys: "⇧Esc", binding: "Shift+Escape", run: () => {
       const side = activeIsland.get() as Side;
-      if (SIDES.includes(side)) { hideSide(side); activeIsland.set("editor"); }
+      if (windows.some((w) => w.side === side && w.id === shell.get().open[side])) { hideSide(side); activeIsland.set("editor"); }
     } },
     { id: "theme", label: `Switch theme (now: ${THEME_LABEL[theme]})`, run: cycleTheme },
   ];

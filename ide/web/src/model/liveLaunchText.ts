@@ -1,7 +1,7 @@
 // The launch page's plain words for why Live takes no run, or refused a step: what happened and who can change it,
 // a refusal code only where nothing else is known.
 import { REFUSAL_WORDS } from "../lib/liveRefusals";
-import type { LiveEnvironment, LiveTradingView } from "./liveTrading";
+import type { LaunchRow, LiveEnvironment, LiveTradingView } from "./liveTrading";
 
 /** A fraction as the launch rows say it: one decimal of a percent. */
 export const percent = (value: number) => `${(value * 100).toFixed(1)}%`;
@@ -10,27 +10,42 @@ export const percent = (value: number) => `${(value * 100).toFixed(1)}%`;
 export const keyOnHost = (environment: LiveEnvironment, ref?: string) =>
   `The machine's API keys are ${ref ? "removed" : "saved"} on the machine itself: sudo /opt/trade-exec/live-key ${ref ? "remove" : "save"} --environment ${environment}${ref ? ` --ref ${ref}` : ""}`;
 
+const REASONS: Record<string, string> = {
+  LIVE_READING: "Reading Live.",
+  LIVE_NOT_CONFIGURED: "This IDE has no Live: Live runs only from the release host's IDE. Open that IDE's Live page to start a run.",
+  LIVE_UNAVAILABLE: "Live is not answering for this IDE. Refresh in a moment; if it stays away, check the Live service on the server.",
+  AUTH_REQUIRED: "Your sign-in has expired. Sign in again; runs on the server continue.",
+  LIVE_RELEASE_UNAVAILABLE: "Live is switching to a new release and takes no new runs for now. Wait, then refresh.",
+  LIVE_RESPONSE_UNKNOWN: "Live did not answer clearly. Refresh in a moment.",
+  EXEC_REMOTE_UNCONFIGURED: "A run on the real account needs a remote machine, and none is registered yet. Register one first.",
+  EXEC_MACHINE_CHOICE: "Choose the machine this run trades on.",
+  EXEC_PAGE_UNAVAILABLE: "This page's own server does not answer, so no machine can be read. Check that the IDE runs on this computer.",
+  EXEC_MACHINE_READING: "This machine is being read again.",
+  EXEC_LIVE_ABSENT: "This machine runs Paper only: it has no Live.",
+  EXEC_RESPONSE_UNKNOWN: "This machine did not answer clearly. It is asked again in a moment.",
+  EXEC_REMOTE_UNAVAILABLE: "This machine is not answering over SSH. Check that it is on, then refresh.",
+  EXEC_REMOTE_HOST_KEY: "This machine's host key is not the one registered. Check the machine before you register it again.",
+};
+
 /** Why Live cannot take a run at all, said plainly with who can change it; null when it can. */
 export function unavailableReason(view: LiveTradingView): string | null {
   const code = view.reason ?? (view.availability === "unavailable" ? "LIVE_UNAVAILABLE" : null);
   if (code === null) return null;
-  return {
-    LIVE_READING: "Reading Live.",
-    LIVE_NOT_CONFIGURED: "This IDE has no Live: Live runs only from the release host's IDE. Open that IDE's Live page to start a run.",
-    LIVE_UNAVAILABLE: "Live is not answering for this IDE. Refresh in a moment; if it stays away, check the Live service on the server.",
-    AUTH_REQUIRED: "Your sign-in has expired. Sign in again; runs on the server continue.",
-    LIVE_RELEASE_UNAVAILABLE: "Live is switching to a new release and takes no new runs for now. Wait, then refresh.",
-    LIVE_RESPONSE_UNKNOWN: "Live did not answer clearly. Refresh in a moment.",
-    EXEC_REMOTE_UNCONFIGURED: "A run on the real account needs a remote machine, and none is registered yet. Register one first.",
-    EXEC_MACHINE_CHOICE: "Choose the machine this run trades on.",
-    EXEC_PAGE_UNAVAILABLE: "This page's own server does not answer, so no machine can be read. Check that the IDE runs on this computer.",
-    EXEC_MACHINE_READING: "This machine is being read again.",
-    EXEC_LIVE_ABSENT: "This machine runs Paper only: it has no Live.",
-    EXEC_RESPONSE_UNKNOWN: "This machine did not answer clearly. It is asked again in a moment.",
-    EXEC_REMOTE_UNAVAILABLE: "This machine is not answering over SSH. Check that it is on, then refresh.",
-    EXEC_REMOTE_HOST_KEY: "This machine's host key is not the one registered. Check the machine before you register it again.",
-  }[code] ?? "Live takes no new runs right now. You can check its service on the server.";
+  return REASONS[code] ?? "Live takes no new runs right now. You can check its service on the server.";
 }
+
+/** Whether a machine's line of Run on says the whole of why it takes no run: it was not read, for a reason with words of its
+ *  own. A machine that was read and is closed shows its state there, and the page says why. */
+export const toldByLine = (view: LiveTradingView) => view.availability === "unavailable" && (view.reason ?? "LIVE_UNAVAILABLE") in REASONS;
+
+// What `unavailableReason` says of Live being read, and of a service or machine that does not answer; the rest waits for someone.
+const READ = new Set(["LIVE_READING", "EXEC_MACHINE_READING"]);
+const SILENT = new Set(["LIVE_UNAVAILABLE", "LIVE_RESPONSE_UNKNOWN", "EXEC_PAGE_UNAVAILABLE", "EXEC_RESPONSE_UNKNOWN", "EXEC_REMOTE_UNAVAILABLE"]);
+/** Whether what holds every row back is a read under way or no answer; neither when the user or the host must act. */
+export const heldBy = (view: LiveTradingView): LaunchRow["asked"] => {
+  const code = view.reason ?? (view.availability === "unavailable" ? "LIVE_UNAVAILABLE" : "");
+  return READ.has(code) ? "reading" : SILENT.has(code) ? "silent" : undefined;
+};
 
 /** A refused launch step's code in plain words, with who can change it; `message`: what the server said with it. */
 export function refusalText(code: string | undefined, message?: string): string {

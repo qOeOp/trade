@@ -1,7 +1,6 @@
 import { ago } from "../../lib/format";
-import type { Place } from "../../lib/place";
 import { remoteLive } from "../../lib/plane";
-import { unavailableReason } from "../../model/liveLaunch";
+import { heldBy, unavailableReason } from "../../model/liveLaunchText";
 import type { LiveTradingView } from "../../model/liveTrading";
 import { slotHeld } from "../../model/liveLaunchRows";
 import { machinesDialog, useMachines, type Machine } from "../../state/machines";
@@ -11,17 +10,19 @@ import { usePaperPanel } from "../../state/paper";
 import { useNow } from "../../ui/hooks/useNow";
 import { TextButton } from "../../ui/TextButton";
 import { gibFree } from "../machines/RunOn";
-import { PlaceList } from "../machines/PlaceList";
+import { PlaceList, type At } from "../machines/PlaceList";
 
 /** What a machine is for a Live run now: its version and free room, or why it takes none: a machine
  *  runs one Live run at a time, and any number of Paper runs its memory holds. */
-function state({ live, paper }: Machine, view: LiveTradingView | undefined, held: string | null, now: number): { text: string; blocked: boolean } {
+function state({ live, paper }: Machine, view: LiveTradingView | undefined, held: string | null, chosen: boolean, now: number): { why: string | null; text: string } {
   const closed = view && unavailableReason(view);
-  if (live.error && closed) return { blocked: true, text: `${closed}${live.at !== null ? ` Last answered ${ago(live.at * 1000, now)} ago.` : ""}` };
-  if (!live.value) return { blocked: true, text: "Reading it" };
-  if (held) return { blocked: true, text: held };
+  // Of the machine chosen that was read and is closed, the page itself says why.
+  if (closed && !(chosen && view.availability === "ready")) return heldBy(view) === "reading" ? { why: null, text: closed }
+    : { why: closed, text: live.error && live.at !== null ? `Last answered ${ago(live.at * 1000, now)} ago.` : "" };
+  if (!live.value) return { why: null, text: "Reading it" };
+  if (held) return { why: held, text: "" };
   const version = paper.value?.start?.version, free = paper.value?.memory?.free;
-  return { blocked: false, text: [version && `Version ${version}`, free !== undefined && gibFree(free)].filter(Boolean).join(" · ") || "Ready" };
+  return { why: null, text: [version && `Version ${version}`, free !== undefined && gibFree(free)].filter(Boolean).join(" · ") || "Ready" };
 }
 
 /** Where a Live run starts, and whose keys and notifications the settings show, on a page whose Live is on remote
@@ -33,10 +34,10 @@ export function LiveRunOn({ disabled, className }: { disabled: boolean; classNam
   const paper = usePaperPanel();
   if (!remoteLive()) return null;
   const register = paper && <TextButton className="-mx-1" disabled={disabled} onClick={() => { liveMachine.set(machine); machinesDialog.set({ page: "register" }); }}>Register a machine…</TextButton>;
-  if (!all.length) return register && <div className={`text-dense ${className ?? ""}`}>{register}</div>;
-  return <div className={className}><PlaceList wide places={all.map((m): { place: Place; text: string; blocked: boolean } => {
+  if (!all.length) return register && <div className={`text-small ${className ?? ""}`}>{register}</div>;
+  return <div className={className}><PlaceList places={all.map((m): At => {
       const view = places.find((p) => p.machine === m.name)?.view;
-      return { place: m.name, ...state(m, view, slotHeld(view?.runs ?? [], prepared), now) };
+      return { place: m.name, ...state(m, view, slotHeld(view?.runs ?? [], prepared), m.name === machine, now) };
     })} value={machine ?? undefined}
     onChange={(place) => liveMachine.set(place)} disabled={disabled}
     foot={register} /></div>;

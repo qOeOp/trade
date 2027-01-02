@@ -1,6 +1,8 @@
 // The Live launch page: its rows (model/liveLaunch.ts) and its start, armed by one click and sent by a second.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { hooks, walk } from "./harness.mjs";
 import { namespace } from "./load.mjs";
 
@@ -354,6 +356,67 @@ test("the real account is held over every machine: another's run, and one that d
   const said = (reason) => unavailableReason(view({ reason, availability: "unavailable" }));
   assert.match(said("EXEC_REMOTE_HOST_KEY"), /host key is not the one registered/);
   assert.match(said("EXEC_LIVE_ABSENT"), /runs Paper only/);
+});
+
+test("a row says what is asked for it: being read, no answer, or neither where it waits for the user or another row (#7132)", () => {
+  const asked = (cols) => Object.fromEntries(cols.flatMap((column) => column.rows).filter((r) => r.asked).map((r) => [r.id, r.asked]));
+  assert.deepEqual(asked(columns(view())), {}, "all answered, the account check not asked: it waits for the user");
+  // The candidate being read: its own rows turn, those read after it wait, and none fails meanwhile.
+  const unread = (read) => columns(view(), null, { source: { ...source(null), read, sourceHash: null, entryClass: null, lastSymbols: null, outside: null, history: null, paper: null } });
+  for (const [read, said] of [["reading", "reading"], ["unknown", "silent"]]) {
+    const cols = unread(read);
+    assert.deepEqual(asked(cols), { candidate: said, contracts: said });
+    for (const id of ["candidate", "history", "contracts", "evidence", "paper"]) assert.equal(row(cols, id).mark, "wait", `${read} ${id}`);
+    for (const id of ["history", "evidence", "paper"]) assert.equal(row(cols, id).reason, "Read after the candidate.");
+  }
+  const at = (state, asking) => columns(view(), null, { source: source({ ...found, state, asking }, { history: { ...passed, state: state === "found" ? "passed" : state, asking }, paper: { state: state === "found" ? "reconciled" : state, paperId: 7, reasons: [], asking } }) });
+  const three = (said, near = {}) => ({ history: said, evidence: said, paper: said, ...near }), walleted = { near: "reading" };
+  assert.deepEqual(asked(at("checking")), three("reading"));
+  assert.deepEqual(asked(at("unknown")), three("silent"));
+  assert.deepEqual(asked(at("unknown", true)), three("reading", walleted), "asked again");
+  assert.deepEqual([asked(at("found", true)), row(at("found", true), "history").mark], [three("reading", walleted), "pass"], "its last answer stays");
+  // The account check: every row it answers, from the click on, with the last check's answers kept.
+  const rows = ["check", "hedge", "multi", "trading", "wallet", "withdraw"].map((id) => [id, "reading"]);
+  assert.deepEqual(asked(columns(view(), null, { checking: true })), Object.fromEntries(rows));
+  const again = columns(view(), checked({ accountCheck: { state: "running", readAt: null, code: null } }));
+  assert.deepEqual([asked(again), row(again, "hedge").mark], [Object.fromEntries(rows), "pass"]);
+  // Live itself being read, or not answering; one that is not set up waits for someone to act.
+  const held = (reason) => { const cols = columns(view({ availability: "unavailable", reason, credentials: { live: [], demo: [] }, planFields: [], notify: null })); return [row(cols, "key").asked, row(cols, "check").asked, row(cols, "drawdown_brake").asked]; };
+  assert.deepEqual(held("LIVE_READING"), ["reading", undefined, "reading"]);
+  for (const code of ["LIVE_UNAVAILABLE", "EXEC_REMOTE_UNAVAILABLE", null]) assert.deepEqual(held(code), ["silent", undefined, "silent"], String(code));
+  assert.deepEqual(held("LIVE_NOT_CONFIGURED"), [undefined, undefined, undefined]);
+  assert.equal(row(columns(view(), checked(), { awaited: ["osaka"] }), "alone").asked, "reading");
+  // A version not found either is held back by Live, not refused; and a replay asked from the wallet turns its row.
+  const both = columns(view({ availability: "unavailable", reason: "LIVE_READING" }), null, { source: { ...source(null), read: "reading", sourceHash: null } });
+  assert.deepEqual([row(both, "candidate").mark, row(both, "candidate").asked], ["wait", "reading"]);
+  assert.equal(row(columns(view(), checked(), { source: source({ ...found, asking: true }) }), "near").asked, "reading");
+});
+
+test("each of the three looks and reads differently, and an answer read again keeps its mark (#7132)", async () => {
+  const { LiveLaunchColumn } = await namespace("widgets/live/LiveLaunchColumn.tsx", { stubs: { "icons/Icon": { Icon: ({ name }) => `[${name}]` },
+    "ui/primitives": { Spinner: ({ size = 12 }) => `[turning ${size}]` }, "ui/Contracts": { Contracts: () => null }, "widgets/live/LiveDurationField": { LiveDurationField: () => null } } });
+  const html = (over) => renderToStaticMarkup(createElement(LiveLaunchColumn, { index: 0, closed: false, column: { id: "s", title: "Strategy", rows: [{ id: "r", label: "Row", value: null, source: "", editable: false, required: true, mark: "wait", reason: null, ...over }] } }));
+  assert.match(html({ asked: "reading" }), /title="being read">\[turning 16\].*Row: being read/);
+  assert.match(html({ asked: "silent" }), /title="no answer">\[warning\].*Row: no answer/);
+  assert.match(html({}), /title="waiting">\[untested\].*Row: waiting/);
+  assert.match(html({ mark: "pass", value: "On", asked: "reading" }), /title="met">\[passed\].*title="being read" class="flex">\[turning 12\]/);
+  assert.doesNotMatch(html({ mark: "pass", value: "On" }), /turning/);
+});
+
+test("the launch page has one scroll, and the check and start controls stand outside it (#7132)", async () => {
+  const state = { draft: null, shown: [] }, render = await page(state), tree = render({ version: "rsi@4", view: view(), actions: {} });
+  const scrolls = walk(tree).filter((node) => /overflow-y-auto/.test(node.props?.className ?? ""));
+  assert.equal(scrolls.length, 1);
+  assert.match(scrolls[0].props.className, /\brelative\b/, "it holds the rows' hidden labels, which else stretch the page under it");
+  const names = (node) => walk(node).map((n) => n.type?.name).filter(Boolean), inside = names(scrolls[0]), foot = names(walk(tree).find((node) => node.type === "footer"));
+  assert.deepEqual(inside.filter((name) => name === "LiveLaunchColumn").length, 3);
+  assert.ok(inside.includes("LiveRunOn") && !inside.includes("LiveLaunchStart") && !inside.includes("FormButton"));
+  assert.ok(foot.includes("LiveLaunchStart") && foot.includes("FormButton") && foot.includes("LiveEnvironmentSwitch"));
+  // Why Live takes no run is said once: by the chosen machine's line, else above the form.
+  const said = (machine, over = { availability: "unavailable", reason: "EXEC_REMOTE_UNAVAILABLE" }) => { state.machine = machine; return renderToStaticMarkup(createElement("div", null, walk(render({ version: "rsi@4", view: view(over), actions: {} })).filter((node) => node.props?.role === "status"))); };
+  assert.equal(said("tokyo"), "<div></div>");
+  assert.match(said(null), /not answering over SSH/);
+  assert.match(said("tokyo", { reason: "LIVE_RELEASE_UNAVAILABLE" }), /switching to a new release/, "a machine that was read says its version there");
 });
 
 // The page with deterministic hooks: no effects, its own state slots, every element it returns inspected as props.

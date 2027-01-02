@@ -2,8 +2,8 @@
 // comes from, whether the user may change it here (editable), and whether it passes, with a plain reason when it does
 // not. Start opens only when every required row has a value and passes; the server still checks everything again.
 import { selectedCredential, type LaunchRow, type LiveCredential, type LiveEnvironment, type LiveRun, type LiveSource, type LiveTradingView } from "./liveTrading";
-import { keyOnHost, refusalText, unavailableReason } from "./liveLaunchText";
-import { aloneRow, historyBlocker, historyRow, paperRow, readingRow, walletRow, type Elsewhere } from "./liveLaunchRows";
+import { heldBy, keyOnHost, refusalText, unavailableReason } from "./liveLaunchText";
+import { aloneRow, askedFor, historyBlocker, historyRow, paperRow, readingRow, walletRow, type Elsewhere } from "./liveLaunchRows";
 export { refusalText, restText, SPAN_UNITS, spanText, unavailableReason } from "./liveLaunchText";
 import { contractsRow, launchSymbols } from "./launchContracts";
 export { launchSymbols } from "./launchContracts";
@@ -18,6 +18,7 @@ type LaunchInput = {
   view: LiveTradingView; source: LiveSource | null; edits: Readonly<Record<string, string>>;
   environment: LiveEnvironment; // the Demo/Live switch: whose key the run binds and where it trades
   checked: LiveRun | null; // the run this page prepared to check the account; its check and observation fill the account rows
+  checking?: boolean; // the account check is being asked for, before the run says it runs
   // The candidate's research reading, when the drawn graph or the line list has it: shown only.
   reading: { annual_return: number | null; max_drawdown: number | null } | null;
 } & Elsewhere;
@@ -45,21 +46,22 @@ function strategy({ view, source, edits, reading }: LaunchInput, closed: string 
   const pending = found && !closed ? !symbols ? "Waits for valid contracts." : !leverageOk ? "Waits for a valid leverage." : null : null;
   const ret = reading?.annual_return ?? null, dd = reading?.max_drawdown ?? null;
   const waiting = !found && (source?.read === "reading" || source?.read === "unknown") && !closed;
+  const asked = source && !closed ? askedFor(source, source.read) : undefined, after = waiting ? "Read after the candidate." : missing;
   return [
     { id: "candidate", label: "Candidate", value: source?.candidate ?? null, source: "The version selected", editable: false,
-      required: true, mark: found ? "pass" : waiting ? "wait" : "fail", reason: found ? null : missing },
-    historyRow(found ? source?.history ?? null : null, waiting, found ? null : closed ?? (waiting ? null : "Read once a version Live can run is selected.")),
+      required: true, asked, mark: found ? "pass" : waiting ? "wait" : "fail", reason: found ? null : missing },
+    historyRow(found ? source?.history ?? null : null, waiting, found ? null : closed ?? (waiting ? after : "Read once a version Live can run is selected.")),
     // Found with the candidate, so shown only: the Candidate row holds the gate and says why.
     { id: "source", label: "Source", value: found ? found.sourceHash!.slice(0, 12) : null, mono: true, source: "The candidate's registered source in the ledger",
       editable: false, required: false, mark: "shown", reason: found ? `Entry class ${found.entryClass}` : null },
-    contractsRow(source, edits, closed, missing),
+    contractsRow(source, edits, closed, missing, waiting ? asked : undefined),
     { id: "leverage", label: "Leverage", value: leverage, unit: "×", source: `Default ${view.planFields.find((field) => field.id === "leverage")?.value ?? "3"}×`, editable: true,
       required: true, mark: leverageOk ? "pass" : "fail",
       reason: leverage === null ? closed ?? missing : !leverageOk ? "A whole number from 1 to 125."
         : `Must equal ${symbols && symbols.length > 1 ? "each contract's" : "the contract's"} leverage at Binance, with cross margin; the account check compares them.` },
     !evidence ? { id: "evidence", label: "Replay evidence", value: null, source: "Research ledger", editable: false, required: true,
-      mark: waiting ? "wait" : "fail", reason: pending ?? missing }
-      : { id: "evidence", label: "Replay evidence", source: "Research ledger, read by the Live service", editable: false, required: true,
+      mark: waiting ? "wait" : "fail", reason: pending ?? after }
+      : { id: "evidence", label: "Replay evidence", source: "Research ledger, read by the Live service", editable: false, required: true, asked: askedFor(evidence, evidence.state),
         value: evidence.state === "found" ? `${evidence.replays.length} replay${evidence.replays.length === 1 ? "" : "s"}` : evidence.state === "missing" ? "None" : null,
         unit: evidence.state === "found" ? `at ${replays} USDT` : null,
         mark: evidence.state === "found" ? "pass" : evidence.state === "missing" ? "fail" : "wait",
@@ -68,17 +70,18 @@ function strategy({ view, source, edits, reading }: LaunchInput, closed: string 
           : evidence.state === "checking" ? "The Live service is reading the ledger and the execution image."
           : "The Live service could not read it just now and tries again within a few minutes." },
     // Paper reconciles source and contracts only (live/control.py paper_view): the leverage does not hold it back.
-    paperRow(found && symbols ? source?.paper ?? null : null, waiting, (symbols ? null : pending) ?? missing, source?.paperActive ?? null),
+    paperRow(found && symbols ? source?.paper ?? null : null, waiting, (symbols ? null : pending) ?? after, source?.paperActive ?? null),
     readingRow(!!source, "Max drawdown", dd),
     readingRow(!!source, "Annual return", ret),
   ];
 }
 
-function account({ view, source, edits, checked, environment }: LaunchInput, closed: string | null, credential: LiveCredential | undefined): LaunchRow[] {
+function account({ view, source, edits, checked, environment, checking = false }: LaunchInput, closed: string | null, credential: LiveCredential | undefined): LaunchRow[] {
   const demo = environment === "demo";
   const check = checked?.accountCheck ?? null, venue = checked?.venue ?? null, passed = check?.state === "passed";
-  const notYet = !checked ? "Shown after the account check." : check?.state === "running" ? "The account check is running." : null;
-  const flag = (id: string, label: string, got: boolean | null | undefined, want: boolean, failing: string): LaunchRow => ({
+  const running = checking || check?.state === "running", observed = (row: LaunchRow): LaunchRow => running ? { ...row, asked: "reading" } : row;
+  const notYet = running ? "The account check is running." : !checked ? "Shown after the account check." : null;
+  const flag = (id: string, label: string, got: boolean | null | undefined, want: boolean, failing: string): LaunchRow => observed({
     id, label, source: CHECK, editable: false, required: true,
     value: got == null ? null : got ? "On" : "Off",
     mark: got == null ? check?.state === "failed" ? "fail" : "wait" : got === want ? "pass" : "fail",
@@ -96,7 +99,7 @@ function account({ view, source, edits, checked, environment }: LaunchInput, clo
       reason: credential ? credential.available === false ? `Its copy on the server is gone. ${view.keysOnHost ? keyOnHost(environment) : "Save the key again in Settings."}` : null
         : closed ?? (view.keysOnHost ? keyOnHost(environment) : null) ?? (demo ? "Save a Binance Demo Trading API key (binance.com demo trading, API Management) in Settings, under Demo."
           : "Save a Binance Futures API key (no withdrawals, restricted to this server's IP) in Settings, under Live.") },
-    { id: "check", label: "Account check", source: "Read-only, by the Live service", editable: false, required: true,
+    observed({ id: "check", label: "Account check", source: "Read-only, by the Live service", editable: false, required: true,
       value: check ? { passed: "Passed", failed: "Failed", running: "Running", unknown: "Unknown" }[check.state] : null,
       mark: passed ? "pass" : check?.state === "failed" ? "fail" : "wait",
       reason: passed ? "Live checks the account again when it starts." : check?.state === "failed" && unbacked
@@ -104,17 +107,17 @@ function account({ view, source, edits, checked, environment }: LaunchInput, clo
         : check?.state === "failed" ? check.code ? refusalText(check.code)
         : "Live refused the account for a reason it did not name; the run's logs on the server (live logs) hold every line."
           + (missing ? " Separately, no replay backs the candidate yet (Strategy: Replay evidence)." : "")
-        : check?.state === "running" ? "Reading the account at Binance. This page refreshes on its own." : "Not checked yet. It reads the account; it places no order." },
+        : running ? "Reading the account at Binance. This page refreshes on its own." : "Not checked yet. It reads the account; it places no order." }),
     flag("trading", "Trading enabled", venue?.canTrade, true, "Binance reports trading disabled for this account."),
     flag("hedge", "Hedge mode", venue?.hedgeMode, true, "Live needs hedge mode. Turn it on in Binance Futures preferences."),
     flag("multi", "Multi-assets mode", venue?.multiAssets, true, "Live needs multi-assets margin mode. Turn it on in Binance Futures preferences."),
     demo ? { id: "withdraw", label: "Key cannot withdraw", source: "Binance Demo Trading", editable: false, required: false, value: "Not checked",
       mark: "shown", reason: "It reports no key permissions, and its keys reach no real funds." }
-    : { id: "withdraw", label: "Key cannot withdraw", source: CHECK, editable: false, required: true, value: passed ? "Confirmed" : null,
+    : observed({ id: "withdraw", label: "Key cannot withdraw", source: CHECK, editable: false, required: true, value: passed ? "Confirmed" : null,
       mark: passed ? "pass" : check?.state === "failed" ? "fail" : "wait",
-      reason: passed ? null : notYet ?? "Not confirmed by the last check. A key that allows withdrawals or has no IP restriction is refused; change that at Binance." },
-    { id: "wallet", label: "Futures wallet", value: wallet, unit: wallet === null ? null : "USDT", source: CHECK, editable: false, required: true,
-      mark: wallet === null ? "wait" : "pass", reason: wallet === null ? notYet ?? "Not observed." : available === null ? null : `${available} USDT available` },
+      reason: passed ? null : notYet ?? "Not confirmed by the last check. A key that allows withdrawals or has no IP restriction is refused; change that at Binance." }),
+    observed({ id: "wallet", label: "Futures wallet", value: wallet, unit: wallet === null ? null : "USDT", source: CHECK, editable: false, required: true,
+      mark: wallet === null ? "wait" : "pass", reason: wallet === null ? notYet ?? "Not observed." : available === null ? null : `${available} USDT available` }),
     { id: "budget", label: "Cash floor", value: budget, unit: budget === null ? "Wallet × 85 %" : "USDT", source: "Wallet × 85 % at the start",
       editable: false, required: true,
       mark: budget === null ? check?.state === "failed" ? "fail" : "wait" : !(Number(budget) > 0) || funds === null || Number(budget) > funds ? "fail" : "pass",
@@ -153,7 +156,7 @@ function limits(input: LaunchInput, closed: string | null): LaunchRow[] {
 const WAITS = "Waits for Live (see above).";
 export function launchColumns(input: LaunchInput): LaunchColumn[] {
   const closed = unavailableReason(input.view) === null ? null : WAITS;
-  const held = (rows: LaunchRow[]) => rows.map((row) => row.reason === WAITS && row.mark === "fail" ? { ...row, mark: "wait" as const } : row);
+  const held = (rows: LaunchRow[]) => rows.map((row) => row.reason === WAITS && (row.value === null || row.mark === "fail") ? { ...row, asked: heldBy(input.view), mark: row.mark === "fail" ? "wait" as const : row.mark } : row);
   return [
     { id: "strategy", title: "Strategy", rows: held(strategy(input, closed)) },
     { id: "account", title: "Account", rows: held(account(input, closed, selectedCredential(input.view, input.environment))) },
