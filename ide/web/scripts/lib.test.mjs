@@ -137,11 +137,11 @@ import { loader, namespace } from "./load.mjs";
   });
 
   test("a setup request of an expired sign-in says so, not that its page is no JSON", async () => {
-  const { askSetup } = await loader({ stubs: { "lib/transport": { pageFetch: async () => new Response("<html>", { status: 401 }) } } }).namespace("lib/setupApi.ts");
-  assert.equal((await askSetup({ local: true })).code, "AUTH_REQUIRED");
-});
+    const { askSetup } = await loader({ stubs: { "lib/transport": { pageFetch: async () => new Response("<html>", { status: 401 }) } } }).namespace("lib/setupApi.ts");
+    assert.equal((await askSetup({ local: true })).code, "AUTH_REQUIRED");
+  });
 
-test("a step reads as a sentence without the remote's host", async () => {
+  test("a step reads as a sentence without the remote's host", async () => {
     const { stepLine } = await setupApi();
     assert.equal(stepLine("reading https://doltremoteapi.dolthub.com/o/r"), "Reading o/r…");
     assert.equal(stepLine(null), "Starting…");
