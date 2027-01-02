@@ -416,7 +416,8 @@ class Compare(unittest.TestCase):
                   {"event": "entry_denied", "client_order_id": "O-6", "reasons": ["bars_missing"]},
                   {"event": "entry_held", "client_order_id": "O-1"}, {"event": "entry_held", "client_order_id": "O-4"},
                   {"event": "entry_held", "client_order_id": "O-7"}]  # its source cancelled it while it was held
-        self.assertEqual(compare.gate(events), {"released": ["O-1"], "withdrawn": ["O-2", "O-7"], "denied": ["O-6"]})
+        self.assertEqual(compare.gate(events), {"released": ["O-1"], "withdrawn": ["O-2", "O-7"], "denied": ["O-6"],
+                                                "sent": ["O-2", "O-3"]})
 
     def test_an_entry_refused_as_the_run_ended_explains_no_other_decision_of_the_replays(self):
         """#7057: the journal names no contract of it, so it explained what the replay alone decided on any within a minute."""

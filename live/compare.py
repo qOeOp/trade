@@ -336,7 +336,7 @@ WITHDRAWING_REASONS = frozenset({"disconnected", "unverified", "unknown_orders",
 def gate(events: list[dict]) -> dict:
     """The entries Live's entry gate changed (engine.live_connection), as crosscheck.comparison attributes them: those sent
     after a hold, those withdrawn when the gate closed or cancelled by their source while held (held, and neither
-    sent, denied nor refused after it) and those it denied natively. An entry refused before it is sent ends the run
+    sent, denied nor refused after it), those it denied natively and those withdrawn that had been sent. An entry refused before it is sent ends the run
     (engine.live_connection.refuse_entries), and the journal names no contract of it: the replay's own there is `window_end`, or
     unexplained when the source received another bar before the refusal."""
     ended = {row.get("client_order_id") for row in events
@@ -346,7 +346,8 @@ def gate(events: list[dict]) -> dict:
             "withdrawn": [row["client_order_id"] for row in events if row.get("event") == "entry_cancel_requested"
                           and row.get("reason") in WITHDRAWING_REASONS]
             + [row["client_order_id"] for row in events if row.get("event") == "entry_held"
-               and row["client_order_id"] not in ended]}
+               and row["client_order_id"] not in ended],
+            "sent": [row["client_order_id"] for row in events if row.get("event") == "entry_cancel_requested"]}
 
 
 def delisted(pack: Mapping) -> dict[str, int]:

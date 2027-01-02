@@ -1,0 +1,1 @@
+- Fixed — Comparison: an entry Live's gate withdrew after it was sent no longer hides that the replay had that entry refused (#7055).
