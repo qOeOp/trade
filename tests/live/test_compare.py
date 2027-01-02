@@ -469,6 +469,41 @@ class Compare(unittest.TestCase):
         self.assertEqual(Decimal(summary["equity_max_difference"]), 0)
         self.assertEqual((result["environment"], result["note"]), ("live", None))
 
+    def test_an_order_refused_on_one_side_alone_is_told_with_the_unexplained_decisions(self):
+        """#7054: Live's daily comparison counts and tells this list, and the group of a stop Binance alone refused is the same."""
+        pack = Pack(self.root)
+        reports = self.root / "runs" / pack.run_id / "out" / "evidence" / "reports-9" / "order_events.jsonl.gz"
+        for kind, told in (("OrderRejected", ["same"]), ("OrderCanceled", [])):
+            with self.subTest(kind):
+                ended = {"type": kind, "client_order_id": "L-S", "instrument_id": BTC, "ts_event": close_of(3) + 10**6}
+                with gzip.open(reports, "wt") as stream:
+                    stream.writelines(json.dumps(event) + "\n" for event in [*pack.orders, ended])
+                shutil.rmtree(self.root / "out", ignore_errors=True)
+                _, result = self.compared(pack)
+                self.assertEqual([row["class"] for row in self.found["unexplained"]], told)
+                self.assertEqual([row["at_ns"] for row in self.found["unexplained"]], [close_of(3) + 10**6] * len(told))
+                self.assertEqual(rerun.divergence({**result, "summary": {}}) is not None, bool(told))
+
+    def test_what_is_told_of_a_trade_is_dated_when_it_came_about_not_at_the_entry(self):
+        """#7054: dated at the entry, a stop refused or an exit decided otherwise on a later day was never told."""
+        pack = Pack(self.root)
+        reports = self.root / "runs" / pack.run_id / "out" / "evidence" / "reports-9" / "order_events.jsonl.gz"
+        entry, stop, target = [pack.orders[0], pack.orders[1] | {"last_px": "99.9"}], pack.orders[2], pack.orders[3]  # at another price, as in Live
+
+        def refused(at):
+            return {"type": "OrderRejected", "client_order_id": "L-S", "instrument_id": BTC, "ts_event": close_of(at)}
+        other = trade("R", "R-1", "0.00004")[:2]
+        kept = order("R-S", "STOP_LOSS", "SELL", close_of(3), price=None, trigger="95.0", kind="STOP_MARKET")
+        for run, replay, dated in (([stop, refused(7)], [*other, kept], [7]),  # refused at its trigger, long after it was sent
+                                   ([target | {"ts_init": close_of(7)}], other, [7]),  # an exit of its own
+                                   ([target | {"ts_init": close_of(5)}, stop, refused(8)], [*other, kept], [5, 8])):  # both
+            with self.subTest(dated=dated):
+                shutil.rmtree(self.root / "out", ignore_errors=True)
+                with gzip.open(reports, "wt") as stream:
+                    stream.writelines(json.dumps(event) + "\n" for event in [*entry, *run])
+                self.compared(pack, replay_events=replay)
+                self.assertEqual([row["at_ns"] for row in self.found["unexplained"]], [close_of(at) for at in dated])
+
     def test_a_comparison_puts_comparison_json_in_place_durably(self):
         pack = Pack(self.root)
         durable.assert_durable_replace(self, self.root / "out" / "comparison.json", lambda: self.compared(pack))

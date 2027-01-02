@@ -472,13 +472,27 @@ def measures(compared: Mapping, events: list[dict], since: int | None = None, un
                                         and inside(row.get("ts_init")) for row in events)}}
 
 
+def told(group: Mapping, refusals: Mapping[str, int] | None = None) -> list[int]:
+    """When each thing `compare` lists as unexplained came about in the group, empty for a group it does not list: a decision
+    with no known cause, and an order that one side alone had refused and neither filled, whatever the group's cause (as
+    crosscheck.rerun.divergence). Not when its trade began: the daily comparison tells each day's, and a stop can be refused,
+    or an exit decided otherwise, days after the entry (#7054). `refusals`: when Binance or the run refused each of its orders,
+    which can be long after it was sent; a replay's refusal is dated by its order."""
+    def sent(row: Mapping) -> int:
+        return min((side["init_ns"] for side in (row["run"], row["replay"]) if side and side["init_ns"] is not None), default=group["at_ns"])
+    found = {(refusals or {}).get(row["run"]["order"], sent(row)) for row in group["orders"] if row.get("refused_alone")}
+    if group.get("cause") == "unexplained" and group.get("stage") == "decision":
+        found.add(min(sent(row) for row in group["orders"] if row["stage"] == "decision"))
+    return sorted(found)
+
+
 def compare(root: Path, run_id: str, market: dict, at: str | None, output: Path, timeout: float | None = None,
             number: int | None = None, since: int | None = None, until: int | None = None,
             held: Path | None = None) -> dict:
     """live compare: replay one trading start of a Live run (the latest by default) up to `until` (its last minute by
     default) on the archive and write comparison.json, with its measures over [since, until). Its result also lists
-    the decisions the comparison could not explain (cause unexplained, at the decision stage), so a caller never
-    reads comparison.json. The replay runs on the run's runtime image; with `held` (Live's daily comparison) it
+    the decisions the comparison could not explain (cause unexplained, at the decision stage) and those with an order that one
+    side alone had refused and neither filled, whatever their cause, so a caller never reads comparison.json. The replay runs on the run's runtime image; with `held` (Live's daily comparison) it
     continues the replay held in that directory (replay.held)."""
     pack, numbered = segment(read_pack(state.directory(root, run_id)), number)
     if until is not None:
@@ -515,9 +529,9 @@ def compare(root: Path, run_id: str, market: dict, at: str | None, output: Path,
                            "to": utc_text(until) if until is not None else None,
                            **measures(compared, pack["events"], since, until)}}
     state.replace(output / "comparison.json", json.dumps(result, indent=2, sort_keys=True, default=str).encode())
-    unexplained = [{"at": group.get("at"), "at_ns": group["at_ns"], "class": group["class"]}
-                   for group in compared["groups"] or []
-                   if group.get("cause") == "unexplained" and group.get("stage") == "decision"]
+    refusals = {event["client_order_id"]: event["ts_event"] for event in pack["orders"] if event.get("type") in ("OrderRejected", "OrderDenied")}
+    unexplained = [{"at": utc_text(at), "at_ns": at, "class": group["class"]}
+                   for group in compared["groups"] or [] for at in told(group, refusals)]
     return {"path": str(output / "comparison.json"), "environment": environment, "note": result["note"],
             "segment": numbered, "window": result["window"],
             "market_day": market_day, "summary": result["summary"], "measures": result["measures"],

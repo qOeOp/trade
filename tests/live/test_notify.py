@@ -793,7 +793,7 @@ class Sending(Base):
                              "holds": {"held": 2, "held_ns_median": 4 * 10**9, "held_ns_p90": 31 * 10**9}}}
         sent = [(key, text) for key, text in notify.messages(run(compare=done)) if ":compare" in key]
         self.assertEqual([key for key, _ in sent], ["run-a:compare:2026-11-08", "run-a:compare-week:2026-11-08"])
-        self.assertIn("2 of its decisions differ from the replay's with no known cause (the first at "
+        self.assertIn("2 of its decisions differ from the replay's with no known cause, or have an order that only one side had refused (the first at "
                       "2026-11-08T03:00:00Z)", sent[0][1])
         self.assertIn("9 decisions, 3 unexplained; entries the replay filled and Live did not: 1; partial fills: 0; "
                       "mean adverse slippage: 2.2 bps over 7 fills sent alike; fees Live less replay: 0.01 USDT; equity change Live less "
