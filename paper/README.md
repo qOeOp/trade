@@ -129,6 +129,16 @@ does, leaving the restored orders as they were, without a new checkpoint; the da
 journal as the `resumed` line and the first live bar's `data_gap`. A closed kline pushed again is journalled as `bar_repeated`
 and never reaches the source, as in Live. A resumed run's `reports/` are written as an uninterrupted run's.
 
+**The start's first data.** Nautilus asks Binance for a stream once, and when the new connection it needs fails, it never comes. So
+the node asks again, as in Live (`engine/warmup_venue.py`, `AGAIN`): for minutes 35 and 5 seconds before T, for mark prices and longer
+klines also 10 and 30 seconds after it; Binance hears only of the streams that are missing. Minutes that are still missing do not come
+in this run. From the close of the first minute no entry goes out until every contract that is `TRADING` has sent a mark price and a
+minute since T: entries wait, unsent. If some still have not 115 seconds after T, the run's log names them, and entries of every contract
+end `CANCELED`, each with an `entry_not_sent` row (`PAPER_FIRST_DATA_MISSING`, `reason` with the contracts), until their data comes: after
+the second minute's close a waiting entry would fill later than a replay's. Live starts again there. Exits go on. A contract that halts
+while it is waited for is not waited for again. An entry of the first minute itself, as in `on_start`, goes out at once, as a replay
+fills it in that minute; Live denies it.
+
 **A kline Binance never pushes.** The minutes can go on while the push of a longer kline is lost. A minute after its close the
 source decides without it, and before that the journal gets a `kline_missing` row, one a run for each such kline
 (`engine/paper_klines.py`; [decision](../docs/plans/paper-kline-missing-20261231.zh.md)). As in Live, no entry of any contract

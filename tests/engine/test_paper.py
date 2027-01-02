@@ -422,6 +422,28 @@ class TradeSubscriptionTests(unittest.TestCase):
                 journal.assert_called_once_with("refusal", code=code, subscriptions=[subscription])
 
 
+class HeldSubscriptionTests(unittest.TestCase):
+    """#7040: a held run warms nothing, so its recorder asks again, or the stop of a position whose stream was lost never fills."""
+
+    def test_only_a_held_run_asks_again_for_its_marks_and_minutes(self):
+        for held in (True, False):
+            recorder, alerts, asked = paper_recorder.Recorder(paper_recorder.RecorderConfig([str(IID)], {})), {}, []
+            clock = mock.Mock(set_time_alert_ns=lambda name, at, callback: alerts.setdefault(name, (at, callback)))
+            others = {name: mock.Mock() for name in ("subscribe_funding_rates", "subscribe_instrument_status", "subscribe_instrument", "subscribe_trades")}
+            with self.subTest(held), mock.patch.object(paper_recorder.Recorder, "clock", clock), mock.patch.multiple(recorder, **others), \
+                    mock.patch.object(recorder, "subscribe_bars", lambda kind: asked.append(str(kind))), \
+                    mock.patch.object(recorder, "subscribe_mark_prices", lambda name: asked.append(str(name))), \
+                    mock.patch.object(paper_journal, "SESSION", SimpleNamespace(held=held)):
+                began = time.time_ns()
+                recorder.start_subscriptions()
+                for _, callback in alerts.values():
+                    callback(None)
+                self.assertEqual(len(alerts), len(paper_recorder.warmup_venue.AGAIN) if held else 0)
+                self.assertTrue(all(at > began for at, _ in alerts.values()))
+                self.assertEqual((len(asked), len(set(asked))), (2 + 2 * len(alerts),) * 2)
+                self.assertEqual({name.split("-")[0].upper() for name in asked}, {"BTCUSDT"})
+
+
 class JournalFailureTests(unittest.TestCase):
     """A write the disk refuses stops the run without raising into a callback: the source still gets the event."""
 
@@ -607,7 +629,7 @@ class KlineEventTests(unittest.TestCase):
             mock.call.journal("kline_socket", state="down", at_ns=61_000_000_000, reason="silent"),
             mock.call.journal("kline_events", ts_event=59_999_000_000, sent_ms=[["BTCUSDT", 6]]),
             mock.call.flush(),  # a disk that refuses it stops the run, so no entry is sent on what it lost
-            mock.call.release(mock.ANY, mock.ANY, stopping=mock.ANY, pausing=mock.ANY, missing=mock.ANY),
+            mock.call.release(mock.ANY, mock.ANY, stopping=mock.ANY, pausing=mock.ANY, missing=mock.ANY, waits=False, unheard=None),
             mock.call.try_cut(mock.ANY)])
 
 
@@ -1980,6 +2002,31 @@ class EntryTermsTests(unittest.TestCase):
         self.ended.assert_not_called()
         self.journal.assert_called_once_with("entry_not_sent", reason="the run is stopping", instrument_id=str(IID),
                                              client_order_id="O-1")
+
+    def test_an_entry_waits_for_the_starts_first_data_and_is_not_sent_once_that_is_late(self):
+        """#7040. An exit does not wait, nor an entry of a run that stops."""
+        queue, order = paper.paper_terms.QUEUE, SimpleNamespace(client_order_id="E-1", is_reduce_only=False, ts_init=0)
+        release = functools.partial(paper.paper_terms.release, self.journal, mock.Mock())
+
+        def waiting():
+            queue.clear()
+            paper.paper_terms.queue(lambda iids: [(None, [])] * len(iids), str(IID), order, send := mock.Mock(), end := mock.Mock())
+            queue[0].reading.done.wait(5)
+            return send, end
+        send, end = waiting()
+        release(stopping=False, waits=True)
+        self.assertEqual((send.call_count, end.call_count, len(queue)), (0, 0, 1))
+        release(stopping=False)
+        send.assert_called_once()
+        send, end = waiting()
+        release(stopping=False, unheard="no first data since the start: X")
+        end.assert_called_once_with(False)
+        send.assert_not_called()
+        self.journal.assert_called_with("entry_not_sent", code="PAPER_FIRST_DATA_MISSING", reason="no first data since the start: X",
+                                        instrument_id=str(IID), client_order_id="E-1")
+        send, end = waiting()
+        release(stopping=True, waits=True)
+        self.assertEqual((send.call_count, queue), (0, []))
 
     def test_a_slow_read_holds_only_its_entry_and_later_ones_not_the_node(self):
         """While Binance is slow to answer, the entry waits unsent and the node goes on: its submit returns at once, a

@@ -864,6 +864,23 @@ class FetchTests(unittest.TestCase):
         self.assertEqual([str(call.args[0]) for call in subscribe.call_args_list],
                          [f"{iid}-{period}-LAST-EXTERNAL" for period in ("1-MINUTE", "5-MINUTE") for iid in iids])
 
+    def test_every_stream_is_asked_for_again_each_time_by_a_command_rc7_has_not_had(self):
+        """#7040: rc7's engine hands a command on once; its Binance client sends Binance only what is missing. Minutes asked for
+        after T - 5 s may come after T + 1 min, which ends the warm-up (WARMUP_NOT_ADJACENT)."""
+        actor, iid = warmup_venue.WarmupActor(), "BTCUSDT-PERP.BINANCE"
+        actor.following[iid], actor.holding[iid] = (0, None), [warmup.bar_type(iid, "1-DAY")]
+        asked = []
+        with mock.patch.object(actor, "subscribe_bars", lambda kind: asked.append((index, str(kind)))), \
+                mock.patch.object(actor, "subscribe_mark_prices", lambda name: asked.append((index, str(name)))):
+            for index in range(len(warmup_venue.AGAIN)):
+                actor.ask_again(index)
+        names = [name for _, name in asked]
+        self.assertEqual(len({*names, iid, f"{iid}-1-MINUTE-LAST-EXTERNAL", f"{iid}-1-DAY-LAST-EXTERNAL"}), len(names) + 3)
+        self.assertEqual({name.split("-")[0].upper() for name in names}, {"BTCUSDT"})
+        self.assertEqual([[index for index, name in asked if period in name] for period in ("1-MINUTE", "1-DAY")], [[0, 1], [0, 1, 2, 3]])
+        self.assertEqual([index for index, name in asked if "EXTERNAL" not in name], [0, 1, 2, 3])
+        self.assertTrue(all(warmup_venue.AGAIN[index][0] <= -5 * 10**9 for index, name in asked if "1-MINUTE" in name))
+
     def test_the_read_at_t_waits_for_its_contracts_prime(self):
         """A node started after T - 45 s primes at once: the read at T + 15 s must not write the Catalog beside it."""
         import concurrent.futures

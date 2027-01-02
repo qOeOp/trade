@@ -199,22 +199,25 @@ def cancel(instrument_id: str, match: Callable[[Any], bool]) -> set:
 
 
 def release(record: Callable[..., None], stop: Callable[[str], None], *, stopping: bool, pausing: bool = False, final: bool = False,
-            missing: Callable[[], list[str]] = list) -> None:
+            missing: Callable[[], list[str]] = list, waits: bool = False, unheard: str | None = None) -> None:
     """On the node's thread, the entries queued by now whose read is done (every one when `final`), in order: on terms the run
     cannot go on with the entry is refused and the run stops (TERMS_CHANGED); while the run is stopping it is not sent, and a pause (`pausing`), which saves the
     source's state for its resume, ends it natively too (#6839), but not one submitted in answer to that end, which could go on without end; one the run gives up
     while it goes on (`_given_up`) ends natively after its record, so its source knows; else it is sent. One its source
-    cancelled is ended natively instead of any of these, after the record of what withheld it when it was submitted."""
+    cancelled is ended natively instead of any of these, after the record of what withheld it when it was submitted. While the
+    start's first data is not complete (`waits`) none is sent, so the first that would be, and those behind it, stay."""
     absent = cache(missing)  # read once a call
     queued = len(QUEUE)  # one its source submits as another ends waits for the next call: it may do so each time
     while QUEUE and (final or queued > 0 and QUEUE[0].reading.done.is_set()):
+        if waits and not (final or stopping or QUEUE[0].canceled or QUEUE[0].withheld):
+            return
         item, queued = QUEUE.pop(0), queued - 1
         fields = {"instrument_id": item.instrument_id, "client_order_id": str(item.order.client_order_id)}
         if changed := item.reading.changed if item.reading.inactive is None else None:
             record("refusal", code="TERMS_CHANGED", changed=changed, **fields)
             stop("TERMS_CHANGED")
             stopping = True
-        why = item.withheld or (None if item.canceled or stopping else _given_up(item, absent))
+        why = item.withheld or (None if item.canceled or stopping else _given_up(item, absent, unheard))
         if why:
             record("entry_not_sent", **why, **fields)
         if item.canceled:
@@ -234,11 +237,11 @@ def release(record: Callable[..., None], stop: Callable[[str], None], *, stoppin
             item.send()
 
 
-def _given_up(item: Entry, absent: Callable[[], list[str]]) -> dict | None:
+def _given_up(item: Entry, absent: Callable[[], list[str]], unheard: str | None) -> dict | None:
     """Why the run does not send the entry though it goes on, as its record's fields, or None: what withheld it when it was
     submitted (`queue`); a scheduled delisting its read or since then the runner's shows (PAPER_NOT_A_MEMBER); a failed read
-    (PAPER_TERMS_UNREAD); a contract that takes no entry (PAPER_INSTRUMENT), or whose terms changed (TERMS_CHANGED); a longer kline missing now
-    (PAPER_KLINE_MISSING, `absent`)."""
+    (PAPER_TERMS_UNREAD); a contract that takes no entry (PAPER_INSTRUMENT), or whose terms changed (TERMS_CHANGED); contracts
+    of which nothing came since the start (PAPER_FIRST_DATA_MISSING, `unheard`); a longer kline missing now (PAPER_KLINE_MISSING, `absent`)."""
     inactive, unread = item.reading.inactive, item.reading.changed is None
     if item.withheld:
         return item.withheld
@@ -248,6 +251,8 @@ def _given_up(item: Entry, absent: Callable[[], list[str]]) -> dict | None:
         return {"code": "PAPER_TERMS_UNREAD", "reason": inactive or "the terms read failed"}
     if inactive:
         return {"code": "TERMS_CHANGED" if item.reading.changed else "PAPER_INSTRUMENT", "reason": inactive}
+    if unheard:
+        return {"code": "PAPER_FIRST_DATA_MISSING", "reason": unheard}
     return kline_missing(absent())
 
 

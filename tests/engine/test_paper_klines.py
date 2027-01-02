@@ -39,6 +39,49 @@ class Source:
         boundary.bar(self, value, lambda _, bar: (paper_klines.handed(self, bar), self.seen.append((period, close))))
 
 
+class FirstDataTests(unittest.TestCase):
+    """#7040: if this fails, Paper enters though a contract's stream never came, or keeps entries back on a healthy start."""
+
+    def setUp(self):
+        self.recorder = SimpleNamespace(awaited={AAA, BBB}, awaited_told=False, last_bar={}, marks={})
+        self.session = SimpleNamespace(warm_at=CLOSE, ended=frozenset(), trading=None)
+        self.enterContext(mock.patch.object(paper_journal, "SESSION", self.session))
+
+    def heard(self, *iids: str, minute: bool = True, mark: bool = True) -> None:
+        self.recorder.last_bar |= dict.fromkeys(iids if minute else (), CLOSE + MINUTE - MS)
+        self.recorder.marks |= dict.fromkeys(iids if mark else (), (CLOSE + 1, None))
+
+    def at(self, seconds: int):
+        return paper_klines.first_data(self.recorder, CLOSE + seconds * 10**9)
+
+    def test_entries_wait_from_the_first_minutes_close_until_every_contracts_data_came(self):
+        self.recorder.last_bar, self.recorder.marks = {BBB: CLOSE - MS}, {BBB: (CLOSE - 1, None)}  # a checkpoint's
+        self.assertEqual(self.at(59), (False, None))  # an on_start entry fills in the first minute, as in a replay
+        self.heard(AAA)
+        self.assertEqual(self.at(61), (True, None))
+        self.heard(BBB, mark=False)
+        self.assertEqual(self.at(62), (True, None))
+        self.heard(BBB)
+        self.assertEqual(self.at(63), (False, None))
+        self.recorder.marks.clear()
+        self.assertEqual(self.at(1000), (False, None))  # once complete, it is over
+
+    def test_what_still_misses_at_the_limit_is_told_once_and_ends_entries_until_it_comes(self):
+        self.heard(AAA)
+        self.assertEqual(self.at(114), (True, None))
+        with mock.patch("builtins.print") as told:
+            for seconds in (115, 116):
+                self.assertEqual(self.at(seconds), (False, f"no first data since the start: {BBB}"))
+        told.assert_called_once()
+        self.heard(BBB)
+        self.assertEqual(self.at(117), (False, None))
+
+    def test_a_contract_that_does_not_trade_is_not_waited_for(self):
+        self.heard(AAA)
+        self.session.trading = frozenset({AAA.split("-")[0]})
+        self.assertEqual(self.at(61), (False, None))
+
+
 class PaperKlineTests(unittest.TestCase):
     def setUp(self):
         self.now, self.alerts, self.rows = CLOSE, {}, []

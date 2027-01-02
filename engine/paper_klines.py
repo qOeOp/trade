@@ -19,6 +19,30 @@ from engine.order_rules import native_cache
 from engine.warmup import MILLISECOND_NS, bar_type, period_ns
 
 
+# After T. An entry that waits goes out before the second minute closes, or not at all: a replay fills it in that minute, so a
+# later one would fill a minute after the replay's. What was asked for again last (engine.warmup_venue.AGAIN) has come by then.
+FIRST_DATA_NS = 115 * 10**9
+
+
+def first_data(recorder, now: int) -> tuple[bool, str | None]:
+    """Whether entries wait, and why none goes out (PAPER_FIRST_DATA_MISSING), or None: from the close of the first minute
+    until every contract that trades has sent a mark price and a minute since T (#7040), entries wait, as in Live, at most
+    FIRST_DATA_NS after T; from then on they end unsent until it has come. Those of the first minute itself, of on_start,
+    go out at once: a replay fills them in it. A contract that stops trading meanwhile is not waited for again."""
+    at = paper_journal.SESSION.warm_at if recorder.awaited else 0
+    if not recorder.awaited or now < at + MINUTE_NS:
+        return False, None
+    recorder.awaited = {iid for iid in recorder.awaited if _trades(iid) and not (
+        recorder.last_bar.get(iid, 0) >= at and recorder.marks.get(iid, (0, None))[0] >= at)}
+    if not recorder.awaited or now < at + FIRST_DATA_NS:
+        return bool(recorder.awaited), None
+    why = f"no first data since the start: {', '.join(sorted(recorder.awaited))}"
+    if not recorder.awaited_told:
+        recorder.awaited_told = True
+        print(f"Paper: no entry goes out: {why}", flush=True)
+    return False, why
+
+
 def _trades(iid: str) -> bool:
     session = paper_journal.SESSION
     return iid not in session.ended and (session.trading is None or symbol_of(iid) in session.trading)
