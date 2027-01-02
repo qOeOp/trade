@@ -1146,6 +1146,25 @@ class NativeEntryTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertIs(commands.holds_less(found), less)
 
+    def test_until_the_first_data_is_complete_an_entry_decided_on_no_bar_is_denied_and_one_on_a_bar_waits(self):
+        # Held through the start's first minute, its source would see a flat cache at the next mark price and enter twice.
+        self.reader.release.clear()
+        self.session.connection.awaiting = True
+        self.session.deciding = SimpleNamespace(bar_type="1m", ts_event=1)
+        self.source.submit_order(held := self.limit(price="95.00"))
+        self.session.deciding = None
+        self.source.submit_order(denied := self.limit(price="94.00"))
+        self.advance("99.00", "100.00")
+        self.assertEqual([pending.order for pending in self.session.pending_entries], [held])
+        self.assertEqual(self.engine.cache.order(denied.client_order_id).status, OrderStatus.DENIED)
+        self.assertEqual([(row["client_order_id"], row["detail"]) for row in self.read_events("entry_denied")],
+                         [(str(denied.client_order_id), "entry_before_first_data")])
+        self.assertFalse(self.session.stopping or self.session.failed or self.session.native_order_failure)
+        self.session.connection.awaiting = False
+        self.source.cancel_order(held.client_order_id)
+        self.source.submit_order(last := self.limit(price="95.00"))
+        self.assertEqual([pending.order for pending in self.session.pending_entries], [last])
+
     def test_an_entry_is_not_sent_while_binances_positions_differ_from_the_cache(self):
         """20261114-25: the position was closed at Binance and the cache never heard. A stop the cache does not know is
         still there: the entry reads once more, is refused, and the run takes the STOP path."""
@@ -1594,6 +1613,29 @@ class NativeEntryTests(unittest.TestCase):
                                  ("requested" if case == "stopped" else "native_order_failure", False))
                 live_lifecycle.source_outcome(self.session, self.engine.cache)
                 self.assertTrue(self.session.failed)
+
+    def test_a_close_the_stops_own_left_nothing_for_does_not_fail_a_run_that_ends(self):
+        for case, failed in (("close", False), ("stop order", True), ("rewarming", True), ("interrupted", True)):
+            with self.subTest(case):
+                if failed:
+                    self.doCleanups()
+                    self.setUp()
+                position = self.owned_position()
+                last = self.reduction("0.500") if case != "stop order" else self.source.order_factory.stop_market(
+                    self.iid, OrderSide.SELL, Quantity.from_str("0.500"), Price.from_str("90.00"), reduce_only=True)
+                if case == "interrupted":
+                    self.session.interrupt_requested.set()
+                    self.session.observe_stop_intent()
+                else:
+                    self.session.begin_stop("requested")
+                    self.session.rewarming = case == "rewarming"
+                for order in (self.reduction("0.500"), last):
+                    Strategy.submit_order(self.source, order, position_id=position.id)
+                    self.advance("99.00", "100.00")
+                self.assertEqual(self.engine.cache.order(last.client_order_id).status, OrderStatus.DENIED)
+                live_lifecycle.source_outcome(self.session, self.engine.cache)
+                self.assertEqual((self.session.failed, self.session.native_order_failure), (failed, failed), self.read_events("source_findings"))
+                self.assertEqual(len(self.read_events("close_refused")), not failed)
 
     def test_a_refused_stop_of_a_closed_position_ends_the_run_at_once(self):
         self.refused_close(self.source.order_factory.stop_market(self.iid, OrderSide.SELL, Quantity.from_str("0.500"),

@@ -6,6 +6,7 @@ import {
 import { Icon } from "../icons/Icon";
 import { hoverProps } from "../state/linking";
 import { activates } from "./activates";
+import { InsideFocusable, Tip } from "./Tip";
 
 const features = tableFeatures({
   rowSortingFeature, sortedRowModel: createSortedRowModel(),
@@ -19,6 +20,13 @@ export const columns = <T extends RowData>() => createColumnHelper<typeof featur
  *  class for its header (with `fixed`, the columns without one share what is left equally). */
 type Meta = { numeric?: boolean; align?: "right"; width?: string } | undefined;
 const right = (meta: unknown) => !!((meta as Meta)?.numeric || (meta as Meta)?.align === "right");
+
+/** A header cut to a short word: its full name for a screen reader and in the tooltip. */
+export const short = (word: string, name: string) => () =>
+  <InsideFocusable.Provider value><Tip content={name}><span className="relative"><span aria-hidden="true">{word}</span><span className="sr-only">{name}</span></span></Tip></InsideFocusable.Provider>;
+
+/** A selected row comes into view as it is selected, clear of the sticky header. */
+const intoView = (row: HTMLElement | null) => row?.scrollIntoView({ block: "nearest" });
 
 /** A dense, sortable table in one face, size and weight: 24px rows split by hairlines and spacing only
  *  (no column rules), muted headers aligned with their values, values in the text colour,
@@ -75,7 +83,8 @@ export function DataTable<T extends RowData>({ data, columns: cols, rowId, versi
           const id = version?.(row.original) ?? null;
           const tr = (
             <tr key={row.id} {...hoverProps(id)} {...(onRow && activates(() => onRow(row.original)))} data-selected={id && id === selected ? "" : undefined}
-                className={onRow ? "cursor-pointer transition-colors hover:bg-row-hover active:bg-hover" : undefined}>
+                ref={sticky && id && id === selected ? intoView : undefined}
+                className={onRow ? "cursor-pointer scroll-mt-7 transition-colors hover:bg-row-hover active:bg-hover" : undefined}>
               {row.getAllCells().map((cell) => (
                 <td key={cell.id} className={`h-6 whitespace-nowrap border-b border-line px-2 py-0 ${right(cell.column.columnDef.meta) ? "text-right" : ""}`}>
                   {flexRender(cell.column.columnDef.cell, cell.getContext())}

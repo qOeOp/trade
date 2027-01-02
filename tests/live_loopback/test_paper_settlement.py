@@ -219,6 +219,20 @@ class RecorderFaultTests(unittest.TestCase):
     def test_a_timer_that_keeps_failing_still_ends_the_run(self):
         self.ended_by("_protection")  # each second, the stop sequence's seconds too
 
+    def test_an_exception_in_the_strategy_ends_the_run(self):
+        """The owner, 2027-01-02: what a Paper run does after one says nothing about Live, which ends."""
+        with PaperRun(RECOVERABLE.replace("        if code in (2, 4,", '''        if code == 10:
+            raise RuntimeError("the probe fails")
+        if code in (2, 4,''', 1)) as run:
+            run.start()
+            run.hold()
+            run.venue.bar(HELD, TERMS["price"], volume=10)
+            run.end()
+            summary = json.loads((run.output / "summary.json").read_bytes())
+            self.assertEqual((summary["stop_reason"], summary["runtime_failures"]), ("PAPER_STRATEGY_FAILED", 1))
+            self.assertEqual(len(summary["positions_at_stop"]), 2)
+            self.assertEqual(len(run.lines("order", type="OrderCanceled")), 3)
+
 
 @needs_redis
 class PaperPauseTests(unittest.TestCase):

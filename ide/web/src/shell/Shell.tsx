@@ -22,13 +22,12 @@ import { Stripe } from "./Stripe";
 import { ToolWindowIsland } from "./ToolWindowIsland";
 import { toolWindows } from "./toolWindows";
 
-const MIN: Record<Side, number> = { left: 200, right: 260, bottom: 140 };
+const MIN: Record<Side, number> = { right: 260, bottom: 140 };
 // The editor keeps at least this share of the width: a narrower window shrinks the sides first.
 const EDITOR_MIN = "45%";
 
 // The window as IntelliJ lays it out: toolbar and status bar on the frame; between them a stripe on
-// each side and the islands: the open left tool window, the editor (the lineage canvas, a source or the
-// Runs page) with the open bottom tool window under it, and the open right tool window. The run the Runs
+// each side and the islands: the editor (the lineage canvas, a source or another page) with the open bottom tool window under it, and the open right tool window. The run the Runs
 // page shows is worked out once (RunDriver), as Details, the Trades window and the toolbar read it on
 // either page. A hidden side takes no space; sizes are
 // pixels and come back when a side reopens. The window's width bounds every row, so a long name or
@@ -46,14 +45,14 @@ export function Shell({ notices }: { notices: ReactNode }) {
   const actions = useMemo(() => commands(windows, market, page, theme), [windows, market, page, theme]);
   useEffect(() => bind(actions.flatMap((a) => (a.binding ? [{ keys: a.binding, run: a.run, whileTyping: a.whileTyping, closes: a.closes }] : []))), [actions]);
   const shown = (side: Side) => windows.find((w) => w.side === side && w.id === open[side]);
-  const left = shown("left"), right = shown("right"), bottom = shown("bottom");
-  const refs = { left: usePanelRef(), right: usePanelRef(), bottom: usePanelRef() };
+  const right = shown("right"), bottom = shown("bottom");
+  const refs = { right: usePanelRef(), bottom: usePanelRef() };
   // Sizes are kept only when the user drags a boundary; re-layouts from opening or closing a side are not.
   const keep = (_: unknown, meta: LayoutChangedMeta) => {
     if (!meta.isUserInteraction) return;
     for (const s of SIDES) { const px = refs[s].current?.getSize().inPixels; if (px) setSideSize(s, px); }
   };
-  const side = (s: Side, w: NonNullable<typeof left>) => (
+  const side = (s: Side, w: NonNullable<typeof right>) => (
     <Panel id={s} panelRef={refs[s]} defaultSize={size[s]} minSize={MIN[s]}>
       <ToolWindowIsland side={s} open={w} />
     </Panel>
@@ -70,7 +69,6 @@ export function Shell({ notices }: { notices: ReactNode }) {
       <div className="flex min-h-0 min-w-0">
         <Stripe side="left" windows={windows} actions={actions} />
         <Group orientation="horizontal" className="min-w-0 flex-1" onLayoutChanged={keep}>
-          {left && <>{side("left", left)}<Separator aria-label="Resize left tool window" /></>}
           <Panel id="centre" minSize={EDITOR_MIN}>
             <Group orientation="vertical" onLayoutChanged={keep}>
               <Panel id="editor" minSize="25%">

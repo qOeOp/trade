@@ -105,6 +105,7 @@ class Configuration:
     # A workstation's research-only control (deploy.live_configuration.ADMISSION): the research reads and a run's
     # material (live.dossier) for the IDE's remote Live; no account action, no run.
     admission_only: bool = False
+    machines: Path | None = None  # that control's alone: the registered remote machines (shared.exec_ssh), whose Live runs it compares
 
     @property
     def paper_ledger(self) -> Path:
@@ -121,7 +122,8 @@ def parse(value: dict) -> Configuration:
                          research_ledger=absolute(value["research_ledger"]), runtime=value["runtime"],
                          market_root=absolute(value["market_root"]),
                          execution_only=value["format"] == installed.EXECUTION,
-                         admission_only=value["format"] == installed.ADMISSION)
+                         admission_only=value["format"] == installed.ADMISSION,
+                         machines=absolute(value["machines"]) if "machines" in value else None)
 
 
 def runner_memory(contracts: int, warmup: Mapping[str, int]) -> str:

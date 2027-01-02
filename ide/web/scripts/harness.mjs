@@ -46,9 +46,10 @@ export function hooks({ effects = "none" } = {}) {
   };
 }
 
-/** Every element in a tree a component returned, depth first, through `props.children`. */
+/** Every element in a tree a component returned, depth first, through `props.children` and a page's row of buttons
+ *  (ui/PanelDialog.tsx Actions), drawn. */
 export const walk = (node) => !node || typeof node !== "object" ? []
-  : Array.isArray(node) ? node.flatMap(walk) : [node, ...walk(node.props?.children)];
+  : Array.isArray(node) ? node.flatMap(walk) : [node, ...walk(node.type?.name === "Actions" ? node.type(node.props) : node.props?.children)];
 
 /** The first element of `node` of type `type`; else undefined. */
 export const find = (node, type) => walk(node).find((el) => el.type === type);

@@ -43,11 +43,12 @@ repeat, before any account slot is taken. **Start** takes the run's `source_sha2
 | the runner's clock against the venue's: at most 1000 ms ahead and 2500 ms behind | `LIVE_CLOCK`; an answer without a usable server time `LIVE_ACCOUNT_RESPONSE` |
 | the account read is at most 30 seconds old when judged | `LIVE_OBSERVATION_STALE` |
 
-- **Replay at wallet** on the launch page makes that evidence: the control replays the newest passed sealed run of the source
-  over its own window, on the Live run's contracts at the market's latest day, from the wallet the account check read, on
-  the execution image (`live/wallet_replay.py`). That run is one of its research or its closing test, and only a candidate
-  the closing test judged passing is replayed, its line closed or not. A contract that only listed after that window
-  has no bar in it and takes no part in the replay. The replay shows that this image trades
+- **Replay at wallet** on the launch page makes that evidence: the control replays the newest passed sealed run of the
+  source, whichever environment it ran in, over its own window in `bars`, on the Live run's contracts at the market's
+  latest day, from the wallet the account check read, on the execution image (`live/wallet_replay.py`). That run is one
+  of its research or its closing test, and only a candidate the closing test judged passing is replayed, its line closed
+  or not. A contract that only listed after that window has no bar in it and takes no part in the replay. A source that
+  subscribes to trades fails it (`TRADES_NOT_SERVED`), as it would in Live. The replay shows that this image trades
   these contracts from this wallet: change or choose no strategy by it. Nothing is stored but the passed attempt's
   `evidence` entry in the manifest of the run prepared after it: a run prepared without evidence is prepared again.
 - **Gate A** needs a sealed Paper run whose status is `complete`, of the same `source_sha256` on the same contract set and
@@ -222,7 +223,8 @@ Each is denied natively and never sent, but for one Binance refuses (`entry_marg
 | `entry_during_market_exit` | its source is closing everything (`market_exit`) |
 | `entry_while_interrupted` | the run is being interrupted, to start again |
 | `entry_outside_membership` | its contract is outside the universe now, or Binance has scheduled its delisting |
-| `entry_while_contract_not_trading` | its contract is not `TRADING` |
+| `entry_before_first_data` | it was decided on no bar before the start's first data was complete |
+| `entry_while_contract_not_trading` | its contract is not `TRADING`, or trades again and has not delivered its first data |
 | `contract_status` | the same, for an entry that already waited when the contract stopped trading |
 | `entry_terms_changed` | Binance made its contract's tick finer, or lowered its minimum notional, since this start loaded them |
 | `entry_while_bars_missing` | a bar is missing and the run holds a position |
@@ -268,6 +270,11 @@ second failed warm-up ends the run ([decision](../docs/plans/live-bars-missing-r
 reduce-only orders left at Binance, the run waits with entries closed and cancels nothing; after ten minutes the user is told
 (`orphan_orders`). A bar pushed again is journalled as `bar_repeated` and never reaches the source; a longer kline received
 more than 60 seconds after its close is a `late_aggregate` row.
+
+**After a start** nothing is entered until every contract that Binance lists as trading has delivered its first mark price and its
+first minute: Nautilus asks for a stream once, so one whose connection failed never comes. An entry decided on a bar waits in the queue
+meanwhile, without the 60 seconds' limit above (`entry_held`, reason `first_data`); one decided on no bar, as in `on_start`, is denied natively (`entry_before_first_data`). A first minute read from Binance's REST (above) shows no stream unless its push follows, so the next one is waited for, 90 seconds from its close. Data still missing 90 seconds after the sources started is a missing bar; `entries_closed` and the notice
+name one such contract, and the run starts again. As after any missing bar, an entry that a flat run's source decides on no bar before that is refused and ends the run (#7169).
 
 **A contract not trading** (`contract_status`) closes entries on that contract alone: they are denied natively, positions and
 their exchange stops stay, and the others trade on. Its status is read every minute, and entries reopen as after a reconnect.
@@ -399,7 +406,8 @@ expires too soon for the wait is denied alone) and reads the account as
 soon as its sockets are up and no other comparison runs. It goes on (`close_unneeded`) once a read begun after the refusal shows
 nothing on that contract and side and the native cache holds the position closed. If Binance still holds some there, whoever's it
 is, if both are not found flat within 15 seconds (counted again once a late Redis answers), or if the run is stopped, interrupted or killed before that, it fails as for any
-other refusal. The -2022 is the loopback venue's answer; Binance's own has not been
+other refusal. In a run already being stopped (#7042), where the stop's close and the source's meet, such a refusal is journalled (`close_refused`) and fails
+nothing: the last account read decides how the run ended. It still fails the start that finishes the stop of a killed one. The -2022 is the loopback venue's answer; Binance's own has not been
 read, and under any other code the run fails.
 
 **Exchanging a position's stop** (#6915). An entry that fills in several parts within one round trip makes its source

@@ -569,6 +569,9 @@ passphrase are typed here, never on the workstation (the owner, 2026-12-20: ã€Œå
    Live is idle, and only then do Live actions over SSH stop answering `EXEC_LIVE_READ_ONLY`; a running run keeps its control
    until then.
 
+This host compares no run with its replay: the workstation reads each run's record over SSH and does it every day
+(`live/remote.py`), once its market holds the day; a day the workstation is off is compared when it is on again, within the week the comparison covers.
+
 Then choose this host on the workstation's Live page. A run goes on across months without the workstation: this
 host computes each next month's contract list from Binance's public daily klines, from 12 hours before the month on. While Binance
 does not answer, or a contract that could still change the list has yet to trade that day, it tries again every ten minutes and

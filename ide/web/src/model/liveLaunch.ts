@@ -145,7 +145,7 @@ function limits(input: LaunchInput, closed: string | null): LaunchRow[] {
       mark: fraction !== null && fraction > 0 && fraction <= BRAKE_MAX_PERCENT / 100 ? "pass" : "fail",
       reason: brake === null ? closed ?? "Not set."
         : fraction === null || !(fraction > 0) ? "A percentage above 0." : fraction > BRAKE_MAX_PERCENT / 100 ? `At most ${BRAKE_MAX_PERCENT} %; only tighter.`
-        : "Once equity (wallet plus open result, fees and funding counted) falls this far below its highest, the run closes, stops and is not started again." },
+        : "Once equity (wallet plus open result; fees, funding and money moved out count) falls this far below its highest, the run closes, stops and is not started again." },
     { id: "duration_seconds", label: "Stop after", value: duration, span: true, source: "",
       editable: true, required: false, mark: until === undefined ? "fail" : "shown",
       reason: duration === null ? closed : until === undefined ? "Whole seconds, 1 or more; empty runs until you stop it."

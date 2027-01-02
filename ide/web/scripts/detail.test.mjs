@@ -47,6 +47,8 @@ const testing = { useGates: () => (trials) => { const t = [...trials].reverse().
   });
 }
 
+const tip = { Tip: ({ children }) => children, InsideFocusable: { Provider: ({ children }) => children } };
+
 // The lineage's fold as useFolded gives it: the ids compactLineage leaves out, and whether anything is foldable.
 {
   let folded = new Set(), foldable = true;
@@ -54,7 +56,7 @@ const testing = { useGates: () => (trials) => { const t = [...trials].reverse().
   const { VersionTable, VersionTableTools } = await loader({ stubs: {
     "widgets/useFolded": { useFolded: () => folded, useFoldable: () => foldable, fold: () => runs.push("fold"), unfold: () => runs.push("unfold") },
     "widgets/runs/VersionMenu": { VersionMenu: ({ children }) => children },
-    "icons/marks": { RoleMark: () => null },
+    "icons/marks": { RoleMark: () => null }, "ui/Tip": tip,
     "widgets/PredictionMark": { PredictionMark: () => null },
     "icons/Icon": { Icon: () => null },
     "state/selection": { useSelection: () => null, select: () => {} },
@@ -109,6 +111,7 @@ const testing = { useGates: () => (trials) => { const t = [...trials].reverse().
       "widgets/useFolded": { useFolded: () => new Set(), useFoldable: () => false, fold: () => {}, unfold: () => {} },
       "widgets/runs/VersionMenu": { VersionMenu: ({ children }) => children },
       "icons/marks": { RoleMark: () => null },
+      "ui/Tip": tip,
       "widgets/PredictionMark": { PredictionMark: () => null },
       "icons/Icon": { Icon: () => null },
       "state/selection": { useSelection: () => null, select: () => {} },
@@ -312,7 +315,7 @@ const testing = { useGates: () => (trials) => { const t = [...trials].reverse().
 
   test("a header is cut at its column's edge, and the replays' short one keeps its full name for a screen reader and in the tooltip", () => {
     const html = renderToStaticMarkup(createElement(ReplayTable, { trials: [{ trial_id: 1, purpose: "research", annual_return: 0.1, max_drawdown: 0.1, sharpe: 1, eligible: true }] }));
-    assert.match(html, /Annual<span class="sr-only"> return<\/span><\/span><output>Annual return<\/output>/);
+    assert.match(html, />Annual<\/span><span class="sr-only">Annual return<\/span><\/span><output>Annual return<\/output>/);
     const cells = html.match(/<th[ >][\s\S]*?<\/th>/g);
     assert.deepEqual(cells.filter((c) => !c.includes('<span class="truncate">')).length, 1, "the short one, an element, is not clipped");
   });

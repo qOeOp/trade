@@ -78,7 +78,7 @@ class Hub:
     """Heads, the jobs that draw or spare graphs, kept views and reads, and the open pages' states."""
 
     def __init__(self, product: Product, build: str, poll: float = 5.0, mirror: Callable[[], str] | None = None,
-                 version: str | None = None, released: Callable[[], str | None] = lambda: None):
+                 version: str | None = None, released: Callable[[str | None], dict] = lambda version: {"released": None, "withdrawn": False}):
         self.product, self.build, self.poll, self.mirror, self.version = product, build, poll, mirror, version
         self.released = released
         self.reads = Pinned(KEPT)

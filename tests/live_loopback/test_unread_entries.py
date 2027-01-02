@@ -77,7 +77,7 @@ class UnreadEntryTests(unittest.TestCase):
 
             run.venue._fault = weighed
             run.start()
-            run.ready()
+            run.opens()
             with ExitStack() as cut:
                 cut.enter_context(outage(run.venue, begins))
                 for symbol in [*SIDES][:first]:

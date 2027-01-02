@@ -9,7 +9,8 @@ be missing.
 - **Keyboard.** Commands have shortcuts shown as the platform writes them (⌘K or Ctrl+K opens the command palette;
   ⌥T focuses the main toolbar; ⌘B, ⌘J and ⇧Esc toggle tool windows). Controls are native buttons or Radix
   primitives, every focusable element shows a focus ring (`:focus-visible`), run rows and calendar days open
-  with Enter, and the source tree, run menus and the research scatter plot move with the arrow keys.
+  with Enter, and the lineage's versions (↑ and ↓), run menus and the research scatter plot move with the
+  arrow keys.
 - **Names and states.** Icon-only controls carry `aria-label`; toggles, tabs, radio groups and listboxes carry
   their roles and `aria-pressed`, `aria-selected` or `aria-checked`; status and error lines are `role="status"`
   or `role="alert"`. The page declares `lang="en"`.

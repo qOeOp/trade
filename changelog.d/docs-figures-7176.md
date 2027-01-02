@@ -1,0 +1,1 @@
+- Documentation: on a narrow screen the service figure's labels keep clear of their lines, and the ledger figure takes keyboard focus only where it scrolls (#7176).

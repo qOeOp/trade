@@ -11,8 +11,6 @@ import { executionPlane } from "../lib/plane";
 import { locate } from "../state/editors";
 import { selection } from "../state/selection";
 import { hideSide, type Side } from "../state/shell";
-import type { Atom } from "../state/atom";
-import { sourceTreeControl, versionTreeControl, type TreeControl } from "../state/versionTree";
 import { RENDERERS, type Renderer } from "../widgets/registry";
 import { CoinsWindow } from "../widgets/market/CoinsWindow";
 import { NewsTools, NewsWindow } from "../widgets/market/NewsWindow";
@@ -28,20 +26,9 @@ export type ToolWindow = {
 };
 
 const hide = (side: Side): HeaderAction => ({ id: "hide", icon: "hide", label: "Hide", keys: "⇧Esc", run: () => hideSide(side) });
-// The tree registers its control after the header has rendered, so each action reads it when it runs.
-const treeActions = (tree: Atom<TreeControl | null>): HeaderAction[] => [
-  { id: "locate", icon: "locate", label: "Locate the selected version in the tree", run: () => tree.get()?.revealSelected() },
-  { id: "expand", icon: "expand-all", label: "Expand all", run: () => tree.get()?.expandAll() },
-  { id: "collapse", icon: "collapse-all", label: "Collapse all", run: () => tree.get()?.collapseAll() },
-  hide("left"),
-];
 const alt = (n: number) => ({ keys: `⌥${n}`, binding: `Alt+Digit${n}` });
 
 const SPECS: readonly ToolWindow[] = [
-  { id: "versions", side: "left", icon: "tool.versions", shortcut: alt(1), source: "lineage", renderer: RENDERERS.tree,
-    actions: () => treeActions(versionTreeControl) },
-  { id: "sources", side: "left", icon: "tool.sources", shortcut: alt(7), source: "sources", renderer: RENDERERS.sources,
-    actions: () => treeActions(sourceTreeControl) },
   { id: "inspector", side: "right", icon: "tool.inspector", shortcut: alt(2), source: "candidate-detail", renderer: RENDERERS.detail,
     // An execution-plane Web draws no graph to locate in (lib/plane.ts).
     actions: () => [...(executionPlane() ? [] : [{ id: "locate", icon: "locate" as const, label: "Locate in graph", run: () => { const id = selection.get(); if (id) locate(id); } }]), hide("right")] },

@@ -126,7 +126,8 @@ class Compare(unittest.TestCase):
                  {"type": "OrderSubmitted", "client_order_id": "P1", "ts_event": close_of(3)}, filled("P1", close_of(3), "107.0", "1")]
         paused = {**{key: value for key, value in unread.items() if key != "code"}, "reason": "the run is stopping"}  # #6839
         halted = {**unread, "code": "PAPER_INSTRUMENT"}  # #6814: the contract's own state, also when Paper alone decided
-        for noted, events, theirs, cause in (([unread], ended, replay, "entry_gate"), ([unread], again, replay, "entry_gate"),
+        finer = {**unread, "code": "TERMS_CHANGED"}  # #6933: as the contract's own state
+        for noted, events, theirs, cause in (([unread], ended, replay, "entry_gate"), ([finer], ended, replay, "entry_gate"), ([finer], ended, [], "entry_gate"), ([unread], again, replay, "entry_gate"),
                                              ([halted], ended, replay, "entry_gate"), ([halted], ended, [], "entry_gate"),
                                              ([paused], ended, replay, "entry_gate"), ([paused], ended, [], "unexplained"),
                                              ([unread], ended, [], "unexplained"), ([], ended, replay, "unexplained")):
@@ -360,7 +361,7 @@ class Compare(unittest.TestCase):
             run, replay = (shared.groups(shared.orders(trade(name, scaled))) for name in ("P", "R"))
             compared = [shared.compare_group(a, b, {}, {}) for a, b in shared.pair(run, replay)]
             self.assertEqual([group["class"] for group in compared], ["same"])
-            given = {"taken": taken, "marks": marks.get, "places": {"XRPUSDT": 4}} | changed
+            given = {"taken": taken, "marks": marks.get, "places": {"XRPUSDT": [(0, 4)]}} | changed
             return [item["cause"] for item in equity.equity_differences(
                 [(minute, replayed[minute] + gap) for minute, gap in zip(closes, gaps, strict=True)], replayed, compared,
                 **given)]
@@ -372,11 +373,18 @@ class Compare(unittest.TestCase):
                 self.assertEqual(causes([gap + wrong for gap in real]), ["unexplained"] * 4)
         self.assertEqual(causes([-gap for gap in real]), ["unexplained"] * 4)
         for name, changed in (("no archived MARK", {"marks": {}.get}), ("no bar of the run", {"places": {}}),
-                              ("a finer grid", {"places": {"XRPUSDT": 5}})):
+                              ("a finer grid", {"places": {"XRPUSDT": [(0, 5)]}})):
             with self.subTest(name):
                 self.assertEqual(causes(real, **changed), ["unexplained"] * 4)
-        self.assertEqual(shared.bars([bar(close_of(i), close) for i, close in enumerate(("0.93", "0.932"))],
-                                     {"BTCUSDT": []}, START, START + 2 * MINUTE)["BTCUSDT"]["places"], {2, 3})
+        # #6933: a resume may load a finer tick; each minute's mark is rounded on the one its start had.
+        finer = [(close_of(0), 4), (close_of(1), 5)]
+        self.assertEqual(causes([real[0], *(Decimal(0) for _ in real[1:])], places={"XRPUSDT": finer})[0], "mark_rounding")
+        self.assertEqual(causes(real, places={"XRPUSDT": finer}), ["mark_rounding", *["unexplained"] * 3])
+        for name, paused, places in (("no pause", (), []), ("a pause between them", [(close_of(0) + 1, close_of(0) + 2)], [(close_of(0), 2), (close_of(1), 3)]),
+                                     ("a pause before both", [(START, START + 1)], [])):
+            with self.subTest(name):
+                self.assertEqual(shared.bars([bar(close_of(i), close) for i, close in enumerate(("0.93", "0.932"))],
+                                             {"BTCUSDT": []}, START, START + 2 * MINUTE, paused=paused)["BTCUSDT"]["places"], places)
 
     def test_a_minute_beside_a_silence_differs_by_no_more_than_its_marks_can_make(self):
         """#6865: a run valued 44 minutes beside minutes without any mark, its computer asleep, at marks it had from before."""
@@ -396,7 +404,7 @@ class Compare(unittest.TestCase):
             groups = [shared.compare_group(a, b, {}, {}) for a, b in shared.pair(*sides)]
             self.assertEqual({group["class"] for group in groups}, {"same"})
             minutes = [START + i * MINUTE for i in ((0, 1, 5, 6) if silent else range(7)) if i <= last]
-            given = {"taken": {m: m + MINUTE for m in minutes}, "places": {"BTCUSDT": 2},
+            given = {"taken": {m: m + MINUTE for m in minutes}, "places": {"BTCUSDT": [(0, 2)]},
                      "marks": {"BTCUSDT": {m: Decimal(bar[2]) for m, bar in bars.items()}}.get,
                      "ranges": lambda symbol, asked: {m: (Decimal(bars[m][0]), Decimal(bars[m][1])) for m in asked}} | changed
             replayed = dict.fromkeys(minutes, Decimal(1000))
@@ -433,7 +441,7 @@ class Compare(unittest.TestCase):
             groups = [shared.compare_group(a, a, {}, {}) for a in shared.groups(shared.orders(run["events"]))]
             found = equity.equity_differences(
                 run["equity"], {START + i * MINUTE: Decimal(1000) for i in range(4)}, groups, run["taken"], (),
-                lambda symbol: {START + i * MINUTE: Decimal(100) for i in range(4)}, {"BTCUSDT": 2},
+                lambda symbol: {START + i * MINUTE: Decimal(100) for i in range(4)}, {"BTCUSDT": [(0, 2)]},
                 lambda symbol, asked: {at: (Decimal(90 if at == START else 99), Decimal(101)) for at in asked}, run["outages"])
             return found[0]["cause"]
 

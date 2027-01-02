@@ -1,5 +1,5 @@
-// The versions the lineage's fold hides now (model/lineageTree.ts compactLineage, as the canvas and the version tree
-// draw it), so the charts under it can follow the fold. Charts leave these versions' runs out of what they draw but
+// The versions the lineage's fold hides now (model/lineageTree.ts compactLineage, as the canvas draws
+// it), so the charts under it can follow the fold. Charts leave these versions' runs out of what they draw but
 // count them and keep them in what they compute, so the fold never hides how many runs the line has tried. A failed
 // attempt a later revision retires takes no lineage row but is not folded: the version table keeps it.
 import { useMemo } from "react";

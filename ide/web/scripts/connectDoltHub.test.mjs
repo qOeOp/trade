@@ -22,7 +22,8 @@ test("before a key it says what is published for good and asks only for a key", 
   const said = walk(tree).find((node) => node.type?.name === "Consequences");
   assert.match(text(said.type({})), /public/);
   assert.match(text(said.type({})), /cannot be shown unedited/);
-  const [make] = buttons(tree);
+  const [close, make] = buttons(tree);
+  assert.equal(text(close), "Close");
   assert.equal(text(make.props.children), "Make a DoltHub key");
   await make.props.onClick();
   assert.deepEqual(made, ["key"]);
@@ -78,12 +79,12 @@ test("while it connects it cannot be closed, and only its reads of the progress 
     "state/ledgerPages": { showLedger: (l) => { bar.push(l); } },
     "lib/setupApi": { readLedger: async () => reads.shift(), makeKey() {}, connectDoltHub: async () => answers.shift(), namesRepository: () => true, stepLine: (s) => s } } });
   const draw = async () => { await new Promise(setImmediate); return drawn(settle(ConnectDoltHub, { close: () => { closed += 1; } })); };
-  const close = (tree) => { tree.props.onOpenChange(false); return buttons(tree).at(-1).props.disabled; };
+  const close = (tree) => { tree.props.onOpenChange(false); return buttons(tree).find((node) => text(node) === "Close").props.disabled; };
   const refused = (tree) => walk(tree).find((node) => node.type?.name === "Failure")?.props.refusal.code;
   await draw();
   const send = async () => { walk(await draw()).find((node) => node.type === "form").props.onSubmit({ preventDefault() {} }); };
   await send();
-  assert.equal(buttons(await draw())[0].props.disabled, false, "asked again after a refusal");
+  assert.equal(buttons(await draw()).at(-1).props.disabled, false, "asked again after a refusal");
   assert.equal(refused(await draw()), "BUSY");
   await send();
   const busy = await draw();

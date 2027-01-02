@@ -45,6 +45,7 @@ PREPARED = "/paper/runs"  # what only this computer's paper service sends a mach
 PART_SECONDS = 3  # between two parts of a run the page shows
 PART_MAX = 64 * 1024 * 1024  # a part unpacked: paper/serve.py sends about 12 MiB at most
 PART_TIMES = {"seconds": 120, "connect": 8}
+RUN_VIEW = re.compile(r"/live/runs/([A-Za-z0-9][A-Za-z0-9_.-]{0,127})\Z")
 START = re.compile(r"/live/runs/([A-Za-z0-9][A-Za-z0-9_.-]{0,127})/start\Z")
 CANDIDATE = re.compile(r"([A-Za-z0-9][A-Za-z0-9_.-]{0,99})@([1-9][0-9]{0,8})\Z")  # live.configuration.CANDIDATE
 LEVERAGE = re.compile(r"[1-9][0-9]{0,2}\Z")
@@ -182,6 +183,19 @@ def started(admission: Path | None, run: dict, body: dict) -> dict:
     return {**body, "passphrase": body.get("passphrase"), "paper": paper}
 
 
+def _compared(answer: tuple[int, dict], admission: Path | None, name: str, run_id: str) -> tuple[int, dict]:
+    """A machine's view of a run with this computer's daily comparison of it (live.remote), or the machine's own when that
+    is of a later day: an execution-only host makes none, but has those of the time before it only executed."""
+    status, value = answer
+    if status == 200 and isinstance(value.get("data"), dict):
+        own = value["data"].get("compare") or {}
+        with suppress(RemoteRefusal):  # the run is shown without it
+            here = _read(admission, f"/live/machines/{name}/runs/{quote(run_id, safe='')}/compare")["compare"]
+            if here and here["day"] >= own.get("day", ""):
+                value["data"]["compare"] = here
+    return status, value
+
+
 def _answer(command: str, name: str, path: str, data: bytes | None, root: Path | None,
             admission: Path | None) -> tuple[int, dict]:
     """The machine `name`'s answer to the page's request `path` under /api."""
@@ -200,6 +214,8 @@ def _answer(command: str, name: str, path: str, data: bytes | None, root: Path |
             raise RemoteRefusal(400, "EXEC_REQUEST", "This computer prepares a start on a machine (/api/paper/remote/"
                                                      "<machine>/runs).")
     remote = Remote.load(root, name)
+    if body is None and (viewed := RUN_VIEW.fullmatch(route)):
+        return _compared(send(remote, command, "/api" + path, None), admission, name, viewed[1])
     if body is not None and route == "/live/runs":
         body = prepared(admission, body)
     elif body is not None and (start := START.fullmatch(route)):

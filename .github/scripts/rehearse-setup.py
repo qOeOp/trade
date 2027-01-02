@@ -310,8 +310,11 @@ def researched(agent: Agent, release: str) -> int:
     check(f"registration and a research replay pass on {RELEASES[release]['version']}", ran["status"] == "passed",
           {key: ran.get(key) for key in ("trial_id", "status", "image_ref")})
     (DATA / "workspace/interpretation.md").write_text("The rehearsal's rule bought once and held.")
+    [takes] = [tool["inputSchema"]["properties"] for tool in agent.request("tools/list", {})["result"]["tools"]
+               if tool["name"] == "judgment_add"]
+    subject = "subject" if "subject" in takes else "subjects"  # 0.10.0 names it so (#7099)
     agent.ok("judgment_add", kind="interpretation", line="rehearsal", based_on=ran["ledger_commit"], body="interpretation.md",
-             subjects=[f"role=about,trial={ran['trial_id']}"])
+             **{subject: [f"role=about,trial={ran['trial_id']}"]})
     return registration
 
 
@@ -496,8 +499,12 @@ def install(agent: Agent, version: str) -> None:
 def upgraded(agent: Agent, rows: dict[str, int], paper: Paper, before: int, how: str) -> None:
     """What an upgrade must leave: the new version in use, every ledger row, the Paper run, research allowed."""
     status = agent.ready(NEW, 180)
-    check(f"research is ready on {NEW} after {how}", status.get("research") == "ready" and installed() == NEW,
-          {key: status.get(key) for key in ("services", "research", "upgrade_refusal", "services_refusal")})
+    with contextlib.suppress(RuntimeError):  # the services answer before the move's last step records the release
+        until(f"{NEW} to be recorded", lambda: installed() == NEW, 180)
+    recorded = installed()
+    check(f"research is ready on {NEW} after {how}", status.get("research") == "ready" and recorded == NEW,
+          {"recorded": recorded, **{key: status.get(key) for key in ("services", "research", "upgrade_refusal",
+                                                                     "services_refusal")}})
     states = services(states=True)
     check("every service runs", set(states.values()) == {"running"}, states)
     now = agent.rows()

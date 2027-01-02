@@ -12,7 +12,7 @@ class DroppedEntryTests(unittest.TestCase):
         """One contract holds a position with its stop; the other's entry waits when the user stream drops, 3 s after
         the close it was decided on."""
         run.start()
-        run.ready()
+        run.opens()
         run.venue.bar(SYMBOLS[0], TERMS["price"], volume=2)
         run.wait(lambda: run.venue.position(SYMBOLS[0], "LONG") and run.venue.open_algos(), what="a position and its stop")
         time.sleep((70 - time.time() % 60) % 60)
@@ -43,7 +43,7 @@ class DroppedEntryTests(unittest.TestCase):
         with Loopback(wallet="1000", symbols=SYMBOLS[:2]) as run:
             entering, mark = slow(run, 2), run.venue._mark
             # None of the entry's contract at all: a position without prices for a minute would end the run.
-            run.venue._mark = lambda symbol: None if symbol == SYMBOLS[1] and not run.named("entry_denied") else mark(symbol)
+            run.venue._mark = lambda symbol: None if symbol == SYMBOLS[1] and run.venue.position(SYMBOLS[0], "LONG") and not run.named("entry_denied") else mark(symbol)
             self.drop(run, entering)
             run.wait(lambda: run.named("entry_denied"), timeout=90, what="the held entry's denial")
             self.assertIn(run.named("entry_denied")[0]["detail"], ("entry_hold_bar", "entry_hold_expired"))
