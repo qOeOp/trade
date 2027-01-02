@@ -277,6 +277,22 @@ class Attribution(unittest.TestCase):
                 self.assertEqual(group["cause"], cause)
                 self.assertEqual(group["evidence"]["differing_metrics"], 1)
 
+    def test_a_fast_host_clock_makes_no_metrics_row_late(self):
+        """#7056: with the clock ahead every row that came on time read as late, and that hid a look-ahead suspect."""
+        second, at = 10**9, START + MINUTE
+        stored = {"metrics": fed.Archived(10 * MINUTE, {"BTCUSDT": stored_metrics(at)}.get)}
+        for lead, delay, late in ((5, 0, 0), (0, 5, 1), (5, 5, 1)):
+            with self.subTest(lead=lead, delay=delay):
+                rows = [{"kind": "bar", **bar(i), "ts_init": close_of(i) + lead * second} for i in range(40)]
+                rows += [{"kind": "kline_events", "wall_ns": close_of(i) + (lead + 1) * second,
+                          **kline_events.lines([(BTC, close_of(i), sent(i, 0)["event_ns"])])[0]} for i in range(40)]
+                run = comparison.run_record([*rows, metered(at, wall_ns=at + (lead + delay) * second)], events=[])
+                found = comparison.compare(run, bracket("r", close_of(5), close_of(5), "R"), {"BTCUSDT": archived(40)}, None, START,
+                                           START + 40 * MINUTE, archived_rows=stored)
+                self.assertEqual(found["summary"]["late_metrics"], late)
+                group = found["groups"][0]
+                self.assertEqual((group["cause"], group["look_ahead_suspect"]), ("metrics", False) if late else ("unexplained", True))
+
     def test_a_concurrent_position_that_agreed_after_a_missing_bar_does_not_hide_it(self):
         """Found on a real replay: a position opened earlier and closed (agreeing) after the bar the run missed; the
         inputs since that position closed hold no missing bar, those since it was decided do."""

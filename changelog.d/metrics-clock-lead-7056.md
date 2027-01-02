@@ -1,0 +1,1 @@
+- Fixed — Paper and Live comparison: a run's clock that is ahead of Binance's no longer makes its open-interest, premium-index and index-price rows read as late, which explained differences they had not caused and hid look-ahead suspects. One-minute bars were already judged so. Stored comparisons are made anew (#7056).
