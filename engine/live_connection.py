@@ -24,7 +24,8 @@ after the read and is not unknown: one in flight only disagrees until it settles
 former ID, is judged unknown when the next read shows it again. No data is patched, and only a restart's
 warm-up (design §3.3, §3.4) rebuilds the source's input. The same comparison runs every PERIODIC_SECONDS while entries are
 open, so a feed that looks connected but is dead is found too. While the account is flat, a connection near Binance's
-24 h cut is renewed natively between seconds 20 and 40 of a minute, away from the bar boundary.
+24 h cut is renewed natively between seconds 20 and 40 of a minute, away from the bar boundary; while the run holds, only
+one that carries market data, in the middle of an hour and while nothing but resting exits is open (engine.live_renewal).
 """
 from __future__ import annotations
 
@@ -36,17 +37,16 @@ import time
 from typing import Any
 
 from nautilus_trader.adapters.binance import decode_binance_futures_client_order_id
-from nautilus_trader.model import ClientId, OrderStatus, PositionSide, TimeInForce
+from nautilus_trader.model import OrderStatus, PositionSide, TimeInForce
 from nautilus_trader.common import SocketState
 from nautilus_trader.trading import Strategy
 
-from engine import delisting, live_observation, live_refused, live_settlement, protection
+from engine import delisting, live_observation, live_refused, live_renewal, live_settlement, protection
 from engine.live_errors import LiveRefusal as Refusal
 from engine.config import symbol_of
 from engine.live_records import contract as contract_id, journal, keep, owned, pending_orders, strategy_ids
 from engine.live_venue import require_account_mode, require_clock, require_flat, require_own_symbol, venue_legs
 from engine.order_rules import GTD_MINIMUM_NS, native_cache, unclosed
-from engine.realtime import RENEW_AFTER_SECONDS, RENEW_SECONDS
 
 COMPARE_SPACING_SECONDS = 31  # while reads are answered, a native check of positions (20 s) and of open orders (18 s) falls between
 COMPARE_RETRY_SECONDS = 10
@@ -551,7 +551,7 @@ def tick(session, observer, now: float) -> None:
         state.last_compare = now
         state.observation = live_observation.observe_account(session, "compare")
     elif not state.closed:
-        renew(session, observer, now)
+        live_renewal.renew(session, observer, now)
 
 
 def halt(session, symbol: str, status: str | None) -> None:
@@ -753,21 +753,6 @@ def orphans(session, cache, read_ns: int) -> None:
         state.notified.add("orphans")
         session.event("orphan_orders", strict=False, orders=sorted(str(order.client_order_id) for order in left),
                       seconds=(read_ns - state.orphans_since) // 10**9)
-
-
-def renew(session, observer, now: float) -> None:
-    """Move Binance's 24 h disconnect into a flat moment: renew an old connection natively while nothing is open."""
-    state = session.connection
-    old = [key for key, since in state.connected.items() if now - since >= RENEW_AFTER_SECONDS]
-    if not old or session.pending_entries or time.gmtime().tm_sec not in RENEW_SECONDS:
-        return
-    cache = observer.cache
-    if cache.positions_open() or pending_orders(cache):
-        return
-    client, endpoint = old[0].split(" ", 1)
-    state.connected[old[0]] = now  # one attempt per day; the socket events that follow drive the check
-    session.event("connection_renewed", strict=False, socket=old[0])
-    observer.reconnect_socket(ClientId(client), endpoint)
 
 
 def next_entry(session) -> None:

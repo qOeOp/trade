@@ -112,7 +112,7 @@ class Recorder(DataActor):
 
     def _renew(self) -> None:
         """Reconnect a socket Binance would soon cut for its age, in the middle of a minute, as Live does
-        (engine.live_connection.renew): an outage over a minute's last MARK leaves an open position valued at an earlier
+        (engine.live_renewal): an outage over a minute's last MARK leaves an open position valued at an earlier
         one, and its comparison `diverged` (#6605). One at a time, none while another is down. Positions do not matter to
         it: orders here match bars, which come at a minute's end."""
         if None in self.sockets.values() or time.gmtime().tm_sec not in RENEW_SECONDS:

@@ -1,0 +1,1 @@
+- A Live run that always holds a position renews its market data connections itself, after 23 hours and away from the full hour. Before, it waited for Binance to cut them at 24 hours, and a cut at a minute's close lost klines and kept every entry closed until the run was flat. (#7037)
