@@ -12,7 +12,6 @@ from pathlib import Path
 import shutil
 import tempfile
 from types import SimpleNamespace
-from typing import Any
 import unittest
 from unittest.mock import Mock, patch
 
@@ -326,6 +325,7 @@ class SetupTests(unittest.TestCase):
         agreed.unlink()
         archive = self.left("v0.9")["archive"]
         self.assertEqual(self.prepare(release("0.10.0", NEWER), task="t3")[1]["line"], "v0.8", "nothing archived yet")
+        self.left("v0.9")
         (self.data / generation.ARCHIVE / archive).mkdir(parents=True)
         self.docker.lines = {release("0.10.0", NEWER)["TRADE_SERVICE_IMAGE"]: "v0.10"}
         state = self.prepare(release("0.10.0", NEWER), task="t4")[1]
@@ -394,11 +394,12 @@ class SetupTests(unittest.TestCase):
             cutover.return_value.run.assert_not_called()
             confirmation.write_text(given)
             (self.data / "deploy" / generation.JOURNAL).unlink()
+            cutover.return_value.pending.return_value = None
             cutover.return_value.begin.reset_mock(side_effect=True)
             # A run that ended and cannot resume stays so until it is stopped, as the move does.
             with patch.dict(self.docker.listing, states=["ended"]):
                 # What the cutover must tell the user is in the state the entry reads, not only in the container's log.
-                cutover.return_value.run.side_effect = lambda *_: cutover.call_args.kwargs["note"]("9 looks lost")
+                cutover.return_value.run.side_effect = lambda *given: cutover.call_args.kwargs["note"]("9 looks lost") or given[-1]()
                 _, state = self.prepare(later, task="c-yes")
             self.assertTrue(cutover.call_args.kwargs["agreed"]())
             confirmation.unlink()
@@ -431,7 +432,7 @@ class SetupTests(unittest.TestCase):
             cutover.return_value.run.assert_not_called()
             self.docker.listing["starting"] = 0
             self.prepare(release("0.9.0", NEWER), task="t4")
-        _, now, before = cutover.return_value.run.call_args.args
+        _, now, before, _ = cutover.return_value.run.call_args.args
         self.assertEqual([call[call.index("-p") + 1] for call in (now, before)], [PROJECT, EARLIER])
 
     def test_a_plugin_that_would_lose_the_renamed_services_does_not_start_the_confirmed_move(self):
@@ -520,7 +521,7 @@ class SetupTests(unittest.TestCase):
                     self.assertEqual(self.prepare(of[installed])[0], 0)
                 if stands != installed:  # its services did not all start
                     move.assess.return_value = ({}, "cutover" if stands == "0.9.1" else "same")
-                    move.run.side_effect = lambda journal, base, before: kept.unlink()
+                    move.run.side_effect = lambda journal, base, before, stand: kept.unlink() or stand()
                     kept.write_text(json.dumps({"version": stands, "line": "v0.9", "from_line": "v0.8"}))
                     self.docker.broken = of[stands]["revision"]
                     self.assertEqual(self.prepare(of[stands], task="t2")[1]["code"], "SETUP_FAILED")
@@ -530,6 +531,7 @@ class SetupTests(unittest.TestCase):
                 self.docker.containers["ledger"]["state"] = "running" if ledger == "runs" else "exited"
                 self.docker.calls.clear()
                 move.reset_mock(side_effect=True)
+                move.run.side_effect = lambda journal, base, before, stand: stand()
                 further = generation.line(stands) != generation.line(version)
                 move.assess.return_value = ({}, "cutover" if further else "same")
                 if agreed is wrong:
@@ -559,32 +561,40 @@ class SetupTests(unittest.TestCase):
                 # Until its archive exists nothing is archived: another line moves from what stood before.
                 ("0.8.5", "0.8.5", "0.8.5", "archiving", "runs", "v0.9",
                  {"0.8.6": moves, "0.9.0": ends, "0.9.1": ends, "0.9.2": ends, "0.10.0": "CONFIRM_IN_IDE"}),
-                ("0.8.5", "0.8.5", "0.9.1", "archiving", "runs", "v0.9",
+                ("0.8.5", "0.8.5", "0.8.5", "archiving", "runs", "v0.9",
                  {"0.8.5": moves, "0.8.6": moves, "0.9.0": ends, "0.9.1": ends, "0.9.2": ends, "0.10.0": "CONFIRM_IN_IDE"}),
-                ("0.8.5", "0.8.5", "0.9.1", "archiving", "stopped", "v0.9", {"0.8.6": moves, "0.9.1": ends}),
-                ("0.8.5", "0.8.5", "0.9.1", "archiving", None, "v0.9", {"0.8.6": moves, "0.9.1": ends}),
-                # Its archive began, or is done.
+                # Left by 0.10.0 or earlier, which named its images first: what stood before is put back.
+                ("0.8.5", "0.8.5", "0.9.1", "archiving", "runs", "v0.9",
+                 {"0.8.6": moves, "0.9.0": ends, "0.9.1": ends, "0.9.2": ends, "0.10.0": "CONFIRM_IN_IDE"}),
+                ("0.8.5", "0.8.7", "0.9.1", "archiving", "stopped", "v0.9", {"0.8.6": older, "0.8.7": moves, "0.9.1": ends}),
+                (None, "0.8.5", "0.9.1", "archiving", None, "v0.9", {"0.8.6": moves, "0.9.1": ends}),
                 ("0.8.5", "0.8.5", "0.9.1", "archive begun", None, "v0.9",
+                 {"0.8.6": refused, "0.9.1": ends, "0.9.2": ends, "0.10.0": refused}),
+                ("0.8.5", "0.8.5", "0.8.5", "archiving", "stopped", "v0.9", {"0.8.6": moves, "0.9.1": ends}),
+                ("0.8.5", "0.8.5", "0.8.5", "archiving", None, "v0.9", {"0.8.6": moves, "0.9.1": ends}),
+                # Its archive began, or is done.
+                ("0.8.5", "0.8.5", "0.8.5", "archive begun", None, "v0.9",
                  {"0.8.5": refused, "0.8.6": refused, "0.9.1": ends, "0.9.2": ends, "0.10.0": refused}),
+                ("0.8.5", "0.8.5", "0.8.5", "archived", None, "v0.9",
+                 {"0.8.6": refused, "0.9.0": ends, "0.9.2": ends, "0.10.0": refused}),
                 ("0.8.5", "0.8.5", "0.9.1", "archived", "runs", "v0.9",
                  {"0.8.6": refused, "0.9.0": ends, "0.9.1": ends, "0.9.2": ends, "0.10.0": refused}),
                 # Over a first install that did not finish.
                 (None, "0.8.5", "0.8.5", "archiving", "runs", "v0.9",
                  {"0.8.5": moves, "0.8.6": moves, "0.9.1": ends, "0.9.2": ends, "0.10.0": "CONFIRM_IN_IDE"}),
-                (None, "0.8.5", "0.9.1", "archiving", "runs", "v0.9",
-                 {"0.8.5": moves, "0.8.6": moves, "0.9.1": ends, "0.9.2": ends}),
-                (None, "0.8.5", "0.9.1", "archive begun", None, "v0.9", {"0.8.6": refused, "0.9.1": ends, "0.9.2": ends}),
+                (None, "0.8.5", "0.8.5", "archive begun", None, "v0.9", {"0.8.6": refused, "0.9.1": ends, "0.9.2": ends}),
                 (None, "0.8.5", "0.9.1", "archived", "stopped", "v0.9", {"0.8.6": refused, "0.9.1": ends, "0.9.2": ends}),
                 # With an update of the line that did not finish, before the cutover or after it.
                 ("0.8.5", "0.8.7", "0.8.7", "archiving", "runs", "v0.9",
                  {"0.8.5": older, "0.8.6": older, "0.8.7": moves, "0.8.8": moves, "0.9.1": ends}),
-                ("0.8.5", "0.8.7", "0.9.1", "archiving", "runs", "v0.9", {"0.8.6": older, "0.8.7": moves, "0.9.1": ends}),
                 # A second cutover, from a line whose own cutover ended before `current` moved.
-                ("0.8.5", "0.9.1", "0.10.0", "archiving", "runs", "v0.10",
+                ("0.8.5", "0.9.1", "0.9.1", "archiving", "runs", "v0.10",
                  {"0.8.6": older, "0.9.0": older, "0.9.2": moves, "0.10.0": ends})):
             for version, code in wanted.items():
                 with self.subTest(installed=installed, stood=stood, named=named, phase=phase, ledger=ledger, version=version), \
-                        patch.multiple(setup.Cutover, assess=Mock(return_value=({}, "same")), run=Mock()):
+                        patch.multiple(setup.Cutover, assess=Mock(return_value=({}, "same")), run=Mock(
+                            side_effect=lambda *given: named_then.append(read_env(self.env)) or given[-1]())):
+                    named_then: list[dict] = []
                     self.doCleanups()
                     self.setUp()
                     of = {name: release(name, hashlib.sha1(name.encode()).hexdigest())
@@ -612,11 +622,17 @@ class SetupTests(unittest.TestCase):
                         del self.docker.containers["ledger"]
                     elif ledger == "runs":
                         self.docker.containers["ledger"]["state"] = "running"
+                    _, asked = self.prepare(of[version], check=True)
+                    self.assertEqual(self.env.read_text(), env, "a check writes nothing")
                     _, state = self.prepare(of[version])
+                    self.assertEqual((asked["state"], asked["code"]), (state["state"], state["code"]), "and answers alike")
                     done = code in (ends, moves)
                     self.assertEqual((state["state"], state["code"]), ("done", None) if done else ("refused", code), state)
                     self.assertEqual([call.args[0] for call in setup.Cutover.run.call_args_list],
                                      [journal] if code == ends else [])
+                    if phase == "archiving":  # until the archive is made
+                        self.assertEqual([found[key] for found in named_then for key in setup.IMAGES],
+                                         [of[stood][key] for _ in named_then for key in setup.IMAGES])
                     alone = [Path(call[call.index("-f") + 1]).parent.name for call in self.ups() if call[-1] == "ledger"]
                     self.assertLessEqual(set(alone), {of[stood]["revision"]}, "never the half-moved line's outside it")
                     if code == ends:
@@ -625,56 +641,30 @@ class SetupTests(unittest.TestCase):
                     self.assertEqual(os.readlink(current) if current.is_symlink() else None,
                                      of[version]["revision"] if done else installed and of[installed]["revision"])
                     if not done:
-                        self.assertEqual(self.env.read_text(), env, "nothing written")
+                        kept = of[named if phase != "archiving" else stood]
+                        self.assertEqual(read_env(self.env), {"TRADE_RESEARCH_ORIGIN": generation.LOCAL,
+                                                              **{key: kept[key] for key in setup.IMAGES}})
 
     def test_a_confirmation_taken_back_ends_a_cutover_that_archived_nothing(self):
         """The user keeps the earlier line: no later release of the new one goes on with the cutover, and the installed
         release starts its services again, which the cutover may have stopped."""
         self.prepare()
-        later = release("0.9.0", NEWER)
-        (self.data / "deploy" / NEWER).mkdir()
-        (self.data / "deploy" / NEWER / setup.RELEASE).write_text(json.dumps(later))
-        write_env(self.env, {key: later[key] for key in setup.IMAGES})
+        later, newer = release("0.9.0", NEWER), release("0.8.6", "4" * 40)
+        env = read_env(self.env)
         journal = self.left("v0.9")
         for item in self.docker.containers.values():
             item["state"] = "exited"
         with patch.object(setup.Cutover, "run") as run:
+            self.assertEqual(self.prepare(check=True, task="t3")[1]["message"], "same")
+            self.assertTrue((self.data / "deploy" / generation.JOURNAL).exists(), "a check writes nothing")
             state = self.prepare(later, task="t2")[1]
             self.assertEqual((state["code"], state["line"]), ("CONFIRM_IN_IDE", "v0.8"))
-            self.assertEqual(self.prepare(check=True, task="t3")[1]["message"], "same")
-            self.assertTrue((self.data / "deploy" / generation.JOURNAL).exists(), "nothing written so far")
+            self.assertTrue((self.data / "deploy" / generation.JOURNAL).exists(), "nor does a refusal drop the cutover")
             self.assertEqual(self.prepare(task="t4")[1]["message"], "same")
+            self.assertFalse((self.data / "deploy" / generation.JOURNAL).exists(), "a new confirmation begins a new cutover")
             run.assert_not_called()
         self.assertEqual({item["state"] for item in self.docker.containers.values()}, {"running"})
-        self.assertEqual(read_env(self.env)["TRADE_SERVICE_IMAGE"], release()["TRADE_SERVICE_IMAGE"])
-        self.assertFalse((self.data / "deploy" / generation.JOURNAL).exists(), "a new confirmation begins a new cutover")
-        with self.subTest("a replay holds the services on another definition"):
-            write_env(self.env, {key: later[key] for key in setup.IMAGES})
-            self.left("v0.9")
-            self.docker.hash, self.docker.replays, made = "h2", ["r"], len(self.ups())
-            self.assertEqual((self.prepare(task="t6")[1]["code"], len(self.ups())), ("BUSY", made))
-            self.docker.replays = []
-        with self.subTest("a later release that is refused leaves the installed one to start its services"):
-            for item in self.docker.containers.values():
-                item["state"] = "exited"
-            with patch.object(setup.Cutover, "assess", side_effect=RuntimeError("its check failed")):
-                self.assertEqual(self.prepare(release("0.8.6", "4" * 40), task="t8")[1]["code"], "LEDGER_UNCHECKED")
-            self.assertEqual(self.prepare(task="t9")[1]["message"], "same")
-            write_env(self.env, {key: later[key] for key in setup.IMAGES})
-            self.left("v0.9")
-        with self.subTest("the earlier line's ledger starts on its own image for a later release of it"):
-            for item in self.docker.containers.values():
-                item["state"] = "exited"
-            seen, start = [], setup.start_ledger
-
-            def started(*args: Any, **options: Any) -> str:
-                seen.append(read_env(self.env)["TRADE_SERVICE_IMAGE"])
-                return start(*args, **options)
-            newer = release("0.8.6", "4" * 40)
-            with patch.object(setup, "start_ledger", started), \
-                    patch.object(setup.Cutover, "assess", return_value=({}, "same")):
-                self.assertEqual(self.prepare(newer, task="t7")[1]["message"], "update")
-            self.assertEqual(seen, [release()["TRADE_SERVICE_IMAGE"], newer["TRADE_SERVICE_IMAGE"]])
+        self.assertEqual(read_env(self.env), env)
         with self.subTest("once its archive exists only the new line goes on"):
             (self.data / generation.ARCHIVE / self.left("v0.9")["archive"]).mkdir(parents=True)
             self.docker.lines = {newer["TRADE_SERVICE_IMAGE"]: "v0.8"}

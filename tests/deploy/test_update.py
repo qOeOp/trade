@@ -435,14 +435,14 @@ class CutoverTests(unittest.TestCase):
             with patch("deploy.update.services", return_value=self.running):
                 self.agreed = False
                 with self.assertRaisesRegex(Refused, "run 12 .*confirmation"):
-                    self.cutover.run(journal, ["compose"])
+                    self.cutover.run(journal, ["compose"], ["compose"], lambda: None)
                 self.agreed = True
                 with self.assertRaisesRegex(Refused, "seal run 12"):
-                    self.cutover.run(journal, ["compose"])
+                    self.cutover.run(journal, ["compose"], ["compose"], lambda: None)
                 self.assertFalse(self.stopped())
                 self.assertTrue((self.data / "dolt/service.json").is_file(), "nothing archived")
                 self.docker.open = {12: 2}
-                self.cutover.run(journal, ["compose"])
+                self.cutover.run(journal, ["compose"], ["compose"], lambda: None)
         self.assertEqual(self.docker.open, {})
         self.assertFalse(self.cutover.journal.exists())
 
@@ -519,7 +519,7 @@ class CutoverTests(unittest.TestCase):
         self.assertIn("the old line's ledger stays in the archive", output.getvalue())
         self.assertEqual(self.hub.requests, [], "no repository is read")
         with patch("deploy.update.services", return_value=self.running), redirect_stdout(output):
-            self.cutover.run(journal, ["compose", "-p", "atelier"])
+            self.cutover.run(journal, ["compose", "-p", "atelier"], ["compose", "-p", "atelier"], lambda: None)
         self.assertNotIn(PUBLISH, self.docker.calls, "nothing is published, before or after the other services stop")
         archive = self.data / generation.ARCHIVE / journal["archive"]
         self.assertTrue((archive / "dolt/service.json").is_file())
@@ -547,7 +547,7 @@ class CutoverTests(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             journal = self.cutover.begin({})
         with patch("deploy.update.services", return_value=self.running), redirect_stdout(io.StringIO()):
-            self.cutover.run(journal, ["compose", "-p", "atelier"])
+            self.cutover.run(journal, ["compose", "-p", "atelier"], ["compose", "-p", "atelier"], lambda: None)
         self.assertIn(PUBLISH, self.docker.calls, "with a repository it publishes as before")
         self.assertTrue((older / "dolt").is_dir(), "the archive made while local is kept")
         self.assertFalse((older / generation.MARKET).exists())
@@ -568,7 +568,7 @@ class CutoverTests(unittest.TestCase):
         resumed = self.cutover.pending()
         assert resumed is not None
         with patch("deploy.update.services", return_value=self.running), redirect_stdout(io.StringIO()):
-            self.cutover.run(resumed, ["compose", "-p", "atelier"])
+            self.cutover.run(resumed, ["compose", "-p", "atelier"], ["compose", "-p", "atelier"], lambda: None)
         self.assertNotIn(PUBLISH, self.docker.calls)
         self.assertTrue((older / "dolt").is_dir(), "kept on resume too")
         prunes = [call for call in self.docker.calls if "prune" in call]
@@ -615,8 +615,14 @@ class CutoverTests(unittest.TestCase):
                             for request in self.hub.requests), "main is asked about, read-only")
         self.assertEqual({request.get_method() for request in self.hub.requests}, {"GET"})
         self.docker.calls.clear()
-        with patch("deploy.update.services", return_value=self.running):
-            self.cutover.run(journal, ["compose", "-p", "atelier"])
+        stood = []
+        # "gone": a container of a service the earlier line's definition no longer has, which Compose would refuse to stop
+        with patch("deploy.update.services", return_value={**self.running, "paper": {}, "ide": {}, "gone": {}}), \
+                patch("deploy.update.hashes", return_value={"ledger": "h", "paper": "h", "ide": "h", "live": "h"}):
+            self.cutover.run(journal, ["compose", "-p", "atelier"], ["compose", "-p", "atelier"],
+                             lambda: stood.append((update.left(self.data)["phase"], [*self.docker.calls])))
+        [(phase, done)] = stood  # the env file names the line once the archive is made, before its ledger starts
+        self.assertEqual((phase, [call for call in done if "up" in call]), ("archived", []))
         archive = self.data / generation.ARCHIVE / journal["archive"]
         self.assertTrue((archive / "dolt/service.json").is_file())
         self.assertTrue((archive / generation.VOLUME_TGZ).is_file())
@@ -629,8 +635,7 @@ class CutoverTests(unittest.TestCase):
         self.assertFalse(self.cutover.journal.exists())
         ups = [call for call in self.docker.calls if "up" in call]
         self.assertEqual([call[-1] for call in ups], ["ledger"], "the ledger alone, before market.json is back")
-        others = self.docker.calls.index(("compose", "-p", "atelier", "stop", "ide", "paper", "docker-api",
-                                          "docker-api-mcp", "mcp", "docker-api-live", "live", "market-import"))
+        others = self.docker.calls.index(("compose", "-p", "atelier", "stop", "ide", "paper"))
         self.assertLess(others, self.docker.calls.index(PUBLISH), "nothing else writes when it publishes last")
         self.assertLess(self.docker.calls.index(PUBLISH), self.docker.calls.index(("compose", "-p", "atelier",
                                                                                    "stop")),
@@ -659,7 +664,7 @@ class CutoverTests(unittest.TestCase):
                          "the keys an earlier line's version takes, which may drop this cutover")
         self.docker.looks = {"looks": [look("v0.5", 5)]}  # it looked again since the trial run
         with patch("deploy.update.services", return_value=self.running):
-            self.cutover.run(journal, ["compose"])
+            self.cutover.run(journal, ["compose"], ["compose"], lambda: None)
         self.assertEqual(self.docker.told, [look("v0.4", 9), look("v0.5", 5)])
         calls = self.docker.calls[:self.docker.calls.index(("rm", "--force", LEDGER)) + 1]
         last = len(calls) - 1 - calls[::-1].index(LOOKS)
@@ -701,18 +706,18 @@ class CutoverTests(unittest.TestCase):
                                 ("deploy.update.Cutover.settle_first_start", False)):
             with patch("deploy.update.services", return_value=self.running if present else {}), \
                     patch(target, side_effect=RuntimeError("interrupted")), self.assertRaisesRegex(RuntimeError, "interrupted"):
-                self.cutover.run(journal, ["compose"])
+                self.cutover.run(journal, ["compose"], ["compose"], lambda: None)
             journal = update.left(self.data)
             self.assertEqual(self.cutover.counted(journal), whole)
         with patch("deploy.update.services", return_value={}):
-            self.cutover.run(journal, ["compose"])
+            self.cutover.run(journal, ["compose"], ["compose"], lambda: None)
         self.assertEqual(self.docker.told, whole)
 
     def test_a_seed_put_there_once_the_cutover_began_counts(self):
         journal, seed = self.begun(), self.data / "deploy" / update.SEED
         seed.write_text(json.dumps({"looks": [look("v0.4", 9)]}))
         with patch("deploy.update.services", return_value=self.running):
-            self.cutover.run(journal, ["compose"])
+            self.cutover.run(journal, ["compose"], ["compose"], lambda: None)
         self.assertEqual(self.docker.told, [look("v0.4", 9), look("v0.5")])
         self.assertFalse(seed.exists())
 
@@ -721,7 +726,7 @@ class CutoverTests(unittest.TestCase):
         archived = self.counted({**self.begun(), "phase": "archived"})
         seed.write_text(json.dumps({"looks": [look("v0.4", 9)]}))
         with patch("deploy.update.services", return_value={}), redirect_stdout(said):
-            self.cutover.run(archived, ["compose"])
+            self.cutover.run(archived, ["compose"], ["compose"], lambda: None)
         self.assertIn("WARNING: it does not count 9 looks of lines v0.4", said.getvalue())
         self.assertTrue(seed.exists())
 
@@ -731,7 +736,7 @@ class CutoverTests(unittest.TestCase):
         with patch("deploy.update.services", return_value=self.running), redirect_stdout(said):
             journal = self.begun()
             self.assertIn("NOTE: no looks at the market of v0.4 are counted here", said.getvalue())
-            self.cutover.run(journal, ["compose"])
+            self.cutover.run(journal, ["compose"], ["compose"], lambda: None)
         self.assertEqual(said.getvalue().count("NOTE: no looks at the market of v0.4"), 2)
         self.assertIsNone(generation.uncounted("v0.6", ["v0.4", "v0.5"]))
         self.assertIn("of v0.4, v0.9 are", generation.uncounted("v0.10", ["v0.5", "v0.6", "v0.7", "v0.8"]) or "")
@@ -744,7 +749,7 @@ class CutoverTests(unittest.TestCase):
         seed.write_text(json.dumps({"looks": [look("v0.4", 9)]}))
         self.docker.fetched = [look("v0.5")]
         with patch("deploy.update.services", return_value=self.running), redirect_stdout(said):
-            self.cutover.run(self.begun(), ["compose"])
+            self.cutover.run(self.begun(), ["compose"], ["compose"], lambda: None)
         self.assertIn("The new ledger counts 3 looks at the market of lines v0.5", said.getvalue())
         self.assertIn("WARNING: it does not count 9 looks of lines v0.4", said.getvalue())
         self.assertTrue(seed.exists())
@@ -754,7 +759,7 @@ class CutoverTests(unittest.TestCase):
         self.counted({**journal, "archive": "20261201T000000Z-" + "b" * 12})  # one that was dropped
         with patch("deploy.update.services", return_value={}), \
                 self.assertRaisesRegex(RuntimeError, "holds no count of the old ledger's looks"):
-            self.cutover.run(journal, ["compose"])
+            self.cutover.run(journal, ["compose"], ["compose"], lambda: None)
         self.assertIn(generation.VOLUME, self.docker.volumes, "nothing was archived")
 
     def test_a_ledger_of_the_earlier_names_is_archived_and_its_leavings_go_once_the_new_one_runs(self):
@@ -810,13 +815,13 @@ class CutoverTests(unittest.TestCase):
                         redirect_stdout(io.StringIO()):
                     if broken:
                         with self.assertRaisesRegex(RuntimeError, "interrupted"):
-                            cutover.run(journal, now, before)
+                            cutover.run(journal, now, before, lambda: None)
                         resumed = cutover.pending()
                         assert resumed is not None
                         self.assertEqual(resumed["phase"], "archiving" if broken == "archive" else "archived")
                         self.assertEqual(old in docker.volumes, broken == "archive", "it goes once archived")
                         journal = resumed
-                    cutover.run(journal, now, before)
+                    cutover.run(journal, now, before, lambda: None)
                 archive = self.data / generation.ARCHIVE / journal["archive"]
                 self.assertTrue((archive / generation.VOLUME_TGZ).is_file())
                 self.assertTrue((archive / "dolt/service.json").is_file())
@@ -844,12 +849,12 @@ class CutoverTests(unittest.TestCase):
         self.docker.published = False
         with patch("deploy.update.services", return_value=self.running), \
                 self.assertRaisesRegex(RuntimeError, "after the other services stopped failed"):
-            self.cutover.run(journal, ["compose"])
+            self.cutover.run(journal, ["compose"], ["compose"], lambda: None)
         self.assertFalse(self.stopped(), "the ledger still runs")
         self.assertTrue((self.data / "dolt/service.json").is_file(), "nothing archived")
         self.docker.published = True
         with patch("deploy.update.services", return_value={}):  # a ledger this step removed after publishing and counting
-            self.cutover.run(self.counted(journal), ["compose"])
+            self.cutover.run(self.counted(journal), ["compose"], ["compose"], lambda: None)
         self.assertFalse(self.cutover.journal.exists())
 
     def test_a_resumed_cutover_starts_a_stopped_old_ledger_to_publish_before_archiving(self):
@@ -859,7 +864,7 @@ class CutoverTests(unittest.TestCase):
         self.docker.before, self.docker.first_start = "starting", "done"
         self.cutover.sleep = lambda seconds: self.sleep(seconds) or setattr(self.docker, "before", "healthy")
         with patch("deploy.update.services", return_value={"ledger": {"state": "exited"}}):
-            self.cutover.run(journal, ["compose"])
+            self.cutover.run(journal, ["compose"], ["compose"], lambda: None)
         self.assertEqual(self.now, 20, "it waits until the ledger is healthy")
         start = self.docker.calls.index(("start", LEDGER))
         self.assertLess(start, self.docker.calls.index(PUBLISH))
@@ -868,7 +873,7 @@ class CutoverTests(unittest.TestCase):
         self.docker.published = False
         with patch("deploy.update.services", return_value={"ledger": {"state": "exited"}}), \
                 self.assertRaisesRegex(RuntimeError, "after the other services stopped failed"):
-            self.cutover.run(journal, ["compose"])
+            self.cutover.run(journal, ["compose"], ["compose"], lambda: None)
 
     def test_what_main_holds_decides_before_anything_changes(self):
         self.cutover.assess(self.running)
@@ -904,8 +909,12 @@ class CutoverTests(unittest.TestCase):
         self.docker.calls.clear()
         archived = self.counted({**journal, "phase": "archived"})
         self.counted(archived)
+        later = {**archived, "looks": [look("v0.5")]}  # as a later line's version writes it
+        self.cutover.journal.write_text(json.dumps(later))
+        self.assertEqual(self.cutover.pending(), later)
+        self.counted(archived)
         self.assertEqual(self.cutover.pending(), archived)
-        self.cutover.run(self.cutover.pending(), ["compose"])
+        self.cutover.run(self.cutover.pending(), ["compose"], ["compose"], lambda: None)
         self.assertFalse(self.stopped(), "an archived ledger is not archived again")
         self.assertFalse(self.cutover.journal.exists())
         self.cutover.journal.write_text('{"phase": "done"}')
@@ -920,7 +929,7 @@ class CutoverTests(unittest.TestCase):
                 self.counted(archived)
                 self.docker.first_start = state
                 self.docker.calls.clear()
-                self.cutover.run(archived, ["compose"])
+                self.cutover.run(archived, ["compose"], ["compose"], lambda: None)
                 stops = [index for index, call in enumerate(self.docker.calls) if call == ("stop", LEDGER)]
                 self.assertEqual(len(stops), int(again))
                 if again:
@@ -944,11 +953,11 @@ class CutoverTests(unittest.TestCase):
                 self.counted(archived)
                 self.docker.health = health
                 with self.assertRaisesRegex(RuntimeError, f"ledger is {health} after its wait"):
-                    self.cutover.run(archived, ["compose"])
+                    self.cutover.run(archived, ["compose"], ["compose"], lambda: None)
                 self.assertEqual(self.cutover.pending(), archived)
                 self.assertFalse(market.exists(), "a first start refuses a directory holding any profile")
         self.docker.health = ""  # no health check
-        self.cutover.run(archived, ["compose"])
+        self.cutover.run(archived, ["compose"], ["compose"], lambda: None)
         self.assertFalse(self.cutover.journal.exists())
         self.assertEqual(market.read_text(), "{}")
 
@@ -962,7 +971,7 @@ class CutoverTests(unittest.TestCase):
                 raise RuntimeError("Cannot connect to the Docker daemon")
             return ""
         with patch.object(update, "ledger_health", gone), self.assertRaisesRegex(RuntimeError, "Cannot connect"):
-            self.cutover.run(archived, ["compose"])
+            self.cutover.run(archived, ["compose"], ["compose"], lambda: None)
         self.assertEqual(self.cutover.pending(), archived)
 
     def test_a_ledger_that_exits_again_and_again_ends_the_wait(self):
@@ -971,7 +980,7 @@ class CutoverTests(unittest.TestCase):
         archived = self.counted({**self.cutover.begin({}), "phase": "archived"})
         self.docker.health, self.docker.restarts = "starting", itertools.count(3)
         with self.assertRaisesRegex(RuntimeError, "ledger is restarting after its wait"):
-            self.cutover.run(archived, ["compose"])
+            self.cutover.run(archived, ["compose"], ["compose"], lambda: None)
         self.assertEqual(self.now, 10)
         self.counted(archived)
         self.docker.restarts, self.docker.started = itertools.chain([0], itertools.repeat(1)), False
@@ -980,7 +989,7 @@ class CutoverTests(unittest.TestCase):
             self.sleep(seconds)
             self.docker.health = "healthy" if self.now >= 30 else "starting"
         self.cutover.sleep = sleep
-        self.cutover.run(archived, ["compose"])
+        self.cutover.run(archived, ["compose"], ["compose"], lambda: None)
         self.assertFalse(self.cutover.journal.exists(), "one exit does not end it")
 
     def test_a_first_start_that_is_refused_ends_the_wait_and_says_why(self):
@@ -999,7 +1008,7 @@ class CutoverTests(unittest.TestCase):
                     self.docker.first_start = state
                 self.cutover.sleep = sleep
                 with self.assertRaisesRegex(Refused, why) as refused:
-                    self.cutover.run(archived, ["compose"])
+                    self.cutover.run(archived, ["compose"], ["compose"], lambda: None)
                 self.assertEqual((refused.exception.code, self.now), ("FIRST_START_REFUSED", 5))
                 self.assertEqual(self.cutover.pending(), archived, "the next move resumes it")
 
@@ -1027,7 +1036,7 @@ class CutoverTests(unittest.TestCase):
             self.docker.started = False
             self.docker.calls.clear()
             self.now = 0.0
-            self.cutover.run(archived, ["compose"])
+            self.cutover.run(archived, ["compose"], ["compose"], lambda: None)
 
         for name, then, stopped in (
                 ("it succeeds", [("running", "starting"), ("served", "starting")], False),
