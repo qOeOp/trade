@@ -69,6 +69,14 @@ const details = (view, actions = {}) => {
   try { return render("LiveRunDetails", {}); } finally { [canvasRun, canvasView, canvasActions] = [null, undefined, undefined]; }
 };
 
+test("a remote machine's key is removed on the machine: the settings name the command and offer no button", () => {
+  const cred = { ref: "abcdef0123456789", savedAt: null, selected: true, available: true, runIds: [] };
+  const settings = (keysOnHost) => render("LiveCredentialsDialog", { view: { ...blank, keysOnHost, credentials: { live: [cred], demo: [] } }, actions: { removeCredential: async () => null }, close: noOp });
+  assert.match(settings(false), /Remove local copy…/);
+  assert.doesNotMatch(settings(true), /Remove local copy/);
+  assert.match(settings(true), /live-key remove --environment live --ref abcdef0123456789/);
+});
+
 test("unconnected dialog writes stay disabled and credential saving never implies account verification", () => {
   const credentials = render("LiveCredentialsDialog", { view: blank, actions: {}, close: noOp });
   assert.match(credentials, /No request will be sent/);
