@@ -330,7 +330,8 @@ class Recorder(DataActor):
             paper_journal.request_stop(code)
             return  # the next tick runs the stop sequence
         if strategy_runtime.FAILURES and not paper_journal.STOP.is_set():
-            paper_journal.request_stop(STRATEGY_FAILED)
+            first = strategy_runtime.FAILURES[0]["stage"]  # the fill model is the runner's own (engine.fill)
+            paper_journal.request_stop(RECORDER_FAILED if first == "fill_model" else STRATEGY_FAILED)
             return  # as above; no entry that waits for its terms is sent any more
         if paper_terms.QUEUE:  # a callback of the run: it sends orders (Session.callback), unless refused (Session.submitted)
             with session.callback():
