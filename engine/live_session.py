@@ -15,12 +15,13 @@ from collections.abc import Callable
 from nautilus_trader.model import OrderSide, OrderStatus, PositionSide
 from nautilus_trader.trading import Strategy
 from engine import protection, strategy as strategy_runtime
+from engine.faults import LIVE_STOPS
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_brake import Brake
 from engine import live_absent, live_connection, live_refused
 from engine.live_absent import Absent
 from engine.live_connection import Connection
-from engine.live_stop import ENDED_EVENTS, UNFAILED
+from engine.live_stop import ENDED_EVENTS
 from engine.live_evidence import Evidence
 from engine.live_settlement import Settlement
 from engine.live_observation import AccountObservation
@@ -221,7 +222,7 @@ class Session:
         if silent and not self.stopping:
             self.absent.cause = silent  # a failure unless they are proven absent (live_absent.exit_status)
         else:
-            self.failed = self.failed or reason not in UNFAILED  # also when a stop has begun already
+            self.failed = self.failed or LIVE_STOPS.get(reason, True)  # also when a stop has begun already
         if not self.stopping:
             self.stopping, self.stop_at = True, time.monotonic()
             self.event("stopping", reason=reason, source_reason=source_reason, strict=False)

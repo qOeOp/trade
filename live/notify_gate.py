@@ -2,29 +2,13 @@
 from __future__ import annotations
 
 from engine.config import MINUTE_NS
+from engine.faults import LIVE_LOST
 
 STOPS_APART_NS = 60 * 10**9  # denied stops of one contract closer than this are one notice
 
 
 HELD = {"unknown_orders": "Binance holds orders this run does not know; every order on the contract was canceled",
         "account_mode": "the account's modes changed", "foreign": "the account holds a position or order of another symbol"}
-
-
-# Why an entry was denied alone, for the denials the user is told of (views.TOLD_DENIALS).
-DENIED = {"entry_account_incomplete": "Binance's answer about the account was incomplete",
-          "entry_position_smaller": "Binance holds less of a position than the run's records. Working entries are canceled and entries stay closed until the two agree",
-          "entry_equity_fell": "the open positions lost value while its account check ran, which took it past 3 times equity",
-          "entry_margin_insufficient": "the account's free margin does not cover it",
-          "entry_trigger_passed": "the price had passed its trigger before the order reached Binance",
-          "entry_would_trade": "it is post-only and would have traded at once",
-          "entry_never_arrived": "it was sent, but Binance has no such order: two checks a minute apart found neither it nor a position from it",
-          "entry_over_with_lost": "with an entry of this contract that never reached Binance still counted, it passes 3 times equity",
-          "entry_price_outside_band": "Binance does not take a limit price that far from the market",
-          "entry_counterparty_outside_band": "the best price on the other side was further from the mark price than Binance allows",
-          "entry_over_position_limit": "it would take the contract past the largest position Binance allows at this leverage",
-          "entry_under_minimum": "it is smaller than the contract's minimum order value",
-          "entry_wallet_low": "the USDT wallet is below 85% of what it was when the run first started. Every further entry is refused until it is not",
-          "entry_minimum_too_large": "the contract's smallest order is more than 3 times equity"}
 
 
 def open_text(run: dict) -> str:
@@ -41,7 +25,7 @@ def open_text(run: dict) -> str:
 def gate_messages(run: dict, name: str) -> list[tuple[str, str]]:
     """Entries closed beyond a brief reconnect (engine.live_connection): a lost connection, a check that has not
     passed for ten minutes, a reason that holds them closed for the run, a contract not trading, and the reopening
-    after a notice or once such a contract trades again; an entry denied alone (DENIED), once a minute for each
+    after a notice or once such a contract trades again; an entry denied alone (engine.faults.LIVE_LOST), once a minute for each
     cause; and a stop not sent while the one it replaces was being canceled."""
     result, noticed = [], False
     denied: dict[str | None, int] = {}  # contract -> its latest denied stop (ns)
@@ -66,7 +50,7 @@ def gate_messages(run: dict, name: str) -> list[tuple[str, str]]:
             key = f"{run['run_id']}:gate:{row['detail']}:{int(row['observed_ns']) // MINUTE_NS * MINUTE_NS}"
             noticed = noticed or row["detail"] == "entry_position_smaller"
             if all(key != told for told, _ in result):
-                result.append((key, f"{name}: an entry was refused: {DENIED[row['detail']]}. This neither ends the "
+                result.append((key, f"{name}: an entry was refused: {LIVE_LOST[row['detail']]}. This neither ends the "
                                     "run nor closes a position. The strategy misses this entry, so long and short may be uneven."))
         elif event == "entries_checking":
             noticed = True
