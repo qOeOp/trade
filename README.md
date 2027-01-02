@@ -57,12 +57,13 @@ Live is an engineering trial: read the warning below first.
 
 ```mermaid
 flowchart LR
-  You -->|choose a line, judge the evidence| Agent
+  You -->|choose a line| Agent
   Agent -->|register, then replay| Services[Research services in Docker]
-  Market[(Binance public data)] --> Services
-  Services --> Ledger[(Research ledger)]
+  Services -->|results| Agent
+  Market[Binance public data] --> Services
+  Services -->|record| Ledger[(Research ledger)]
   Ledger --> IDE[Local web page]
-  IDE --> You
+  IDE -->|evidence to judge| You
 ```
 
 The ledger is a [Dolt](https://github.com/dolthub/dolt) database, versioned like Git and only ever added to. A replay

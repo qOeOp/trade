@@ -96,6 +96,12 @@
   "close"
  ],
  [
+  "closing",
+  "rd/closing",
+  "关线判定",
+  "close"
+ ],
+ [
   "principles",
   "rd/principles",
   "13 总则",

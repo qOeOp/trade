@@ -1,4 +1,4 @@
-/** Keeps the page at the anchor its address names while diagrams and fonts change its height, until they are in or the
+/** Keeps the page at the anchor its address names while fonts change its height, until they are in or the
  * reader moves. Chrome compensates such shifts by itself; Safari left the anchor a screen away. The layout runs it
  * inline, from its source, so that it sees a reader who moves before the page's scripts start: it can name nothing
  * outside itself. */
@@ -15,7 +15,7 @@ export function stayAtAnchor() {
     || performance.getEntriesByType('navigation')[0]?.name.includes(':~:')) move();
   addEventListener('popstate', (event) => { if (event.state) move(); });
 
-  const drawing = () => document.readyState !== 'complete' || document.querySelector('[data-mermaid-status=loading]') !== null;
+  const drawing = () => document.readyState !== 'complete';
   let busy = true; // whether something was still to be drawn at the last look: a later change of height is the reader's
   // of what is drawn now the observer hears within this frame, after its callbacks
   addEventListener('load', () => setTimeout(() => {

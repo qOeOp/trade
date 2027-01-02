@@ -4,7 +4,7 @@ Back to the [operator manual](README.md).
 
 **Is my research private?**
 Only while the ledger has no DoltHub repository. A deployment's first start can keep it on this computer only; it is then
-published nowhere, and backed up on the same disk. Once you connect a DoltHub repository, the ledger publishes complete
+published nowhere, and backed up on the same disk, or also on a second one you name on the IDE's page. Once you connect a DoltHub repository, the ledger publishes complete
 strategy source, results and judgments there soon after every change ([how soon](../../ledger/README.md#publishing)),
 its whole earlier history included, and that history cannot be withdrawn.
 
@@ -20,7 +20,7 @@ Claude Code or Antigravity, with the [Atelier plugin](https://github.com/qOeOp/a
 the services; it asks before anything they reserve for you.
 
 **What do I decide, and what does the Agent decide?**
-You choose the research line and approve each candidate from its report; the product sets the closing rule's
+You choose the research line and, from the reports, which candidate to adopt or run; the product sets the closing rule's
 thresholds. The Agent chooses hypotheses, parameters, position size and
 risk per trade, and runs the replays. Return, drawdown and win rate are reported, not targets.
 
@@ -43,7 +43,7 @@ readable and reproducible.
 
 **I lost the host. Is the research lost?**
 What was published is on DoltHub: start a new host with empty directories and give its first start the same
-repository. Unpublished writes and the Live root are lost unless you backed them up ([Backups](README.md#backups)).
+repository. Unpublished writes, a ledger kept on that computer only and the Live root are lost unless you backed them up on another disk ([Backups](README.md#backups)).
 
 **Is any of this investment advice?**
 No. Results are replays and simulations; Live places real orders and a loss can exceed the limits you set.

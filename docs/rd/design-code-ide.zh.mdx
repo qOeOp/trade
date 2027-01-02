@@ -1,25 +1,59 @@
 # 交易 IDE
 
-研究的页面，本地打开，或经[远程主机](/zh/docs/platform-architecture/#remote)的 GitHub 登录打开。第一个视图从研究账本把一条研究线画成图：按试验编号排开的策略版本谱系，以及回放、预测、源码审阅、推荐与资格变化。
+IDE 是看研究、Paper、Live 和市场的页面，也是用户自己做确认的地方。在本地打开，或经[远程主机](/zh/docs/platform-architecture/#remote)的 GitHub 登录打开。研究本身在用户的 Agent 里进行，IDE 不带聊天。
 
-## 约定
+## 视图
 
-1. 图由产品命令 `research graph` 只从账本读出：只组合产品已有的读取函数、不加自己的规则，同一账本提交永远得到同一张图。图不带关线规则的开发期判定：紧缩夏普在关线前随账本里每个重叠试验变动，由 `research multiple-testing` 另读。
+左侧工具条切换页面，右侧的 Details 跟着选中的对象变，底部窗口随页面不同。
+
+| 视图 | 看什么、做什么 | 底部窗口 |
+|---|---|---|
+| Lineage（研究图） | 一条研究路线：按试验编号排开的策略版本谱系，以及回放、预测、源码审阅、推荐与资格变化。左侧 Versions 选版本，Sources 看源码和与父版本的差异。只读 | Progress、Annual return vs drawdown、Version table、Data gaps |
+| Runs | 一个版本的回测、Paper 和 Live 三个阶段的图表与交易。启动、停止 Paper 运行；在登记过的远程机器上启动和监看 Live | Trades |
+| Line-close history | 各条路线关线历史检验的逐段结果，以及有没有候选通过关线规则。只读 | Trades |
+| Market | 全市场热力图、单个币的详情、一周内的消息与公告。只读 | Coins、News |
+| 工具栏与状态栏 | 切换研究路线；设置里登记远程机器、查看本部署的版本；状态栏显示行情导入和账本备份 | 无 |
+| 用户确认 | 首次启动时选账本放在哪，连接 DoltHub，加备份位置，确认换到下一条版本线 | 无 |
+
+手机上只有 Runs、Market、Research 三页：看运行、价格和各路线的读数，可以启动 Paper、停止 Live，不画研究图；停止 Paper 要在桌面版做。
+
+发布主机只有 Runs 页，研究图、关线历史和 Market 都只在工作站看。它的 Live 页面所用的标记价和一分钟 K 线，由 Live 控制按运行的环境从 Binance 公开接口读。工具栏的 Version 列出各条开放研究路线的版本（推荐的在前），供 Paper 和 Live 启动选用。
+
+## 研究图的约定
+
+研究图只画账本里已有的事实，同一账本提交永远得到同一张图。
+
+1. 图由产品命令 `research graph` 只从账本读出：只组合产品已有的读取函数，不加自己的规则。图不带关线规则的开发期判定：紧缩夏普在关线前随账本里每个重叠试验变动，由 `research multiple-testing` 另读。
 2. 图须符合 `ide/schema/graph.schema.json`（测试检查）；不为迁就数据放宽格式。
-3. 用户在 compose 部署上打开 `http://127.0.0.1:8765/`（`?line=`、`since=`，或 `at=` 看固定版本）；它读活动账本的头，写入提交后就显示。
-4. 新渲染器只读视图模型；新图表是新的 widget 类型；图的新事实是新的格式版本，格式、`research graph` 与布局一起改。
+3. 用户在 compose 部署上打开 `http://127.0.0.1:8765/`。`?line=` 选路线，`since=` 定起点，`at=` 看固定的账本提交。不带 `at` 时页面跟着账本头（账本最新的提交）走，写入提交后就显示。
+4. 新渲染器只读视图模型；新图表是新的 widget 类型（一种图表的数据块）；图的新事实是新的格式版本，格式、`research graph` 与布局一起改。
 
-## 工具：ide
+## 研究图怎么生成
+
+从账本到页面分四个阶段，之间只通过文档交接，任一阶段可单独替换。渲染器只有一个，只读 widget。
 
 | 阶段 | 输入 → 输出 | 负责 |
 |---|---|---|
-| 抽取 | 账本 → graph.json | 一条研究线在账本里的全部记录：版本、本线自己的研究运行（同一窗口与市场日）、审阅与判断（产品命令 `research graph`） |
+| 抽取 | 账本 → graph.json | 一条研究路线在账本里的全部记录：版本、本路线自己的研究运行（同一窗口与市场日）、审阅与判断（产品命令 `research graph`） |
 | 格式 | graph.json（research-graph@4）→ 问题清单 | 图的形状（schema/graph.schema.json） |
-| 布局 | graph.json → view.json（research-graph-view） | 画什么、放在哪，以行和本线自己的试验为单位（本线第 n 个试验在 n，标签是它的试验编号），不含像素；按 widget 分块，每种类型一块（summary、lineage、progress、scatter、table、notes、candidate-detail、sources） |
+| 布局 | graph.json → view.json（research-graph-view） | 画什么、放在哪，以行和本路线自己的试验为单位（本路线第 n 个试验在 n，标签是它的试验编号），不含像素；按 widget 分块，每种类型一块（summary、lineage、progress、scatter、table、notes、candidate-detail、sources） |
 | 渲染 | view.json → 页面 | 像素、颜色、文字与交互；web 渲染器是一个 HTML 页面和它引用的带哈希文件，源码一变就重建 |
 
-阶段之间只通过这些文档交接，任一阶段可单独替换。渲染器只有一个；另加的渲染器（如经 HTTP 发送 widget 文档的 server，只提供视图、不读写账本）读取同样的 widget。
+## 服务
 
-**服务**　`ide.py serve`（只用标准库和产品的 HTTP 公共模块 `shared.http`，不导入别的产品包）以子进程调产品命令行：`ledger sql` 读头提交，`research graph --at=<完整哈希>` 取图，`research counts` 取摘要里的试验计数，`research multiple-testing` 取所看回测的折扣夏普范围，再经布局得到视图。页面是 web 渲染器的同一份页面、不嵌视图：它读 `/api/view`（200 视图、202 状态、错误为拒绝 JSON），并订阅 `/api/events`（SSE：连上先发当前状态，15 秒心跳，每页只留最新状态）。只在有不带 `at` 的 live 页面开着时才轮询：每 5 秒读一次头，头变了就为每个开着的 live 页面在新头上取一次图，只取最新的，全局同时只取一张；只开着固定 `at` 的历史页面时不读头，图不变。成功的视图只放进程内存（LRU 8，键为库、镜像提交、账本提交、路线、since）。账本头移动后，`research unchanged` 说这次变化碰不到某条指定线的图时，它的视图改记到新提交下，不重画，试验计数（覆盖全账本、会随之变的部分）按新提交读。指定线的页面把最后一张视图存在浏览器（IndexedDB），打开先显示，并告诉服务，服务回答 `unchanged` 或重画；账本不写任何东西。只接受配置的 Host，跨站请求除对页面外壳的文档导航外一律拒绝，不发 CORS 头；图接口自己没有写口。配置了 Paper 或首次启动设置（Setup）地址时，`/api/paper/`、`/api/setup/` 下的请求（含 POST、PUT、PATCH、DELETE）经同样的 Host 与跨站检查后原样转发给对应服务；这两处的写请求（GET 以外）还须同源（`Sec-Fetch-Site: same-origin`）并带本服务启动时生成、放进页面的令牌（`X-Trade-Paper-Token`），缺一即回 403、不转发；配置了 Overview 地址时，`/api/overview/` 下只转发 GET（其他方法回 405），供市场页读全市场快照、单个币的详情和一周内的消息与公告（发布主机不起 Overview，Live 页面的标记价和一分钟 K 线由 Live 控制按 run 的环境从 Binance 公开接口读）；代理不读写账本。发布主机的服务带 `--execution-plane`：只服务 Paper、Live、路线列表与各线的推荐读数，研究图和它背后的读取一律回 409 `RESEARCH_ON_WORKSTATION`，研究只在工作站的 IDE 里看；页面打开在 Runs 页，工具栏的 Version 列出各条开放研究线的版本（推荐的在前），供 Paper 和 Live 启动选用。
+`ide.py serve` 只取数和转发，不写账本，也不写任何文件。它以子进程调产品命令行取数，除标准库外只用产品的 `shared` 包，不导入研究或账本的包。
 
-**镜像**　`deploy/` 由 CI（`.github/workflows/ide-image.yml`）构建，推到 `ghcr.io/qoeop/trade-ide`（main 打 `main`，PR 打 `pr-N`），内含构建提交的产品与其浅 `.git` 和建好的页面。它不带自己的库：读 compose 里的 ledger 服务，只拿账本的 reader 账号——ledger 每次启动把只含端口与该 reader 账号的 `service.json` 写进卷 `atelier-ledger-readers`，IDE 只读挂载它，看不到 root 密码、写账号和 DoltHub 密钥；两个档案是 compose 配置，账本档案不标生命周期（kind 为 null），所以从不发布（docs/plans/ide-reads-ledger-service.zh.md）。IDE 不写任何卷，也不带聊天：研究在用户自己的 Agent 里经 MCP 服务进行，IDE 只用来看结果和做用户自己的确认。
+| 事项 | 规则 |
+|---|---|
+| 刷新 | 有不带 `at` 的页面开着时，每 5 秒读一次账本头；头变了才为开着的页面取新图，只取最新的，全局同时只画一张。带 `at` 的页面不变，也不引起读头 |
+| 推送 | 页面读 `/api/view`（200 视图、202 状态、错误为拒绝 JSON），并订阅 `/api/events`（服务器推送）：连上先发当前状态，15 秒一次心跳，每页只留最新状态 |
+| 缓存 | 服务内存里留最近 8 张视图，键为账本提交、路线和 `since`。指定路线的页面把最后一张存在浏览器里，打开先显示 |
+| 免重画 | `research unchanged` 说账本的变化碰不到这条路线的图时，沿用旧图；覆盖全账本的试验计数仍按新提交读 |
+| 访问 | 只接受配置的 Host；跨站请求除打开页面本身外一律拒绝；不发 CORS 头 |
+| 写请求 | 研究图接口没有写口。转发给 Paper（`/api/paper/`）、首次启动设置（`/api/setup/`）和远程机器的请求只有 GET 和 POST；POST 须同源（`Sec-Fetch-Site: same-origin`）并带服务启动时生成、放进页面的令牌（`X-Trade-Paper-Token`），缺一即回 403、不转发。Live 的请求同样检查 |
+| 市场概览 | `/api/overview/` 只转发 GET，其他方法回 405；它只读公开行情与消息 |
+| 发布主机 | 带 `--execution-plane`：只服务 Paper、Live、路线列表和各路线的推荐读数；研究图和它背后的读取一律回 409 `RESEARCH_ON_WORKSTATION`，研究只在工作站的 IDE 里看 |
+
+## 镜像
+
+IDE 镜像 `ghcr.io/qoeop/trade-ide` 由 CI（`.github/workflows/ide-image.yml`）构建，内含构建提交的产品与其浅 `.git` 和建好的页面。每次 main 构建按提交命名 `sha-<提交>`，PR 的构建另有 `pr-N` 标签；部署按摘要引用。它不带自己的库，拿到哪些账号、能碰哪些目录见[平台架构](/zh/docs/platform-architecture/#platform-deployment)。启动与开发的步骤见 [ide/README.md](https://github.com/qOeOp/trade/blob/main/ide/README.md)。

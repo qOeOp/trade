@@ -55,7 +55,7 @@
   --shadow-far: light-dark(oklch(0.22 var(--n-c) var(--n-h) / 0.1), oklch(0 0 0 / 0.36));
   --shadow-popup: 0 1px 2px var(--shadow-near), 0 6px 16px var(--shadow-far);
   --shadow-raised: 0 1px 2px var(--shadow-near);
-  /* map edges: the IDE's walked-path grey */
+  /* figure lines: the IDE's walked-path grey */
   --edge-path: light-dark(oklch(0.64 var(--n-c) var(--n-h)), oklch(0.66 var(--n-c) var(--n-h)));
 
   --radius-popup: 8px;
@@ -205,8 +205,47 @@ aside [class~="bg-fd-secondary/50"][class~="empty:hidden"] {
 }
 #nd-page figure.shiki pre { font-size: 12.5px; line-height: 20px; }
 
-/* Mermaid nodes take the control radius. */
-.rd-mermaid :is(.node, .cluster) rect { rx: 4px; ry: 4px; }
+/* Line figures (components/mdx/figures.tsx): no frame, the page's own face; blue marks the user's step or a write. */
+.rd-fig { margin: 1.5rem 0 1.75rem; }
+.rd-fig svg { display: block; width: 100%; height: auto; margin: 0 auto; overflow: visible; font-size: 12.5px; }
+.rd-fig svg.narrow { display: none; }
+.rd-fig text { fill: var(--fg); }
+.rd-fig .note { fill: var(--fg-muted); font-size: 11.5px; }
+.rd-fig .box { fill: var(--island); stroke: var(--edge-path); }
+.rd-fig .edge { fill: none; stroke: var(--edge-path); stroke-width: 1.25; }
+.rd-fig .dashed { stroke-dasharray: 4 3; }
+.rd-fig .head { fill: var(--fg-muted); }
+.rd-fig .you .box { fill: color-mix(in oklab, var(--link) 9%, var(--island)); stroke: var(--link); }
+.rd-fig .you text:not(.note) { fill: var(--link); }
+.rd-fig .you .edge { stroke: var(--link); }
+.rd-fig .you .head { fill: var(--link); }
+.rd-fig .bus { stroke: var(--line-strong); stroke-width: 5; stroke-linecap: round; }
+.rd-fig .mark { fill: var(--island); stroke: var(--fg); stroke-width: 1.5; }
+.rd-fig .write { fill: var(--link); stroke: var(--link); }
+.rd-fig .host { fill: var(--fg-muted); stroke: none; }
+.rd-fig .scroll { overflow-x: auto; }
+.rd-fig .scroll svg { min-width: 680px; }
+.rd-fig figcaption { margin-top: 0.75rem; color: var(--fg-muted); font-size: 12px; line-height: 1.65; }
+.rd-fig figcaption p { margin: 0; }
+.rd-fig figcaption a:not([class]) { color: var(--link); text-decoration: underline; text-underline-offset: 3px; }
+.rd-fig .gates { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; font-size: 13px; line-height: 1.5; }
+.rd-fig .gates section { display: flex; flex-direction: column; border: 1px solid var(--line-strong); border-radius: var(--radius-card); }
+.rd-fig .gates header { display: flex; flex-direction: column; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.rd-fig .gates b { font-weight: 600; }
+.rd-fig .gates header span { color: var(--fg-muted); font-size: 12px; }
+.rd-fig .gates ul { flex: 1; margin: 0; padding: 8px 12px 8px 28px; list-style: disc; }
+.rd-fig .gates li { padding: 2px 0; }
+.rd-fig .gates li::marker { color: var(--edge-path); }
+.rd-fig .gates dl { display: grid; grid-template-columns: 1fr 1fr; margin: 0; border-top: 1px solid var(--line); font-size: 12px; }
+.rd-fig .gates dl > div { padding: 8px 12px; }
+.rd-fig .gates dl > div + div { border-left: 1px solid var(--line); }
+.rd-fig .gates dt { font-weight: 600; }
+.rd-fig .gates dd { margin: 0; color: var(--fg-muted); }
+@media (max-width: 640px) {
+  .rd-fig svg.wide { display: none; }
+  .rd-fig svg.narrow { display: block; }
+  .rd-fig .gates { grid-template-columns: 1fr; }
+}
 
 /* Callouts and cards: hairline boxes with the card radius, no lift. */
 #nd-page .prose [class*="rounded-xl"] { border-radius: var(--radius-card); }
