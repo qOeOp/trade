@@ -12,7 +12,7 @@ import { useAtom } from "../../state/atom";
 import { calendarMonth, pickedDay } from "../../state/paperStream";
 import { activates } from "../../ui/activates";
 
-const WEEK = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+export const WEEK = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const MONTH = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
 const TIP = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 const WEEK_DAYS = 7;  // a run shorter than a week opens its calendar folded

@@ -15,7 +15,7 @@ import type { Leaning } from "../../model/held";
 import type { Restart } from "../../model/paper";
 import { downsOf, downTags, drawDown, tagged, widened, type Down } from "./downLook";
 import { xAt, type EquityPoint } from "./equityPlace";
-import { inPlot, toEdges, type Plot } from "./equityZones";
+import { fillSplit, inPlot, type Plot } from "./equityZones";
 import type { IPrimitivePaneView, ISeriesPrimitive, LogicalRange, Time } from "lightweight-charts";
 import { paneView, Primitive } from "./primitive";
 
@@ -158,14 +158,10 @@ export class EquityLayers extends Primitive {
   private gap({ c, vr, h, keep: all, xs }: Frame): void {
     const plot = this.plot(), look = this.look!, ref = () => this.y(this.base, vr), val = (i: number) => this.y(this.points[i]!.value, vr);
     for (const keep of this.runs(all)) {
-      const band = new Path2D(), above = new Path2D(), below = new Path2D();
+      const band = new Path2D();
       keep.forEach((i, k) => band[k ? "lineTo" : "moveTo"](xs.get(i)!, val(i)));
       [...keep].reverse().forEach((i) => band.lineTo(xs.get(i)!, ref()));
-      for (const clip of [above, below]) keep.forEach((i, k) => clip[k ? "lineTo" : "moveTo"](xs.get(i)!, ref()));
-      const x0 = xs.get(keep[0]!)!, x1 = xs.get(keep.at(-1)!)!;
-      above.lineTo(x1, 0); above.lineTo(x0, 0); above.closePath();
-      below.lineTo(x1, h); below.lineTo(x0, h); below.closePath();
-      for (const [clip, colour] of [[above, look.ahead], [below, look.behind]] as const) { c.save(); c.clip(clip); c.fillStyle = toEdges(c, plot, vr, colour); c.fill(band); c.restore(); }
+      fillSplit(c, plot, vr, h, band, keep.map((i) => [xs.get(i)!, ref()]), look.ahead, look.behind);
     }
   }
 
