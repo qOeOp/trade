@@ -40,6 +40,7 @@ from datetime import datetime, UTC
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import sys
 
@@ -405,13 +406,26 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
         images = sorted(key for key in IMAGES if named.get(key) != release[key])
         current = hashes(docker, compose(env, data / "deploy" / release["revision"] / "compose.yaml"))
         moved = sorted(name for name, item in running.items() if name in current and item["hash"] != current[name])
-        if images or moved:
+        # One made from this release's file or an earlier one's: no newer session moved it, so the env file was edited.
+        known = {found["revision"] for found in written(data)
+                 if generation.parse(found["version"]) <= generation.parse(release["version"])}
+        if images or any(Path(running[name]["definition"]).resolve().parent.name not in known for name in moved):
             found = [*([f"the env file names other {', '.join(images)} than version {release['version']}"]
                        if images else []),
                      *([f"{', '.join(moved)} run another definition than version {release['version']}'s"]
                        if moved else [])]
             raise Refused("UPDATE_UNFINISHED", f"{'; '.join(found)}: an update from a newer session did not finish; "
                                                "nothing moves back: a later release moves it on")
+        if moved and named.get("TRADE_DATA") != str(data):
+            raise Refused("SETTINGS_CHANGED", f"{env} names TRADE_DATA={named.get('TRADE_DATA')}, not {data}, where it "
+                                              "lies. Nothing was changed; put it back: an edit moves no data")
+        if moved:
+            again = shlex.join(["docker", *compose(env, data / "deploy" / release["revision"] / "compose.yaml"),
+                                "up", "-d", "--no-deps", *moved])
+            raise Refused("SETTINGS_CHANGED", f"{env} was edited after {', '.join(moved)} started, which still run on the "
+                                              "settings of before. Nothing was changed. The user starts them again on "
+                                              "the new ones, once no task, replay or Paper operation runs, since that "
+                                              f"ends it: {again}")
     if (how == "update" and not check and journal is None and project == EARLIER and stands
             and stands["line"] != release["line"] and FOLLOWS not in os.environ):
         # A plugin of before 0.10 starts this move once the user confirmed it, and finds the services by their old names.

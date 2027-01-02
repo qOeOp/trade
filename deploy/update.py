@@ -130,12 +130,13 @@ def ledger_health(docker: Docker, check: bool = True, ledger: str = LEDGER) -> s
 
 
 def services(docker: Docker, project: str = PROJECT) -> dict[str, dict]:
-    """The project's containers by service: state and compose config hash."""
+    """The project's containers by service: state, compose config hash and the compose file that made it."""
     found = {}
     for item in containers(docker, project):
         labels = item["Config"]["Labels"] or {}
         found[labels.get("com.docker.compose.service", item["Name"])] = {
-            "state": item["State"]["Status"], "hash": labels.get("com.docker.compose.config-hash")}
+            "state": item["State"]["Status"], "hash": labels.get("com.docker.compose.config-hash"),
+            "definition": labels.get("com.docker.compose.project.config_files", "")}
     return found
 
 
