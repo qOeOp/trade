@@ -469,12 +469,12 @@ class Session:
             self.begin_stop(reason)
             self.node.handle().stop()
 
-    def give_back(self, reason: str | None) -> bool:
-        """End a start again (the owner, 2026-11-24 and 11-25) before its account is verified as an interruption:
+    def give_back(self, reason: str | None, *, first: bool = False) -> bool:
+        """End a start again, and with `first` a run's first one too, before its account is verified as an interruption:
         nothing of it was admitted, so the control starts the run again, within its hourly limit. Whether this start
-        ends as one; a first start, failed storage, or a stop or failure that came first keeps ending the run. Without a
+        ends as one; any other first start, failed storage, or a stop or failure that came first keeps ending the run. Without a
         `reason` its node never started and takes no command: its inherited entries are the next start's to cancel."""
-        if self.armed_ns is None or not self.check_storage():
+        if self.armed_ns is None and not (first and self.mode == "run") or not self.check_storage():
             return False  # a late answer is waited for once the node has stopped (engine.live)
         if not self.observe_stop_intent():
             live_connection.discard_observation(self)

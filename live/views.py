@@ -489,6 +489,9 @@ TRADES_AGAIN = "The run trades again by itself once the account is flat"
 HELD_END = f" {TRADES_AGAIN}; close the position at Binance if you want to end it sooner."
 # Instead, beside a settlement the run could not book (engine.live_settlement).
 ENDS_FLAT = "Once the account is flat the run ends, since it cannot book Binance's settlement of a delisted contract"
+UNCONNECTED_TEXT = ("ended before it had connected to Binance and read the account: it sent no order, closed no position and cancelled no stop. Unless it was "
+                    "stopped from outside, the connection failed or Binance did not let it read the account: check both. The control starts "
+                    "it again, at most 3 times an hour.")
 HELD_TEXT = ("started again and found a position, open orders or an order of unknown outcome it inherited. The strategy no longer manages its exits "
              "and opens nothing, and the run cancels entry orders it inherited. Whether each position has its stop at "
              "Binance is being checked, now and every 30 seconds, and what the check finds is said here next." + HELD_END)
@@ -576,6 +579,9 @@ def _restarts(native, lifecycle):
              "held": row.get("held") if isinstance(row.get("held"), bool) else None, "retry": row.get("retry") is True,
              **({"finding": True} if index in reported else {}),
              **(_held_verdict(row) if row["event"] in ("held_covered", "held_uncovered") else
+                {"text": UNCONNECTED_TEXT} if row["event"] == "interrupted" and next(
+                    ((earlier["event"], earlier.get("mode")) for earlier in reversed(native[:index]) if earlier.get("event") in ("connecting", "started", "held")),
+                    None) == ("connecting", "run") else
                 {"text": HELD_TEXT} if row["event"] == "resuming" and row.get("held") is True and index not in finishing else {})}
             for index, row in enumerate(native) if row.get("event") in RESTART_EVENTS and type(row.get("observed_ns")) is int]
     rows += [{"event": "restart_limited", "observed_ns": str(row["observed_ns"]), "held": None, "retry": False}
