@@ -237,9 +237,9 @@ test("Live's Register a machine is off with its form and needs a Paper daemon", 
   let paper = true; const dialogs = [], chosen = [];
   const { LiveRunOn } = await loader({ stubs: {
     "state/machines": { useMachines: () => [], machinesDialog: { set: (value) => dialogs.push(value) } }, "ui/hooks/useNow": { useNow: () => 0 }, "lib/plane": { remoteLive: () => true },
-    "state/liveTrading": { useLiveTrading: () => ({ places: [] }) }, "widgets/machines/RunOn": { gibFree: () => "" },
+    "state/liveTrading": { useLiveTrading: () => ({ places: [] }), liveMachine: { set: (name) => chosen.push(name) } }, "widgets/machines/RunOn": { gibFree: () => "" },
     "state/paper": { usePaperPanel: () => paper }, "widgets/machines/PlaceList": { PlaceList: () => null }, "ui/TextButton": { TextButton: "button" },
-    "state/liveWorkspace": { liveMachine: { get: () => null, set: (name) => chosen.push(name) }, useLiveDraft: () => null, useLivePlace: () => ({ machine: "tokyo" }) },
+    "state/liveWorkspace": { useLiveDraft: () => null, useLivePlace: () => ({ machine: "tokyo" }) },
   } }).namespace("widgets/live/LiveRunOn.tsx");
   const register = (disabled) => walk(LiveRunOn({ disabled })).find((node) => node.type === "button")?.props;
   assert.deepEqual([register(true).disabled, register(false).disabled], [true, false]);
