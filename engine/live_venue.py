@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from decimal import Decimal
+import contextlib
 import hashlib
 import hmac
 import http.client
@@ -282,7 +283,8 @@ class BinanceReadOnly:
         for symbol in unread:
             if (early := self.crowded(21) - (60 - ALONE_SECOND)) > 0:  # no answer would come late enough to tell that it is alone
                 time.sleep(early)
-                self.server_time()
+                with contextlib.suppress(Refusal):  # another run filled the minute meanwhile: not known still
+                    self.server_time()
             time.sleep(self.crowded(21))
             self.commission[symbol] = self.get("/fapi/v1/commissionRate", symbol=symbol)
         self.starting = False

@@ -663,6 +663,23 @@ class ReadWeightTest(unittest.TestCase):
                 if alone:  # its own pace's 1,650 a minute; the room for another run made it 9 minutes
                     self.assertLess(self.now, 7.2 * 60)
 
+    def test_a_start_goes_on_in_the_next_minute_when_another_run_fills_the_one_it_asks_in(self):
+        self.SYMBOLS = [f"C{number}USDT" for number in range(120)]
+        client, met = self.client(), []
+        answer = client.opener.open
+
+        def full(request, timeout):
+            if 20 <= self.now < 60:
+                met.append(self.now)
+                raise urllib.error.HTTPError(request.full_url, 429, "", {"Retry-After": str(int(60 - self.now))}, None)
+            return answer(request, timeout)
+        client.opener = SimpleNamespace(open=full)
+        self.enterContext(patch.dict(binance_ban._ends, clear=True))
+        self.enterContext(patch("engine.binance_ban.time", SimpleNamespace(monotonic=lambda: self.now)))
+        client.snapshot(self.SYMBOLS, fees=True)
+        self.assertEqual(len(met), 1)  # one request more, not three
+        self.assertEqual(len(client.commission), 120)
+
     def test_the_account_of_a_start_with_any_number_of_contracts_is_read_together(self):
         """Its commissions fill minutes of the budget: a wait after `observed_ns` made the account too old to admit."""
         self.SYMBOLS = [f"C{number}USDT" for number in range(513)]
