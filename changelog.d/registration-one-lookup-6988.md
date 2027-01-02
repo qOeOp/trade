@@ -1,0 +1,1 @@
+- Fixed — Research tools: registering a stored body again with only its comparison design changed is checked before the market export, not after it (#6988).
