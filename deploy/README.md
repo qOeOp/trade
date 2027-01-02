@@ -382,12 +382,13 @@ authority for that rewrite. When another workstation already put the line's ledg
 The update puts `market.json` back into `ledgers`, removes every older archive it made, and goes on as above.
 A deployment of before 0.10 is compose project `trade-ide`, and only 0.10 moves it to `atelier`. A later version refuses it
 (`EARLIER_NAMES`) and leaves it as it is, also where its move to 0.10 did not end: move it to the newest 0.10 first. With
-a later line released, the plugin offers that release only while the services are down: open
-`http://127.0.0.1:8765/?confirm=cutover&version=0.10.N` (the newest 0.10) and confirm, unless the move began already, run `docker
-compose -p trade-ide stop`, then have the Agent call `prepare` with the data directory and its owner twice (the first call is
-refused, the second takes 0.10). What that move found in use by another container, a [Demo](../live/README.md) say, stayed: once nothing uses it, `docker network
-rm` and `docker volume rm` the names that begin with `trade-ide_` (never `trade-ide_trade-dolt-data`, the ledger of a
-deployment that has not moved).
+a later line released, the plugin offers that release only while the services are down. Unless the move began already, open
+`http://127.0.0.1:8765/?confirm=cutover&version=0.10.N` (the newest 0.10), take back a confirmation of another version it
+shows, and confirm; then run `docker compose -p trade-ide stop`. Once the Agent's `status` finds no services, have it call
+`prepare` with the data directory and its owner twice: the first call is refused, the second takes 0.10. What that move
+found in use by another container, a [Demo](../live/README.md) say, stayed: once nothing uses it, `docker network rm` and
+`docker volume rm` the names that begin with `trade-ide_` (never `trade-ide_trade-dolt-data`, the ledger of a deployment
+that has not moved).
 A ledger kept on this computer (`TRADE_RESEARCH_ORIGIN=local`, First start) has no repository: the update publishes
 and reads nothing, the new ledger is made here, and every older archive stays, since it is the only copy of that
 line's ledger; only its market data (`market`, `market-retired`) goes. That holds for good: once a local ledger has

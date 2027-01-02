@@ -347,10 +347,11 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
         raise Refused("EARLIER_NAMES", f"this engine holds compose project {BEFORE_0_10}'s containers or its ledger's volume "
                                        f"{LEDGER_BEFORE_0_10}, of a version before 0.10, and {release['version']} would "
                                        f"start an empty ledger beside it. Nothing was changed. Only v0.10 moves it to {PROJECT}: move "
-                                       "to the newest 0.10 first. Unless that move began already, the user confirms it in the IDE "
-                                       f"({confirm_link(env, '0.10.N')}, N that release's) and the services stop (docker compose -p "
-                                       f"{BEFORE_0_10} stop). Then prepare with the data directory and its owner, twice: the first "
-                                       "says this again, the second takes the newest 0.10")
+                                       "to the newest 0.10 first. Unless that move began already, the user takes back any other "
+                                       f"confirmation in the IDE and confirms that one ({confirm_link(env, '0.10.N')}, N that "
+                                       f"release's), then the services stop (docker compose -p {BEFORE_0_10} stop). Once `status` "
+                                       "finds no services, prepare with the data directory and its owner, twice: the first says "
+                                       "this again, the second takes the newest 0.10")
     running = manager(docker, env)
     if not check and renamed(docker):
         running = services(docker)
