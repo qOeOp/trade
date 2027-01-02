@@ -237,6 +237,9 @@ class NativeCache:
                 # without an event, and the order Redis rebuilds from its events has NO_LIQUIDITY_SIDE, so an unfilled
                 # limit order that expired or was canceled would keep every later checkpoint dirty.
                 data.pop("liquidity_side")
+            # A position's price decimals are its contract's when it was built, in no event of it: after a resume on a finer tick of
+            # more decimals the owner's has the old ones and the one Redis rebuilds the new (#6933).
+            data.pop("price_precision", None)
             found.append(json.dumps(data, sort_keys=True, default=str))
         return sorted(found)
 

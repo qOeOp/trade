@@ -179,16 +179,16 @@ stops it.
 Paper and Live also check the contract's terms against the market's (`engine.contract_terms.TERMS_COMPARED`: tick size,
 step size, minimum notional): Paper against the terms `paper start` wrote from the run's market day, at start (the
 loaded instrument) and for each entry; Live at its first start against the terms `prepare` read from the
-market's latest day, and at each entry's admission against those Nautilus loaded at this start. For an entry both read Binance's `fapi/v1/exchangeInfo` then (`engine.contract_terms.venue_terms`), off the node's thread. rc7 itself reloads a loaded
-instrument each hour, in Paper only: Live switches that off (`engine.live_node`), as it compares with what it loaded. The entry waits unsent while bars, timers and
+market's latest day, and at each entry's admission against those Nautilus loaded at this start. For an entry both read Binance's `fapi/v1/exchangeInfo` then (`engine.contract_terms.venue_terms`), off the node's thread. rc7's own hourly reload of the loaded
+instruments is off in both (`engine.realtime`), as they compare with what they loaded. Paper hands the Sandbox a contract on its finer tick when its 30-second contract read shows one (`engine.paper_terms.finer`), as the Sandbox fills no order at a price off its tick. The entry waits unsent while bars, timers and
 reduce-only orders go on (`engine.paper_terms`), and a Paper checkpoint is not cut while one waits. An entry
 its source cancels while it waits (a market exit cancels it too) is never sent and ends `CANCELED` natively
 (`engine.unsent`): in Paper once its read is done, in Live on the Observer's next tick. One a source submits
 during its market exit does not wait: it is denied at once, as in a replay, in Paper by Nautilus and in Live by the
 entry gate (`entry_denied`, detail `entry_during_market_exit`), and Live's run goes on. A difference is
-`TERMS_CHANGED`, with both values: the entry is not sent and the run stops; reduce-only orders are not checked. Live goes on
-after a finer tick or a smaller minimum notional: only that contract's entries are denied, until the next start loads the new terms
-(`engine.live_terms`). Paper refuses an entry whose terms Binance's answer lacks the
+`TERMS_CHANGED`, with both values: the entry is not sent and the run stops; reduce-only orders are not checked. Both go on
+after a finer tick or a smaller minimum notional (`engine.contract_terms.still_sendable`): only that contract's entries are refused, until the next start (`engine.live_terms`), or in Paper (`entry_not_sent`, `TERMS_CHANGED`) the run's resume, loads the new terms,
+on which it trades again. A Paper resume may hold positions and orders of the contract; a smaller minimum notional, or an order whose price is off the loaded tick, ends the run there. Paper refuses an entry whose terms Binance's answer lacks the
 same way. When Paper's read fails (a Binance ban, a lost connection) it says nothing of the terms: that entry alone is not
 sent, is journalled as `entry_not_sent` (`PAPER_TERMS_UNREAD`), and the run goes on. Every entry Paper gives up while the run
 goes on ends `CANCELED` natively, whatever withheld it, so that a source which waits for its order's end enters again; one still

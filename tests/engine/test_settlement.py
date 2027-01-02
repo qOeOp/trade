@@ -13,7 +13,7 @@ from unittest import mock
 
 from nautilus_trader.model import CryptoPerpetual
 
-from engine import settlement
+from engine import paper_terms, settlement
 from tests.engine.test_fill_model import INSTRUMENT
 from tests.helpers import tempdir
 
@@ -271,6 +271,19 @@ class SettlementTests(unittest.TestCase):
         self.assertEqual((self.lines, self.published), ([], []))
         self.of = self.started(frozenset({IID}))
         self.assertEqual(self.delist(), {})
+
+
+class FinerTickTests(unittest.TestCase):
+    def test_the_sandbox_gets_a_finer_tick_at_the_decimals_it_was_loaded_with(self):
+        """#6933: it drops a bar with other decimals, and the run's bars keep those of its start."""
+        def rows(tick: str, **changed) -> list:
+            return [{"symbol": SYMBOL, "status": "TRADING", "filters": [
+                {"filterType": "PRICE_FILTER", "tickSize": tick}, {"filterType": "LOT_SIZE", "stepSize": "0.001"}], **changed}]
+        for read, given in ((rows("0.10"), None), (rows("0.01"), "0.01"), (rows("0.0500"), "0.05"), (rows("0.001"), "0.01"), (rows("1.00"), None),
+                            (rows("0.03"), None), (rows("0.01", status="SETTLING"), None), (rows("0.01", filters=[]), None), ([], None)):
+            with self.subTest(read):
+                found = paper_terms.finer([None, CONTRACT], read)
+                self.assertEqual([(str(one.price_increment), one.price_precision) for one in found], [(given, 2)] if given else [])
 
 
 if __name__ == "__main__":
