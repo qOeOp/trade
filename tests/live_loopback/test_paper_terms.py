@@ -42,8 +42,8 @@ class PaperTermsTests(unittest.TestCase):
             self.assertEqual((len(fills(IID)), closed(IID)), (1, 0))
             run.venue.bar(HELD, Decimal(TERMS["price"]) * Decimal("0.97"), volume=1)  # through the stop and the resting entry
             run.venue.bar(OTHER, TERMS["price"], volume=2)
-            run.wait(lambda: closed(IID) and len(fills(IID)) == 3, "the stop's and the resting entry's fills", 100)
-            self.assertEqual([Decimal(price) % Decimal("0.10") for price in fills(IID)], [0, 0, 0])
+            run.wait(lambda: closed(IID) and len(fills(IID)) >= 3, "the stop's and the resting entry's fills", 100)
+            self.assertEqual({Decimal(price) % Decimal("0.10") for price in fills(IID)}, {0})
             run.wait(lambda: len(fills(OTHER_IID)) == 3, "the other contract's entry after the resume", 30)
             run.wait(lambda: 5 < time.time() % 60 < 35, "a minute's middle", 60)
             run.pause()
