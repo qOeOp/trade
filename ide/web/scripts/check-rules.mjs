@@ -78,7 +78,7 @@ const SIZED_BY_VIEWPORT = /(?<![\w-])(?:[\w-]+:)*(?:max-)?(?:sm|md|lg|xl|2xl|min
 const CONTROL = /<(FormButton|IconButton|TextButton)\b((?:=>|[^>])*?)\/?>/g;
 const STRETCHED = /(?<![\w-])(?:[\w-]+:)*(min-h|h|size)-/;
 // A `bg-` class that sets no theme colour: a keyword, or the background's image, size, place, repeat, clip or blend.
-const NO_COLOUR = /^(?:current|inherit|transparent|none|auto|cover|contain|fixed|local|scroll|center|(?:top|bottom|left|right|repeat|no-repeat|clip|origin|blend|linear|radial|conic|size|position)(?:-.*)?)$/;
+const NO_COLOUR = /^(?:current|inherit|transparent|none|auto|cover|contain|fixed|local|scroll|center|(?:top|bottom|left|right|repeat|no-repeat|clip|origin|blend|gradient|linear|radial|conic|size|position)(?:-.*)?)$/;
 for (const f of code) {
   const text = uncommented(f.text);
   for (const m of text.matchAll(SPACE)) if (!STEPS.has(m[3]) && !freeSpace(m[3])) fail(f, `spacing ${m[0].trim()} off the design steps`, lineOf(text, m.index));

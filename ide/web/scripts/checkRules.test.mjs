@@ -100,7 +100,7 @@ test("the structure rules refuse each variant they guard", () => {
   const root = mkdtempSync(join(tmpdir(), "check-rules-structure-"));
   try {
     for (const [change, refusal] of cases) assert.match(check(root, change), refusal);
-    assert.equal(check(root, add("import { v } from '../theme/roles';\nexport const a = <span style={{\n  width: 4, outlineOffset: 2, backgroundSize: \"cover\",\n}} tabIndex={0} onKeyDown={f} onClick={f} className=\"p-(--gap) px-4 hover:bg-hover bg-island-alt/80 bg-transparent bg-none bg-cover bg-no-repeat bg-clip-text bg-left-top\" />;\n")), "");
+    assert.equal(check(root, add("import { v } from '../theme/roles';\nexport const a = <span style={{\n  width: 4, outlineOffset: 2, backgroundSize: \"cover\",\n}} tabIndex={0} onKeyDown={f} onClick={f} className=\"p-(--gap) px-4 hover:bg-hover bg-island-alt/80 bg-transparent bg-none bg-cover bg-no-repeat bg-clip-text bg-left-top bg-gradient-to-r\" />;\n")), "");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
