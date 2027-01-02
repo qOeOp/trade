@@ -415,6 +415,23 @@ class StrategyLoaderTests(unittest.TestCase):
                     continue
                 self.assertEqual(refused(self.load, digest=digest, error=Refusal).code, code)
 
+    def test_super_or_a_strategy_class_reaching_what_the_runner_wraps_is_refused(self):
+        """The native cache can be written and the native clock has no guard (#7043)."""
+        for body, code in (("        self.cache.reset()\n        return self.clock, self.order_factory\n", None),  # refused when it runs
+                           ("        return ProbeStrategy.cached\n", None),
+                           ("        super().cache.reset()\n", "SOURCE_REACH"),
+                           ("        return super().clock\n", "SOURCE_REACH"),
+                           ("        return super(ProbeStrategy, self).order_factory\n", "SOURCE_REACH"),
+                           ("        Strategy.shutdown_system(self)\n", "SOURCE_REACH")):
+            changed = SOURCE + f"\n    cached = 5\n\n    def send(self, order):\n{body}\n"
+            with self.subTest(body=body):
+                self.source.write_text(changed)
+                digest = hashlib.sha256(changed.encode()).hexdigest()
+                if code is None:
+                    self.load(digest=digest)
+                    continue
+                self.assertEqual(refused(self.load, digest=digest, error=Refusal).code, code)
+
     def test_a_strategy_class_reached_as_a_value_is_refused(self):
         """A class object the source never names (a classmethod's cls, a nested or aliased base, a class hook) holds
         the native commands unbound as well; a helper class of its own keeps its own super() (#3793)."""
