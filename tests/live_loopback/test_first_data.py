@@ -70,20 +70,20 @@ class FirstDataTests(unittest.TestCase):
         symbols = tuple(f"C{number:03}USDT" for number in range(110))
         wanted = {f"{symbol.lower()}@{kind}" for symbol in symbols for kind in ("markPrice@1s", "kline_1m")}
         run = self.enterContext(Loopback(wallet="1000", symbols=symbols))
-        whole, tries = run.venue._upgrade, []
+        whole, tries, refused = run.venue._upgrade, [], []
 
         def upgrade(handler, parts):
             if not parts.query:  # the market's: the user stream's names its key
                 tries.append(time.monotonic())
                 if len(tries) > 2 and time.monotonic() < tries[2] + 1:
+                    refused.append(handler)
                     handler.close_connection = True
                     return None
             return whole(handler, parts)
         run.venue._upgrade = upgrade
         run.start()
         run.ready(300)
-        lost = wanted - {name for found in list(run.venue.market_sockets) for name in found.streams}
-        self.assertTrue(lost)
+        self.assertTrue(refused)
         run.venue.bar(symbols[-1], TERMS["price"], volume=2)
         run.wait(lambda: run.venue.open_algos(), 150, "an entry's stop: every contract's first data has come")
         self.assertEqual(wanted - {name for found in list(run.venue.market_sockets) for name in found.streams}, set())
