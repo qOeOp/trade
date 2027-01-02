@@ -7,7 +7,7 @@ import { showLedger } from "../../state/ledgerPages";
 import { useListingAt } from "../../state/paper";
 import { useResearchLines } from "../../state/researchLines";
 import { FormButton } from "../../ui/Field";
-import { PanelDialog } from "../../ui/PanelDialog";
+import { Actions, PanelDialog } from "../../ui/PanelDialog";
 import { Failure } from "../FirstRun";
 import { useAsk } from "./useAsk";
 
@@ -52,7 +52,7 @@ export function ConfirmCutover({ version, close }: { version: string | null; clo
     <p>The installed version {withdrawn} was withdrawn and line {ledger.line} has no newer one, so research has stopped: no version can be registered, and no replay or history test starts. Paper runs go on until the move.</p>
   );
 
-  let body;
+  let body, actions;
   if (ledger === "reading") body = <p className="text-fg-muted">Reading the ledger…</p>;
   else if (ledger === null) body = <p className="text-fg-muted">The ledger service does not answer this page. Reload it once the ledger runs.</p>;
   else if (ledger.refusal) body = (
@@ -61,27 +61,26 @@ export function ConfirmCutover({ version, close }: { version: string | null; clo
       <Failure refusal={ledger.refusal} />
     </>
   );
-  else if (ledger.cutover) body = (
-    <>
+  else if (ledger.cutover) {
+    actions = <Actions close={close} before={<FormButton disabled={asking} onClick={() => void ask(withdrawCutover)}>Take it back</FormButton>} />;
+    body = <>
       <p>You confirmed the move to version {ledger.cutover.version} (line {ledger.cutover.line}). It happens the next time your Agent prepares this deployment while no replay or Paper comparison runs{stopped ? "." : `; until then research goes on on line ${ledger.line}.`}</p>
       {stopped}
       {refusal && <Failure refusal={refusal} />}
-      <div><FormButton disabled={asking} onClick={() => void ask(withdrawCutover)}>Take it back</FormButton></div>
-    </>
-  );
-  else if (!version || !line) body = <p className="text-fg-muted">No new version line is waiting for you to confirm. Your Agent links here when one is.</p>;
-  else body = (
-    <>
+    </>;
+  } else if (!version || !line) body = <p className="text-fg-muted">No new version line is waiting for you to confirm. Your Agent links here when one is.</p>;
+  else {
+    actions = <Actions close={close}><FormButton primary disabled={asking} onClick={() => void ask(() => confirmCutover(version))}>Move to version {version}</FormButton></Actions>;
+    body = <>
       {stopped}
       <p>Version {version} starts line {line}. Moving to it ends what this deployment runs on line {ledger.line}:</p>
       <Ends ledger={ledger} open={open} running={running} stopped={!!stopped} />
       {!stopped && <p className="text-fg-muted">Until you confirm, this deployment stays on line {ledger.line}'s newest version and research goes on as now.</p>}
       {refusal && <Failure refusal={refusal} />}
-      <div><FormButton primary disabled={asking} onClick={() => void ask(() => confirmCutover(version))}>Move to version {version}</FormButton></div>
-    </>
-  );
+    </>;
+  }
   return (
-    <PanelDialog close={close} title="Move to a new version line" note="Only you confirm this; your Agent cannot.">
+    <PanelDialog close={close} actions={actions} title="Move to a new version line" note="Only you confirm this; your Agent cannot.">
       {body}
     </PanelDialog>
   );

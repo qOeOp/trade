@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { connectDoltHub, makeKey, namesRepository, readLedger, stepLine, type RunningLedger } from "../../lib/setupApi";
 import { showLedger } from "../../state/ledgerPages";
 import { FormButton, TextField } from "../../ui/Field";
-import { PanelDialog } from "../../ui/PanelDialog";
+import { Actions, PanelDialog } from "../../ui/PanelDialog";
 import { External } from "../../ui/primitives";
 import { Typing } from "../../ui/Typing";
 import { CopyKey, Failure } from "../FirstRun";
@@ -36,22 +36,22 @@ export function ConnectDoltHub({ close }: { close: () => void }) {
     return () => window.clearInterval(timer);
   }, [running]);
 
-  let body;
+  let body, actions: ReactNode;
   if (ledger === "reading") body = <p className="text-fg-muted">Reading the ledger…</p>;
   else if (ledger === null) body = <p className="text-fg-muted">The ledger service does not answer this page. Reload it once the ledger runs.</p>;
   else if (!ledger.local && ledger.repository) body = (
     <p>This ledger is published to <External href={`https://www.dolthub.com/repositories/${ledger.repository}`}>{ledger.repository}</External>. The ledger service publishes every change from now on.</p>
   );
   else if (running) body = <Typing text={stepLine(ledger.connect.step)} busy className="text-value text-fg-muted" />;
-  else if (!ledger.public_key) body = (
-    <>
+  else if (!ledger.public_key) {
+    actions = <Actions close={close}><FormButton primary disabled={asking} onClick={() => void ask(makeKey)}>Make a DoltHub key</FormButton></Actions>;
+    body = <>
       <Consequences />
       {refusal && <Failure refusal={refusal} />}
-      <div><FormButton primary disabled={asking} onClick={() => void ask(makeKey)}>Make a DoltHub key</FormButton></div>
-    </>
-  );
-  else body = (
-    <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); if (namesRepository(repository)) void ask(() => connectDoltHub(repository)); }}>
+    </>;
+  } else {
+    actions = null;
+    body = <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); if (namesRepository(repository)) void ask(() => connectDoltHub(repository)); }}>
       <Consequences />
       <p className="text-fg-muted">Add this key to your DoltHub account; the ledger made it on this machine and keeps its private half.</p>
       <CopyKey text={ledger.public_key} />
@@ -60,11 +60,11 @@ export function ConnectDoltHub({ close }: { close: () => void }) {
         placeholder="owner/repository" spellCheck={false} autoFocus />
       {(refusal ?? ledger.connect.refusal) && <Failure refusal={(refusal ?? ledger.connect.refusal)!} />}
       <p className="text-fg-muted">The ledger restarts to read the key, so connecting waits until no Paper run or command is writing.</p>
-      <div><FormButton primary type="submit" disabled={asking || !namesRepository(repository)}>Publish this ledger</FormButton></div>
-    </form>
-  );
+      <Actions close={close}><FormButton primary type="submit" disabled={asking || !namesRepository(repository)}>Publish this ledger</FormButton></Actions>
+    </form>;
+  }
   return (
-    <PanelDialog busy={running} close={close} title="Connect DoltHub" note="Publish this ledger to a DoltHub repository of your own.">
+    <PanelDialog busy={running} close={close} actions={actions} title="Connect DoltHub" note="Publish this ledger to a DoltHub repository of your own.">
       {body}
     </PanelDialog>
   );

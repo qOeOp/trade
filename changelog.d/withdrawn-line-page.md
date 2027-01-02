@@ -1,2 +1,3 @@
 - Fixed — IDE: the page that confirms a new version line says what holds when the installed version was withdrawn and its line has no newer one: no version can be registered, and no replay or history test starts. It still said that research goes on.
 - Fixed — Web: "Locate version in graph" in a run's menu is off when the version belongs to a research line that is not the one drawn; it selected a version the graph does not have.
+- Fixed — IDE: the buttons of "Move to a new version line", "Connect DoltHub", "Add a backup location" and "Remote machines" stand in one row at the right, the one that commits last. Close stood alone a row below.

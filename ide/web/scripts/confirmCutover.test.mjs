@@ -60,18 +60,20 @@ test("a confirmation is sent once, its refusal shown until one is taken, and the
     "state/ledgerPages": { showLedger: (l) => { bar.push(l); } }, "widgets/FirstRun": { Failure: function Failure() { return null; } },
     "lib/setupApi": { readLedger: async () => ledger(), confirmCutover: (version) => { sent.push(version); return new Promise((done) => setImmediate(() => done(answers.shift()))); }, withdrawCutover: async () => { sent.push("back"); return ledger(); } } } });
   const draw = () => drawn(runner.settle(ConfirmCutover, { version: "0.10.0", close() {} })), later = () => new Promise((done) => setTimeout(done, 5));
-  const button = (tree) => walk(tree).find((node) => node.type?.name === "FormButton"), refused = (tree) => walk(tree).some((node) => node.type?.name === "Failure");
+  const row = (tree) => walk(tree).filter((node) => node.type?.name === "FormButton"), button = (tree) => row(tree).find((node) => text(node) !== "Close"), refused = (tree) => walk(tree).some((node) => node.type?.name === "Failure");
   draw(); await later();
   const open = () => walk(draw()).find((node) => node.type?.name === "Ends").props.open;
   assert.equal(open(), "reading", "an older list is not stated as current");
   loading = false;
   assert.deepEqual(open(), ["cs-open"], "the closed line is not named");
+  assert.deepEqual(row(draw()).map(text), ["Close", "Move to version 0.10.0"]);
   button(draw()).props.onClick();
   assert.equal(button(draw()).props.disabled, true, "not sent twice");
   await later();
   assert.deepEqual([refused(draw()), button(draw()).props.disabled, bar], [true, false, []]);
   button(draw()).props.onClick(); await later();
   assert.match(text(draw()), /You confirmed the move to version 0\.10\.0/);
+  assert.deepEqual(row(draw()).map(text), ["Take it back", "Close"]);
   assert.deepEqual([refused(draw()), sent, bar], [false, ["0.10.0", "0.10.0"], [confirmed]]);
   button(draw()).props.onClick(); await later();
   assert.deepEqual([sent.at(-1), bar.length], ["back", 2]);
@@ -80,7 +82,7 @@ test("a confirmation is sent once, its refusal shown until one is taken, and the
 test("a withdrawn line with nothing newer: research has stopped already, before and after the confirmation, and a line that still needs its history test cannot be closed", async () => {
   const shown = async (withdrawn, cutover = null) => {
     const runner = hooks({ effects: "every" });
-    const { ConfirmCutover } = await namespace("widgets/ledger/ConfirmCutover.tsx", { stubs: { ...stubs(), react: runner.react, "state/about": { useWithdrawn: () => withdrawn }, "ui/PanelDialog": { PanelDialog: ({ children }) => children },
+    const { ConfirmCutover } = await namespace("widgets/ledger/ConfirmCutover.tsx", { stubs: { ...stubs(), react: runner.react, "state/about": { useWithdrawn: () => withdrawn }, "ui/PanelDialog": { PanelDialog: ({ children }) => children, Actions: () => null },
       "state/researchLines": { useResearchLines: () => ({ lines: [{ name: "cs-open", closed: false }], loaded: true, error: null }) },
       "lib/setupApi": { readLedger: async () => ledger({ cutover }), confirmCutover: async () => null, withdrawCutover: async () => null } } });
     const props = { version: "0.10.0", close() {} };
