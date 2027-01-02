@@ -48,12 +48,14 @@ class FundingTable:
         self.lock = threading.Lock()
         self.held: dict[tuple, dict] = {}
         self.known: dict[tuple, dict] = {}
+        self.older: dict[tuple, list[tuple[int, str]]] = {}  # of a contract with fewer in the table's window than asked
         self.owed = 1  # the reads a T may still need: fundingInfo, and those of each contract whose history here is short or failed
 
     def clear(self) -> None:
         with self.lock:
             self.held.clear()
             self.known.clear()
+            self.older.clear()
             self.owed = 1
 
     def settled(self, symbol: str, start_ms: int, end_ms: int, proxy_url: str | None, get=klines.get_json,
@@ -95,6 +97,16 @@ class FundingTable:
         with self.lock:
             self.held[(base or klines.REST_BASE, get)] = {"start": start_ms, "end": end_ms, "read_ns": now, "rows": rows, "own": set(rows)}
         return errors
+
+    def completed(self, instrument_id, held: list[tuple[int, str]], end_ns: int, count: int, proxy_url: str | None,
+                  get=klines.get_json, base: str | None = None) -> list[tuple[int, str]]:
+        """`held` with the older settlements Binance holds of a contract suspended a while, read once: a T that waits for a
+        settlement asks for them every two seconds (#7029)."""
+        key = (base or klines.REST_BASE, get, str(instrument_id), count)
+        if key not in self.older:
+            self.older[key] = [(update.ts_event // klines.NS_PER_MS, str(update.rate)) for update in klines.settlements(
+                instrument_id, end_ns, count, proxy_url, get, base)]
+        return sorted({**dict(self.older[key]), **dict(held)}.items())
 
     def intervals(self, proxy_url: str | None, get=klines.get_json, base: str | None = None) -> dict[str, int]:
         """Every listed contract's funding interval (engine.klines.funding_intervals), read again only in a later
@@ -138,9 +150,9 @@ def settlements(instrument_id, at: int, count: int, proxy_url: str | None, get=k
     end_ms = (at + MINUTE_NS) // klines.NS_PER_MS
     held = TABLE.settled(klines.symbol(instrument_id), (at - wanted * FUNDING_SPAN_NS - HOUR_NS) // klines.NS_PER_MS,
                          end_ms, proxy_url, get, base)
-    # Fewer in the window than asked: Binance may hold older ones (a contract suspended a while), read as before.
-    seen = ([warmup.funding_update(instrument_id, stamp * klines.NS_PER_MS, rate) for stamp, rate in held[-wanted:]]
-            if len(held) >= wanted else klines.settlements(instrument_id, at + MINUTE_NS, wanted, proxy_url, get, base))
+    if len(held) < wanted:
+        held = TABLE.completed(instrument_id, held, at + MINUTE_NS, wanted, proxy_url, get, base)
+    seen = [warmup.funding_update(instrument_id, stamp * klines.NS_PER_MS, rate) for stamp, rate in held[-wanted:]]
     known = [update for update in seen if update.ts_event <= at]
     if known and not ended:
         interval = TABLE.intervals(proxy_url, get, base).get(klines.symbol(instrument_id), 8 * HOUR_NS)
@@ -336,7 +348,7 @@ def preread(instrument_ids, declared, funding: int, now_ns: int, proxy_url: str 
     concurrent.futures.wait(jobs)
     if instrument_ids and funding:
         rows = TABLE.held.get((origin, get), {}).get("rows", {})
-        TABLE.owed = 1 + sum(len(rows.get(klines.symbol(one), ())) <= funding for one in instrument_ids)
+        TABLE.owed = 1 + sum(len(rows.get(klines.symbol(one), ())) <= funding for one in instrument_ids if rows)
     failed = own + [job.exception() for job in jobs if job.exception() is not None]
     return {"cut_ns": cut, "reads": len(jobs) + reads, "failed": len(failed), "seconds": round(time.monotonic() - began, 3),
             "errors": sorted({f"{type(error).__name__}: {error}"[:120] for error in failed})[:3]}

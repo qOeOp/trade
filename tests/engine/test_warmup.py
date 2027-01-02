@@ -278,13 +278,14 @@ class FundingTests(unittest.TestCase):
         self.assertEqual(len(asked), 2)
 
     def test_a_settlement_published_late_is_read_again_for_a_t_a_minute_after_its_hour(self):
-        hour, base, clock = 3_600_000, 1_759_276_800_000, [0]
+        hour, base, clock, asked = 3_600_000, 1_759_276_800_000, [0], []
         times = [base + index * 8 * hour for index in range(5)]
         at = times[4] * NS + 60 * 10**9
 
         def get(url, proxy_url):
             if url.endswith("/fapi/v1/fundingInfo"):
                 return [{"symbol": "AAAUSDT", "fundingIntervalHours": 8}]
+            asked.append("symbol=" in url)
             shown = times if clock[0] >= at + 25 * 10**9 else times[:4]  # 85 s after the hour
             return [{"symbol": "AAAUSDT", "fundingTime": stamp, "fundingRate": "0.0001"} for stamp in funding_page(url, shown)]
         self.addCleanup(history.clear)
@@ -295,6 +296,14 @@ class FundingTests(unittest.TestCase):
             clock[0] = at + 26 * 10**9
             self.assertEqual([update.ts_event for update in warmup_read.settlements(IID, at, 3, None, get)[0]],
                              [stamp * NS for stamp in times[2:]])
+            # With fewer in the table's window than asked, the contract's own history is read once for all the retries.
+            history.clear(), asked.clear()
+            for second in (15, 17, 19, 26):
+                clock[0] = at + second * 10**9
+                with contextlib.suppress(warmup_read.FundingPending):
+                    found = warmup_read.settlements(IID, at, 5, None, get)[0]
+            self.assertEqual([update.ts_event for update in found], [stamp * NS for stamp in times])
+            self.assertEqual(asked.count(True), 1)
 
     def test_a_start_at_a_settlement_hour_waits_until_binance_publishes_it(self):
         hour = 3_600_000
