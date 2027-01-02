@@ -53,10 +53,14 @@ class FundingTable:
 
     def clear(self) -> None:
         with self.lock:
-            self.held.clear()
-            self.known.clear()
-            self.older.clear()
-            self.owed = 1
+            self.drop()
+
+    def drop(self) -> None:
+        """clear, under the lock its caller holds."""
+        self.held.clear()
+        self.known.clear()
+        self.older.clear()
+        self.owed = 1
 
     def settled(self, symbol: str, start_ms: int, end_ms: int, proxy_url: str | None, get=klines.get_json,
                 base: str | None = None) -> list[tuple[int, str]]:
@@ -102,7 +106,7 @@ class FundingTable:
                   get=klines.get_json, base: str | None = None) -> list[tuple[int, str]]:
         """`held` with the older settlements Binance holds of a contract suspended a while, read once: a T that waits for a
         settlement asks for them every two seconds (#7029)."""
-        key = (base or klines.REST_BASE, get, str(instrument_id), count)
+        key = (base or klines.REST_BASE, get, str(instrument_id), end_ns, count)
         if key not in self.older:
             self.older[key] = [(update.ts_event // klines.NS_PER_MS, str(update.rate)) for update in klines.settlements(
                 instrument_id, end_ns, count, proxy_url, get, base)]
@@ -347,8 +351,8 @@ def preread(instrument_ids, declared, funding: int, now_ns: int, proxy_url: str 
             jobs.append(POOL.submit(TABLE.settled, "", start_ms, cut // klines.NS_PER_MS, proxy_url, get, base))
     concurrent.futures.wait(jobs)
     if instrument_ids and funding:
-        rows = TABLE.held.get((origin, get), {}).get("rows", {})
-        TABLE.owed = 1 + sum(len(rows.get(klines.symbol(one), ())) <= funding for one in instrument_ids if rows)
+        entry = TABLE.held.get((origin, get))  # none: T reads all contracts at once again
+        TABLE.owed = 1 if entry is None else 1 + sum(len(entry["rows"].get(klines.symbol(one), ())) <= funding for one in instrument_ids)
     failed = own + [job.exception() for job in jobs if job.exception() is not None]
     return {"cut_ns": cut, "reads": len(jobs) + reads, "failed": len(failed), "seconds": round(time.monotonic() - began, 3),
             "errors": sorted({f"{type(error).__name__}: {error}"[:120] for error in failed})[:3]}
@@ -391,8 +395,7 @@ def forget(setups: int | None) -> None:
         EARLY.clear()
     with TABLE.lock, warmup_venue.SETUPS_LOCK:  # a failed read may hold the table; a setup never waits for that
         if setups is None or setups == warmup_venue.SETUPS[0]:
-            TABLE.held.clear()
-            TABLE.known.clear()
+            TABLE.drop()
 
 
 warmup_venue.FORGET.append(forget)

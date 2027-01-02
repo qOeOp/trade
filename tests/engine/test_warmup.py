@@ -264,6 +264,10 @@ class FundingTests(unittest.TestCase):
         self.addCleanup(history.clear)
         now = (base + 798 * hour + 30 * 60_000) * NS
         names = ("AAAUSDT-PERP.BINANCE", "BBBUSDT-PERP.BINANCE")
+        failing.add("AAAUSDT")  # every contract's read fails: T reads each
+        warmup_read.preread(names, (), 90, now, None, get)
+        self.assertEqual(warmup_read.TABLE.owed, 3)
+        history.clear(), failing.remove("AAAUSDT"), asked.clear()
         summary = warmup_read.preread(names, (), 90, now, None, get)
         self.assertEqual((summary["reads"], summary["failed"], warmup_read.TABLE.owed), (3, 1, 2))  # fundingInfo and B at T
         self.assertEqual(sorted(asked), [("AAAUSDT", 200), ("BBBUSDT", 200)])
@@ -304,6 +308,8 @@ class FundingTests(unittest.TestCase):
                     found = warmup_read.settlements(IID, at, 5, None, get)[0]
             self.assertEqual([update.ts_event for update in found], [stamp * NS for stamp in times])
             self.assertEqual(asked.count(True), 1)
+            history.clear()
+            self.assertEqual((warmup_read.TABLE.older, warmup_read.TABLE.owed), ({}, 1))
 
     def test_a_start_at_a_settlement_hour_waits_until_binance_publishes_it(self):
         hour = 3_600_000
