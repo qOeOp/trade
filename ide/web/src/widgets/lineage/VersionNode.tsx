@@ -69,7 +69,7 @@ export const FoldNode = memo(function FoldNode({ data }: NodeProps<Node<FoldData
       }>
         <TextButton size="inline" active={data.expanded}
                     onClick={(e) => { e.stopPropagation(); toggleBranch(data.id); }}
-                    className="border border-dashed border-line-strong bg-well/90 px-2 !text-small !text-fg-muted hover:border-fg-faint hover:!text-fg">
+                    className="border border-dashed border-line-strong bg-island-alt px-2 !text-small !text-fg-muted hover:border-fg-faint hover:!text-fg">
           <span className="text-fg">{data.expanded ? "▾" : "▸"}</span>
           <span className="font-medium text-fg">{data.expanded ? `Fold ${data.nodes.length} unrecommended` : `${data.nodes.length} unrecommended folded`}</span>
           <span className="font-mono text-fg-faint">· {data.rangeLabel}</span>

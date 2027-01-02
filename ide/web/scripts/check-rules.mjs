@@ -80,6 +80,8 @@ const STRETCHED = /(?<![\w-])(?:[\w-]+:)*(min-h|h|size)-/;
 for (const f of code) {
   const text = uncommented(f.text);
   for (const m of text.matchAll(SPACE)) if (!STEPS.has(m[3]) && !freeSpace(m[3])) fail(f, `spacing ${m[0].trim()} off the design steps`, lineOf(text, m.index));
+  // tokens.css drops Tailwind's own colours, so a class of a name it does not declare paints nothing (#7074).
+  for (const m of text.matchAll(/(?<![\w-])bg-([a-z][\w-]*)/g)) if (m[1] !== "current" && !TOKENS.includes(`--color-${m[1]}:`)) fail(f, `bg-${m[1]} names no colour of theme/tokens.css`, lineOf(text, m.index));
   text.split("\n").forEach((l, i) => {
     if (SIZED_BY_VIEWPORT.test(l)) fail(f, "a viewport breakpoint sizing a control, text or spacing (use :root[data-phone] tokens)", i + 1);
     if (/\[&_(button|input|select)\]:(min-h|h|size)-/.test(l)) fail(f, "a descendant selector stretching controls", i + 1);
