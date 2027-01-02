@@ -1,14 +1,14 @@
 """Paper's TERMS_CHANGED: the contract's terms (engine.contract_terms.TERMS_COMPARED) against the market's at the run's market
 day, on the instrument the loader gave at start and on Binance's terms read for each entry, as Live admits each entry
-(engine.live_venue.require_admission): in between, rc7 reads the terms only each hour. The same read admits an entry only on an active
+(engine.live_venue.require_admission): this read does not wait for rc7's own reload (engine.paper.build_node). The same read admits an entry only on an active
 USDT-margined perpetual (engine.contract_terms.venue_inactive): on another the entry is not sent and the run goes on (PAPER_INSTRUMENT), as Live denies an entry on a contract that is not TRADING and goes on (Live's
 LIVE_INSTRUMENT for another type or margin asset ends its run); Binance keeps sending bars of a SETTLING contract. A read that
 shows the contract's delisting scheduled sends none either (PAPER_NOT_A_MEMBER), before the runner's own read ends its
 membership (engine.delisting.listed) or a resumed run has made one. A read that fails (a Binance ban, a lost connection)
 says nothing of the terms: its entries alone are not sent (PAPER_TERMS_UNREAD) and the run goes on, as Live goes on when
 an entry's account read fails (#6748). A finer tick, or a smaller minimum notional, costs the contract's entries alone too, each
-TERMS_CHANGED, and the run goes on (engine.contract_terms.still_sendable, as in Live; #6933); a resume loads the finer tick, and the
-contract trades on it; one that loads a smaller minimum ends the run.
+TERMS_CHANGED, and the run goes on (engine.contract_terms.still_sendable, as in Live; #6933), its stops and closes on the finer tick once
+rc7 has reloaded it; after a resume its entries trade on it too; a resume that loads a smaller minimum ends the run.
 
 As Live's account observation, an entry's read runs off the node's thread: the entry waits in QUEUE, unsent, while
 bars, timers and reduce-only orders go on, and the recorder's tick (`release`) sends it, or refuses it, once its read is

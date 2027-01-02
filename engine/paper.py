@@ -199,7 +199,8 @@ def build_node(planned: list[PaperInputs], loaded: LoadedStrategy, proxy_url: st
     account = ACCOUNT_CONTRACT
     usdt = Currency.from_str(account["base_currency"])
     builder = node_base("paper", account["trader_id"], Environment.SANDBOX, catalog,
-                        [item.instrument_id for item in planned], proxy_url, external=[settlement.CLIENT], status_poll_secs=0)
+                        [item.instrument_id for item in planned], proxy_url, external=[settlement.CLIENT], status_poll_secs=0,
+                        refresh_secs=delisting.POLL_SECONDS)  # the Sandbox fills nothing at a price off the tick it loaded: no stop or close after a finer one
     # The recorder stops with the node (Recorder.on_stop_timer): over rc7's 10 seconds after a stop the Sandbox would
     # fill orders that no journal line and no source hears of (#6582).
     builder.with_delay_post_stop_secs(0)

@@ -18,7 +18,7 @@ class PaperTermsTests(unittest.TestCase):
                 run.wait(lambda: len(run.lines("entry_not_sent")) == number, f"refused entry {number}", 100)
                 last = run.lines("entry_not_sent")[-1]
                 self.assertEqual((last["code"], last["instrument_id"]), ("TERMS_CHANGED", IID))
-                self.assertIn("price_increment: market 0.10, exchange 0.01", last["reason"])
+                self.assertIn("price_increment: loaded 0.10, exchange 0.01", last["reason"])
 
             def fills(iid: str) -> list[str]:
                 return [line["last_px"] for line in run.lines("order", type="OrderFilled", instrument_id=iid)]
@@ -33,6 +33,11 @@ class PaperTermsTests(unittest.TestCase):
             run.venue.bar(OTHER, TERMS["price"], volume=2)
             refused(1)
             run.wait(lambda: len(fills(OTHER_IID)) == 2, "the other contract's entry", 30)
+            with run.venue.lock:
+                run.venue.terms[OTHER].update(tick="0.01")
+            run.venue.bar(OTHER, "75600.37", volume=3)  # a close at a price of the new tick, with no start between
+            run.wait(lambda: closed(OTHER_IID) and fills(OTHER_IID)[-1] == "75600.37", "the other contract's close", 100)
+            entered = len(fills(OTHER_IID))
 
             run.wait(lambda: 5 < time.time() % 60 < 35, "a minute's middle", 60)
             run.pause()
@@ -43,7 +48,7 @@ class PaperTermsTests(unittest.TestCase):
             run.venue.bar(HELD, Decimal(TERMS["price"]) * Decimal("0.97"), volume=1)  # through the stop and the resting entry
             run.venue.bar(OTHER, TERMS["price"], volume=2)
             run.wait(lambda: closed(IID) and len(fills(IID)) >= 4, "the first stop's and the resting entry's fills", 100)
-            run.wait(lambda: len(fills(OTHER_IID)) == 3, "the other contract's entry after the resume", 30)
+            run.wait(lambda: len(fills(OTHER_IID)) > entered, "the other contract's entry after the resume", 30)
             run.wait(lambda: 5 < time.time() % 60 < 35, "a minute's middle", 60)
             run.pause()
             self.assertEqual((run.lines("refusal"), len(run.lines("entry_not_sent"))), ([], 1))
