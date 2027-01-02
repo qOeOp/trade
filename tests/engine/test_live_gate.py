@@ -1691,8 +1691,8 @@ class GateTests(unittest.TestCase):
         def exit_order(status=OrderStatus.ACCEPTED, reduce_only=True):
             return SimpleNamespace(**dict(vars(order("1", status)), is_reduce_only=reduce_only))
 
-        def renewed(orders, minute=10, second=30):
-            observer = mock.Mock(cache=Cache(["position"], orders))
+        def renewed(orders, minute=10, second=20, positions=("position",)):
+            observer = mock.Mock(cache=Cache(positions, orders))
             with mock.patch.object(live_connection.time, "gmtime", return_value=SimpleNamespace(tm_min=minute, tm_sec=second)):
                 live_connection.renew(self.session, observer, old)
             return [call.args[1] for call in observer.reconnect_socket.call_args_list]
@@ -1700,9 +1700,10 @@ class GateTests(unittest.TestCase):
         for status in (OrderStatus.SUBMITTED, OrderStatus.PENDING_CANCEL, OrderStatus.PENDING_UPDATE, OrderStatus.INITIALIZED):
             self.assertEqual(renewed([exit_order(status)]), [], status)
         self.assertEqual(renewed([exit_order(), exit_order(reduce_only=False)]), [])  # an entry rests
-        for minute, second in ((9, 30), (50, 30), (59, 30), (0, 30), (10, 19), (10, 41)):
+        self.assertEqual(renewed([exit_order()], positions=()), [])  # flat with an exit left: as before
+        for minute, second in ((9, 20), (50, 20), (59, 20), (0, 20), (10, 19), (10, 26)):
             self.assertEqual(renewed([exit_order()], minute, second), [], (minute, second))
-        self.session.early_cancels.add("1")  # a stop whose cancel is kept (#6915)
+        self.session.connection.suspect = True  # a comparison just disagreed
         self.assertEqual(renewed([exit_order()]), [])
-        self.session.early_cancels.clear()
-        self.assertEqual([renewed([exit_order()]), renewed([exit_order()], 49), renewed([exit_order()])], [[market], [market + "-1"], []])
+        self.session.connection.suspect = False
+        self.assertEqual([renewed([exit_order()]), renewed([exit_order()], 49, 25), renewed([exit_order()])], [[market], [market + "-1"], []])

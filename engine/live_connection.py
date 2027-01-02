@@ -60,7 +60,8 @@ RECOVERABLE = frozenset({"disconnected", "unverified", LATE})
 # Reasons a check cannot clear for which an entry is denied natively and the run goes on (the user, 2026-11-13): a
 # missing bar, and the contract not TRADING at Binance, which reopens once it trades again and a check passes.
 DENIABLE = frozenset({"bars_missing", "contract_status"})
-RENEW_HOLDING_MINUTES = range(10, 50)  # minutes of the hour a held run renews in: entries stay closed for about 80 s after it
+# When a held run renews: entries stay closed for about 80 s after it, and a slow reconnect has until the minute's close.
+RENEW_HOLDING_MINUTES, RENEW_HOLDING_SECONDS = range(10, 50), range(20, 26)
 MARKET_ENDPOINT = "binance-futures-market-streams"  # Nautilus's name of the klines' and marks' connections, "-1" and on after the first
 RESTING = frozenset({OrderStatus.ACCEPTED, OrderStatus.TRIGGERED, OrderStatus.PARTIALLY_FILLED})
 CONTRACT_SECONDS = 60  # while the contract is not TRADING, its status is read this often
@@ -762,19 +763,19 @@ def orphans(session, cache, read_ns: int) -> None:
 def renew(session, observer, now: float) -> None:
     """Renew a connection natively before Binance cuts it at 24 h, at a second nobody chooses: cut at a minute's close, one
     loses klines, and the run takes no entry until it is flat. While the run holds, that is done to its market data alone, with no
-    entry open or on its way and no exit in flight; its exits stay at Binance, and the user stream hears them. Entries are
-    closed until the checks after it agree, and the next connection waits for that."""
+    entry open or on its way, no exit in flight, no comparison that just disagreed. Its exits stay at
+    Binance, and the user stream hears them. Entries are closed until the checks after it agree, and the next connection waits for that."""
     state = session.connection
     old = [key for key, since in state.connected.items() if now - since >= RENEW_AFTER_SECONDS]
     moment = time.gmtime()
     if not old or session.pending_entries or moment.tm_sec not in RENEW_SECONDS:
         return
     cache = observer.cache
-    orders = pending_orders(cache)
-    if cache.positions_open() or orders:
+    positions, orders = cache.positions_open(), pending_orders(cache)
+    if positions or orders:
         old = [key for key in old if key.split(" ", 1)[1].startswith(MARKET_ENDPOINT)]
-        if not old or moment.tm_min not in RENEW_HOLDING_MINUTES or session.early_cancels \
-                or not all(order.is_reduce_only and order.status in RESTING for order in orders):
+        if not positions or not old or moment.tm_min not in RENEW_HOLDING_MINUTES or moment.tm_sec not in RENEW_HOLDING_SECONDS \
+                or state.suspect or not all(order.is_reduce_only and order.status in RESTING for order in orders):
             return
     client, endpoint = old[0].split(" ", 1)
     state.connected[old[0]] = now  # one attempt per day; the socket events that follow drive the check

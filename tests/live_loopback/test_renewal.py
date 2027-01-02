@@ -22,7 +22,7 @@ class RenewalTests(unittest.TestCase):
         self.assertIn(stop, run.venue.open_algos())
         [renewed] = run.named("connection_renewed")
         self.assertEqual(renewed["socket"], "BINANCE binance-futures-market-streams")
-        self.assertIn(renewed["observed_ns"] // 10**9 % 60, range(20, 42))
+        self.assertIn(renewed["observed_ns"] // 10**9 % 60, range(20, 27))
         self.assertEqual([row["reason"] for row in run.named("entries_closed")], ["disconnected"])
         closes = Counter(int(line.split()[2]) for line in run.log().splitlines() if line.startswith("probe bar "))
         self.assertEqual(closes, dict.fromkeys(range(min(closes), max(closes) + 1, 60 * 10**9), 2))  # both contracts', every minute
