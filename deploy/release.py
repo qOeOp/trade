@@ -24,7 +24,7 @@ from .release_host import IMAGE_REF, SERVICE_REF, RUNTIME_REF, WEB, Config, read
 from .web_host import WebHost
 from .refusals import DockerFailure, HostCondition, ReaderFailure, ReleaseRefusal
 from .notices import Notices
-from .names import EARLIER, PROJECT, in_place
+from .names import BEFORE_0_10, PROJECT, before_0_10
 from .services import Follow, drift, settled
 from .source import GitSource, SourceUnreachable
 
@@ -465,8 +465,8 @@ class Release:
                                      "pending journal waits for a control")
             print("No admitted version to hand release control to", flush=True)
             return False
-        if in_place(self.host.docker) == EARLIER:  # whose ledger this control would not find by its names
-            raise ReleaseRefusal(f"this host's services are compose project {EARLIER}'s, and this version's are "
+        if before_0_10(self.host.docker):  # whose ledger this control would not find by its names
+            raise ReleaseRefusal(f"this host's services are compose project {BEFORE_0_10}'s, and this version's are "
                                  f"{PROJECT}'s: the operator reinstalls the host (deploy/remote/README.md, A host "
                                  "installed before 0.10); nothing was changed",
                                  "the host was installed before 0.10; the operator reinstalls it")

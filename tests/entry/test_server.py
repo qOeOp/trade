@@ -1050,6 +1050,7 @@ class SetupStartTests(unittest.TestCase):
             "ReadonlyRootfs": True, "Tmpfs": {"/tmp": ""}, "Binds": ["/var/run/docker.sock.raw:/var/run/docker.sock"],
             "Mounts": [{"Type": "bind", "Source": "/Users/u/trade", "Target": "/Users/u/trade"}]})
         self.assertEqual(body["Labels"], {docker_api.KIND: "upgrade"})
+        self.assertIn("TRADE_ENTRY_FOLLOWS=1", body["Env"], "else 0.10 refuses to move a 0.9 deployment (PLUGIN_UPDATE)")
 
     def test_prepare_s_start_takes_the_home_it_is_given_and_stays_to_be_read(self):
         seen, _ = self.start(home=(Path("/Users/o/data"), "502:20"), action="check")

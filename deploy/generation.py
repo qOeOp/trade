@@ -319,15 +319,14 @@ def archiver(data: Path, name: str, service: str, source: str | None, skip: str 
             str(data), name, *((MOUNTED, *((skip,) if skip else ())) if source else ())]
 
 
-def archive_data(docker, data: Path, name: str, service: str, skip: str | None = None, source: str = VOLUME,
-                 **options) -> str:
-    """Archive the ledger service's data under `data` into archive `name` (archiver, with the files of volume
-    `source` when it exists), then remove it, which the archive's tgz holds; what the archive printed (MARKET when it took the market
+def archive_data(docker, data: Path, name: str, service: str, skip: str | None = None, **options) -> str:
+    """Archive the ledger service's data under `data` into archive `name` (archiver, with the files of VOLUME
+    when it exists), then remove it, which the archive's tgz holds; what the archive printed (MARKET when it took the market
     directory). `docker(*args, **options)` returns what the command printed."""
-    exists = source in docker("volume", "ls", "--format", "{{.Name}}").split()
-    printed = docker(*archiver(data, name, service, source if exists else None, skip), **options)
+    exists = VOLUME in docker("volume", "ls", "--format", "{{.Name}}").split()
+    printed = docker(*archiver(data, name, service, VOLUME if exists else None, skip), **options)
     if exists:
-        docker("volume", "rm", source)
+        docker("volume", "rm", VOLUME)
     return printed
 
 

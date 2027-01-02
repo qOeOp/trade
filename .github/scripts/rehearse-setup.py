@@ -602,10 +602,6 @@ def cutover() -> None:
     check(f"research is ready on {NEW} ({time.monotonic() - started:.0f} s)", status.get("research") == "ready", status)
     states = services(states=True)
     check("every service runs", set(states.values()) == {"running"}, states)
-    left = [docker(*kind, "--format", "{{.Name}}" if kind[0] != "ps" else "{{.Names}}").split()
-            for kind in (("ps", "-a"), ("volume", "ls"), ("network", "ls"))]
-    earlier = [name for names in left for name in names if name.startswith("trade-ide")]
-    check("nothing of the name before 0.10 is left", not earlier, earlier)
     check("the Paper run has no container", not docker("ps", "-aq", "--filter", "label=trade.paper.role"))
     archived = subprocess.run(["sudo", "find", str(DATA / "archive"), "-mindepth", "1", "-maxdepth", "2", "-printf", "%P\n"],
                               check=True, capture_output=True, text=True).stdout.split()  # it is root's alone

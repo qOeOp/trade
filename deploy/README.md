@@ -380,15 +380,11 @@ its head, and only then makes the new ledger, pushes its line tag and force-push
 line's, checking that `main` now holds its head. The owner starting the release workflow for the version is the
 authority for that rewrite. When another workstation already put the line's ledger on `main`, it fetches that instead.
 The update puts `market.json` back into `ledgers`, removes every older archive it made, and goes on as above.
-A deployment from before 0.10 is compose project `trade-ide`, whose names were other ones (`trade-ide-ledger-1`,
-`trade-ide_trade-dolt-data`; today's are in [`names.py`](names.py)). Only this move takes it to `atelier`, and only a
-plugin of 0.10 or later starts it (`PLUGIN_UPDATE`): an earlier one would not find the services after it. Once the new
-ledger is healthy it removes the old project's containers, networks and volumes by their fixed names, the old
-ledger's volume having gone when it was archived. A volume or network another container still uses, a
-[Demo](../live/README.md) say, stays and is named in the setup container's log (`docker logs trade-setup`); the Demo reaches the new ledger once you run
-`python3 -m deploy.live_demo up` again from a 0.10 checkout. What stayed goes with the next new line's move, once
-nothing uses it, or by `docker network rm` and `docker volume rm` with the names given. A version that starts no new data generation there is refused, since it would start
-an empty ledger beside the one in use.
+A deployment of before 0.10 is compose project `trade-ide`, and only 0.10 moves it to `atelier`. A later version refuses it
+(`EARLIER_NAMES`) and leaves it as it is, also where its move to 0.10 did not end: move it to the newest 0.10 first. What
+that move found in use by another container, a [Demo](../live/README.md) say, stayed: once nothing uses it, `docker network
+rm` and `docker volume rm` the names that begin with `trade-ide_` (never `trade-ide_trade-dolt-data`, the ledger of a
+deployment that has not moved).
 A ledger kept on this computer (`TRADE_RESEARCH_ORIGIN=local`, First start) has no repository: the update publishes
 and reads nothing, the new ledger is made here, and every older archive stays, since it is the only copy of that
 line's ledger; only its market data (`market`, `market-retired`) goes. That holds for good: once a local ledger has
