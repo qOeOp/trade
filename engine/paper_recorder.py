@@ -61,6 +61,7 @@ def watch(args, started_ns: int) -> None:
 
 
 RECORDER_FAILED = "PAPER_RECORDER_FAILED"
+STRATEGY_FAILED = "PAPER_STRATEGY_FAILED"  # an exception in the source, which stops a Live run too (the owner, 2027-01-02)
 
 
 def guarded(callback):
@@ -328,6 +329,9 @@ class Recorder(DataActor):
             paper_journal.journal("refusal", code=code, subscriptions=subscriptions)
             paper_journal.request_stop(code)
             return  # the next tick runs the stop sequence
+        if strategy_runtime.FAILURES and not paper_journal.STOP.is_set():
+            paper_journal.request_stop(STRATEGY_FAILED)
+            return  # as above; no entry that waits for its terms is sent any more
         if paper_terms.QUEUE:  # a callback of the run: it sends orders (Session.callback), unless refused (Session.submitted)
             with session.callback():
                 paper_terms.release(paper_journal.journal, paper_journal.request_stop,

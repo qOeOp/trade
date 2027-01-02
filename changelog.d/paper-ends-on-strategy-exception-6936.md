@@ -1,0 +1,1 @@
+- Changed — Paper: a run whose strategy raises an exception ends within about two seconds (`PAPER_STRATEGY_FAILED`), as in Live. Before, it traded on until it was stopped. No further entry is sent, working orders are canceled and positions stay open, as at any stop; the run cannot be resumed (#6936).
