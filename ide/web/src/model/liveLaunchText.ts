@@ -1,7 +1,7 @@
 // The launch page's plain words for why Live takes no run, or refused a step: what happened and who can change it,
 // a refusal code only where nothing else is known.
 import { REFUSAL_WORDS } from "../lib/liveRefusals";
-import type { LiveEnvironment, LiveTradingView } from "./liveTrading";
+import type { LaunchRow, LiveEnvironment, LiveTradingView } from "./liveTrading";
 
 /** A fraction as the launch rows say it: one decimal of a percent. */
 export const percent = (value: number) => `${(value * 100).toFixed(1)}%`;
@@ -31,6 +31,15 @@ export function unavailableReason(view: LiveTradingView): string | null {
     EXEC_REMOTE_HOST_KEY: "This machine's host key is not the one registered. Check the machine before you register it again.",
   }[code] ?? "Live takes no new runs right now. You can check its service on the server.";
 }
+
+// What `unavailableReason` says of Live being read, and of a service or machine that does not answer; the rest waits for someone.
+const READ = new Set(["LIVE_READING", "EXEC_MACHINE_READING"]);
+const SILENT = new Set(["LIVE_UNAVAILABLE", "LIVE_RESPONSE_UNKNOWN", "EXEC_PAGE_UNAVAILABLE", "EXEC_RESPONSE_UNKNOWN", "EXEC_REMOTE_UNAVAILABLE"]);
+/** Whether what holds every row back is a read under way or no answer; neither when the user or the host must act. */
+export const heldBy = (view: LiveTradingView): LaunchRow["asked"] => {
+  const code = view.reason ?? (view.availability === "unavailable" ? "LIVE_UNAVAILABLE" : "");
+  return READ.has(code) ? "reading" : SILENT.has(code) ? "silent" : undefined;
+};
 
 /** A refused launch step's code in plain words, with who can change it; `message`: what the server said with it. */
 export function refusalText(code: string | undefined, message?: string): string {

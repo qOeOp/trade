@@ -10,7 +10,9 @@ const { react, render } = hooks();
 const box = (v) => { let x = v; return { get: () => x, set: (y) => { x = y; }, subscribe: () => () => {} }; };
 const theme = box("system");
 const shellState = { open: { left: null, right: null, bottom: null }, size: {}, page: "lineage" };
-const empty = () => null, CommandPalette = () => null, view = { widgets: [] };
+let launching = false;
+const shown = { stage: null };
+const Stripe = () => null, empty = () => null, CommandPalette = () => null, view = { widgets: [] };
 const { Shell } = await loader({ stubs: {
   react,
   "react-resizable-panels": { Group: empty, Panel: empty, Separator: empty, usePanelRef: () => ({ current: null }) },
@@ -26,12 +28,13 @@ const { Shell } = await loader({ stubs: {
   "state/linking": { requestFocus() {} },
   "state/editors": { showLineage() {} },
   "lib/plane": { executionPlane: () => false },
+  "state/shown": { useShown: () => shown }, "state/liveRun": { useLaunching: () => launching },
   "state/liveWorkspace": { openLiveCredentials() {}, openLiveLaunch() {} },
   "shell/CommandPalette": { CommandPalette },
   "shell/Dimming": { Dimming: empty }, "shell/Editor": { Editor: empty }, "shell/RunDriver": { RunDriver: empty },
-  "shell/MainToolbar": { MainToolbar: empty }, "shell/StatusBar": { StatusBar: empty }, "shell/Stripe": { Stripe: empty },
+  "shell/MainToolbar": { MainToolbar: empty }, "shell/StatusBar": { StatusBar: empty }, "shell/Stripe": { Stripe },
   "shell/ToolWindowIsland": { ToolWindowIsland: empty },
-  "shell/toolWindows": { toolWindows: () => [] },
+  "shell/toolWindows": { toolWindows: () => [{ id: "trades", side: "bottom", renderer: { title: "Trades" } }] },
 } }).namespace("shell/Shell.tsx");
 
 const themeLabel = () => find(render(Shell, {}), CommandPalette).props.actions.find((a) => a.id === "theme").label;
@@ -40,4 +43,14 @@ test("the palette's theme command names the choice made after the commands were 
   assert.equal(themeLabel(), "Switch theme (now: System)");
   theme.set("light");
   assert.equal(themeLabel(), "Switch theme (now: Light)");
+});
+
+test("Live's launch page takes the height of Trades, which has no run to list, and its toggles go with it (#7132)", () => {
+  const offered = () => { const tree = render(Shell, {}); return [find(tree, Stripe).props.windows.map((w) => w.id), find(tree, CommandPalette).props.actions.some((a) => a.id === "side:bottom")]; };
+  shellState.page = "runs"; launching = true; shown.stage = "live";
+  assert.deepEqual(offered(), [[], false]);
+  shown.stage = "backtest";
+  assert.deepEqual(offered(), [["trades"], true]);
+  shown.stage = "live"; launching = false;
+  assert.deepEqual(offered(), [["trades"], true], "a run shown: its trades are listed again");
 });

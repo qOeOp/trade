@@ -29,10 +29,15 @@ export function useLiveRunView(): LiveRunView {
   return { run, view, actions };
 }
 
+/** Whether the Live stage would be the launch page: no run to show, or a draft of this version over it. It is drawn even where
+ *  Live cannot take a run, greyed, saying why. */
+export const useLaunching = (): boolean => {
+  const { version, liveRun } = useShown(), draft = useLiveDraft();
+  return !liveRun || draft?.version === version;
+};
+
 export function useLiveCanvas(): LiveCanvasView {
-  const { version, trial } = useShown(), { run, view, actions } = useLiveRunView(), draft = useLiveDraft();
-  // The launch page is drawn even where Live cannot take a run, greyed, saying why.
-  const first = !run || draft?.version === version;
+  const { version, trial } = useShown(), { run, view, actions } = useLiveRunView(), first = useLaunching();
   const paper = usePaperRuns()?.runs ?? [], choice = choiceOf(useAtom(choices), version);
   useEffect(() => { if (run && actions.inspect) void actions.inspect(run.id); }, [run?.id, actions.inspect]);
   const paperAvailable = paper.some((item) => version ? item.candidate === version : runKey(item) === choice.run);
@@ -55,12 +60,13 @@ const REF = /^([A-Za-z0-9][A-Za-z0-9_.-]{0,99})@([1-9][0-9]{0,8})$/;
 const candidatePath = (candidate: string) => { const [, id, revision] = REF.exec(candidate)!; return `/candidates/${encodeURIComponent(id!)}/${revision}`; };
 const CHECKING_MS = 3000, UNKNOWN_MS = 30_000, UNRECONCILED_MS = 60_000;
 
-/** What `ask` answered for `key`, asked when `key` is set and again when `next` says from the answer; undefined until
- *  it answered for this key, so an answer for an earlier key is never given for a later one. */
-function usePolledByKey<T>(key: string | null, ask: () => Promise<T>, next: (value: T) => number | null): T | undefined {
-  const [found, setFound] = useState<{ key: string; value: T } | null>(null);
-  useEffect(() => { if (key) return polled(ask, next, (value) => setFound({ key, value })).stop; }, [key]);
-  return key && found?.key === key ? found.value : undefined;
+/** What `ask` answered for `key`, asked when `key` is set and again when `next` says from the answer, and whether it is
+ *  being asked now; undefined until it answered for this key, so an answer for an earlier key is never given for a later
+ *  one, unless both ask about the same thing (`of`), whose last answer stands meanwhile. */
+function usePolledByKey<T>(key: string | null, ask: () => Promise<T>, next: (value: T) => number | null, of = key): { found: T | undefined; asking: boolean } {
+  const [last, setLast] = useState<{ of: string | null; value: T } | null>(null), [asking, setAsking] = useState(false);
+  useEffect(() => { if (key) return polled(() => { setAsking(true); return ask(); }, next, (value) => { setLast({ of, value }); setAsking(false); }).stop; }, [key]);
+  return { found: key && last?.of === of ? last.value : undefined, asking: key !== null && asking };
 }
 
 /** The launch page's candidate, the version selected in the research graph, as the Live control reads it at the
@@ -68,22 +74,22 @@ function usePolledByKey<T>(key: string | null, ask: () => Promise<T>, next: (val
  *  but not on an IDE served without Live (`LIVE_NOT_CONFIGURED`, which does not change until a reload). */
 export function useLiveSource(version: string | null): LiveSource | null {
   const candidate = version && REF.test(version) ? version : null;
-  const found = usePolledByKey(candidate, () => researchApi<LiveCandidateDto>(candidatePath(candidate!)).catch((error): "absent" | "unknown" | "no-live" =>
+  const { found, asking } = usePolledByKey(candidate, () => researchApi<LiveCandidateDto>(candidatePath(candidate!)).catch((error): "absent" | "unknown" | "no-live" =>
     !(error instanceof LiveApiError) ? "unknown" : error.code === "LIVE_SOURCE_MISSING" ? "absent" : error.code === "LIVE_NOT_CONFIGURED" ? "no-live" : "unknown"),
   (read) => read === "unknown" ? UNKNOWN_MS : null);
   if (!version) return null;
   // A version Live cannot name is no candidate it can run; one not read yet is still being read.
-  return liveSourcePresentation(version, !candidate ? "absent" : found === "no-live" ? "unknown" : found ?? "reading", null);
+  return { ...liveSourcePresentation(version, !candidate ? "absent" : found === "no-live" ? "unknown" : found ?? "reading", null), asking };
 }
 
 /** The candidate's closing history test at the research head (live/control.py history_view), asked of the Live
  *  control once per found candidate, again after a while when it did not answer. Null until a candidate is found. */
 export function useLiveHistory(source: LiveSource | null): LiveHistoryRead | null {
   const candidate = source?.read === "found" ? source.candidate : null;
-  const found = usePolledByKey(candidate, () => researchApi<LiveHistoryReadDto>(`${candidatePath(candidate!)}/history`).then((read): LiveHistoryRead => ({
+  const { found, asking } = usePolledByKey(candidate, () => researchApi<LiveHistoryReadDto>(`${candidatePath(candidate!)}/history`).then((read): LiveHistoryRead => ({
     state: read.state, line: read.line, judgedOn: read.judged_on, missing: read.missing }),
   (): LiveHistoryRead => ({ state: "unknown", line: null, judgedOn: null, missing: [] })), (read) => read.state === "unknown" ? UNKNOWN_MS : null);
-  return !candidate ? null : found ?? { state: "checking", line: null, judgedOn: null, missing: [] };
+  return !candidate ? null : found ? { ...found, asking } : { state: "checking", line: null, judgedOn: null, missing: [] };
 }
 
 /** The candidate's replay evidence on `symbols` at `leverage` at the research head, asked of the serving Live control
@@ -98,7 +104,7 @@ export function useLiveEvidence(source: LiveSource | null, symbols: readonly str
   // Only the ask of the render that set a new key is polled, so `wallet` and `refusal` belong to that key's poll.
   const path = key ? `${candidatePath(candidate!)}/evidence/${leverage}/${symbols!.join(",")}` : "";
   let wallet = replay?.wallet ?? null, refusal: string | null = null;
-  const found = usePolledByKey(key, async (): Promise<LiveEvidenceRead> => {
+  const { found, asking } = usePolledByKey(key, async (): Promise<LiveEvidenceRead> => {
     if (wallet !== null) {
       const at = wallet;
       wallet = null;  // asked once: later asks only read how it goes
@@ -106,8 +112,8 @@ export function useLiveEvidence(source: LiveSource | null, symbols: readonly str
     }
     const read = await researchApi<LiveEvidenceReadDto>(path).catch(() => null);
     return read ? liveEvidencePresentation(read, refusal) : { state: "unknown", replays: [], tolerance: "0", walletRefusal: refusal };
-  }, (read) => read.state === "checking" || read.wallet?.some((item) => item.state === "replaying") ? CHECKING_MS : read.state === "unknown" ? UNKNOWN_MS : null);
-  return found ?? (key ? { state: "checking", replays: [], tolerance: "0" } : null);
+  }, (read) => read.state === "checking" || read.wallet?.some((item) => item.state === "replaying") ? CHECKING_MS : read.state === "unknown" ? UNKNOWN_MS : null, base);
+  return found ? { ...found, asking } : (key ? { state: "checking", replays: [], tolerance: "0" } : null);
 }
 
 /** The candidate's Paper reconciliation on `symbols` (live/control.py paper_view), asked of the serving Live control:
@@ -116,9 +122,9 @@ export function useLiveEvidence(source: LiveSource | null, symbols: readonly str
 export function useLivePaper(source: LiveSource | null, symbols: readonly string[] | null): LivePaperRead | null {
   const candidate = source?.read === "found" ? source.candidate : null, hash = source?.sourceHash ?? null;
   const key = candidate && symbols ? `${candidate}/${symbols.join(",")}/${hash}` : null;
-  const found = usePolledByKey(key, () => researchApi<LivePaperReadDto>(`${candidatePath(candidate!)}/paper/${symbols!.join(",")}`).then((read): LivePaperRead =>
+  const { found, asking } = usePolledByKey(key, () => researchApi<LivePaperReadDto>(`${candidatePath(candidate!)}/paper/${symbols!.join(",")}`).then((read): LivePaperRead =>
     read.source_sha256 !== hash ? { state: "checking", paperId: null, reasons: [] } : { state: read.state, paperId: read.paper_id, reasons: read.reasons },
   (): LivePaperRead => ({ state: "unknown", paperId: null, reasons: [] })),
   (read) => read.state === "checking" ? CHECKING_MS : read.state === "unknown" ? UNKNOWN_MS : read.state === "unreconciled" || read.state === "failed" ? UNRECONCILED_MS : null);
-  return found ?? (key ? { state: "checking", paperId: null, reasons: [] } : null);
+  return found ? { ...found, asking } : (key ? { state: "checking", paperId: null, reasons: [] } : null);
 }

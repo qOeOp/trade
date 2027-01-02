@@ -26,6 +26,7 @@ const LIMITS = ["drawdown_brake", "duration_seconds"];
  *  Limits & start, most of them greyed values with the ones the user may change among them. The candidate is the
  *  version selected (the research graph, or the release host's version picker); its contracts and leverage are typed in Strategy. Check account prepares
  *  the run and reads the account read-only; Start opens only once every row passes, and asks once more in place.
+ *  The page scrolls as one, with both of those controls below it.
  *  Where Live cannot take a run the columns are still drawn, greyed, each row saying why. */
 export function LiveLaunch({ version }: { version: string | null }) {
   const { machine, view, actions } = useLivePlace(), { places } = useLiveTrading();
@@ -54,13 +55,13 @@ export function LiveLaunch({ version }: { version: string | null }) {
   const others = besides(places, machine), { unread } = others;
   const [excused, setExcused] = useState<readonly string[]>([]), trusted = excused.filter((name) => unread.includes(name));
   useEffect(() => setExcused((names) => names.filter((name) => unread.includes(name))), [unread.join()]);  // it answered: a later silence is asked again
-  const input = { view, source, edits, checked, reading, environment, ...others, excused: trusted };
+  const checking = useLiveAction(), starting = useLiveAction();
+  const input = { view, source, edits, checked, checking: checking.busy, reading, environment, ...others, excused: trusted };
   const columns = launchColumns(input), values = launchValues(view, edits);
   const closed = unavailableReason(view) !== null;
   const canStart = ready(columns) && Boolean(actions.prepare && actions.start);
   const unmet = (row: (typeof columns)[number]["rows"][number]) => row.required && !(row.value !== null && (row.mark === "pass" || row.mark === "shown"));
   const waiting = columns.filter((column) => column.rows.some(unmet)).map((column) => column.title);
-  const checking = useLiveAction(), starting = useLiveAction();
   // A refusal is said at the control that met it: the account check's under Check account, the start's under Start.
   const [armed, setArmed] = useState(false), [said, say] = useState<{ text: string; at: "check" | "start" } | null>(null);
   // The check's or start's request that had no reply, while it has none: its card offers Send again.
@@ -126,18 +127,28 @@ export function LiveLaunch({ version }: { version: string | null }) {
   const wallet = checked?.venue?.wallet ?? null;
   const busy = checking.busy || starting.busy;
   return <section aria-label="New live run" className="@container flex h-full min-h-0 flex-col text-dense">
-    <LiveRunOn className="shrink-0 border-b border-line px-3 py-2" disabled={busy || running} />
     {(closed || unknown || checking.failed || starting.failed) && <div role="status" className="shrink-0 space-y-2 border-b border-line px-3 py-2">
       {closed && <p className="text-fg">{unavailableReason(view)} Each row below says what it needs.</p>}
       <LiveActionFailure failed={checking.failed || starting.failed} />
       {unknown && <LiveNoReply request={unknown} view={view} resend={actions.resend && sendAgain} />}
     </div>}
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto @3xl:flex-row @3xl:overflow-hidden">
-      <LiveLaunchColumn column={columns[0]!} index={0} closed={closed} edit={busy ? undefined : edit}
-        actions={{ paper: <LivePaperAction candidate={source?.candidate ?? null} symbols={symbols} paper={paper} unsealed={unsealed ?? null} /> }} />
-      <LiveLaunchColumn column={columns[1]!} index={1} closed={closed} busy={running}
-        actions={{ near: wallet !== null && walletAction(source?.evidence ?? null, wallet) && <TextButton size="form" disabled={busy || running}
-          onClick={() => setReplay({ wallet: replayBalance(wallet), n: (replay?.n ?? 0) + 1, asking })}>Replay from {replayBalance(wallet)} USDT</TextButton> }}>
+    <div className="min-h-0 flex-1 overflow-y-auto">
+      <LiveRunOn className="border-b border-line px-3 py-2" disabled={busy || running} />
+      <div className="grid grid-cols-1 @3xl:grid-cols-3">
+        <LiveLaunchColumn column={columns[0]!} index={0} closed={closed} edit={busy ? undefined : edit}
+          actions={{ paper: <LivePaperAction candidate={source?.candidate ?? null} symbols={symbols} paper={paper} unsealed={unsealed ?? null} /> }} />
+        <LiveLaunchColumn column={columns[1]!} index={1} closed={closed}
+          actions={{ near: wallet !== null && walletAction(source?.evidence ?? null, wallet) && <TextButton size="form" disabled={busy || running}
+            onClick={() => setReplay({ wallet: replayBalance(wallet), n: (replay?.n ?? 0) + 1, asking })}>Replay from {replayBalance(wallet)} USDT</TextButton> }} />
+        <LiveLaunchColumn column={columns[2]!} index={2} closed={closed} edit={busy ? undefined : edit}
+          actions={{ alone: environment === "live" && unread.map((name) => <label key={name} className="flex items-center gap-2 text-small">
+            <input type="checkbox" disabled={busy} checked={trusted.includes(name)} onChange={(event) => setExcused(event.target.checked ? [...trusted, name] : trusted.filter((n) => n !== name))} />
+            {name} trades nothing on this account</label>) }} />
+      </div>
+    </div>
+    {/* The check, then the start: outside the scroll, so neither leaves the page. */}
+    <footer className="grid shrink-0 grid-cols-1 gap-3 border-t border-line px-3 py-2 @2xl:grid-cols-2">
+      <div className="min-w-0 space-y-1">
         <div className="flex flex-wrap items-center gap-2">
           <LiveEnvironmentSwitch disabled={busy || running} />
           <FormButton disabled={blocker !== null || busy || running} onClick={check}>
@@ -146,17 +157,14 @@ export function LiveLaunch({ version }: { version: string | null }) {
         </div>
         {said?.at === "check" ? <p role="alert" className="text-small text-fail-fg">{said.text}</p>
           : blocker && !closed && <p className="text-small text-fg-faint">{blocker}</p>}
-      </LiveLaunchColumn>
-      <LiveLaunchColumn column={columns[2]!} index={2} closed={closed} edit={busy ? undefined : edit}
-        actions={{ alone: environment === "live" && unread.map((name) => <label key={name} className="flex items-center gap-2 text-small">
-          <input type="checkbox" disabled={busy} checked={trusted.includes(name)} onChange={(event) => setExcused(event.target.checked ? [...trusted, name] : trusted.filter((n) => n !== name))} />
-          {name} trades nothing on this account</label>) }}>
+      </div>
+      <div className="min-w-0 space-y-1">
         <LiveLaunchStart machine={machine} demo={environment === "demo"} ready={canStart} waiting={closed ? null : waiting} blocker={startBlocker(input)} armed={armed} busy={starting.busy} sourceHash={source?.sourceHash ?? null}
           refused={said?.at === "start" ? said.text : null}
           reset={limitsEdited && !busy ? () => update((base) => ({ edits: Object.fromEntries(Object.entries(base.edits).filter(([id]) => !LIMITS.includes(id))) })) : null}
           arm={() => { say(null); setArmed(true); }} disarm={() => setArmed(false)} start={start} />
-      </LiveLaunchColumn>
-    </div>
+      </div>
+    </footer>
   </section>;
 }
 

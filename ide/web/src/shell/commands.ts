@@ -35,7 +35,7 @@ export function commands(windows: readonly ToolWindow[], market: boolean, page: 
     { id: "live:new", label: "New live run", run: openLiveLaunch },
     { id: "live:credentials", label: "Live settings…", run: openLiveCredentials },
     { id: "side:right", label: "Toggle right tool windows", keys: "⌘B", binding: "$mod+KeyB", run: () => toggleSide("right") },
-    { id: "side:bottom", label: "Toggle bottom tool windows", keys: "⌘J", binding: "$mod+KeyJ", run: () => toggleSide("bottom") },
+    ...(!windows.some((w) => w.side === "bottom") ? [] : [{ id: "side:bottom", label: "Toggle bottom tool windows", keys: "⌘J", binding: "$mod+KeyJ", run: () => toggleSide("bottom") }]),
     { id: "hide-active", label: "Hide active tool window", keys: "⇧Esc", binding: "Shift+Escape", run: () => {
       const side = activeIsland.get() as Side;
       if (SIDES.includes(side)) { hideSide(side); activeIsland.set("editor"); }

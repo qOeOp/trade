@@ -4,6 +4,10 @@ import { placedText, placeOf } from "../lib/place";
 import type { LaunchRow, LiveEnvironment, LiveEvidenceRead, LiveHistoryRead, LivePaperRead, LiveRun, LiveTradingView, LiveWalletReplay } from "./liveTrading";
 import { percent, refusalText } from "./liveLaunchText";
 
+/** What is being asked for a row whose read stands at `state`: a read under way, or a service at work on the answer. */
+export const askedFor = (read: { asking?: boolean }, state: string): LaunchRow["asked"] =>
+  read.asking || state === "checking" || state === "reading" ? "reading" : state === "unknown" ? "silent" : undefined;
+
 // The launch page's closing history test row (live/admission.py): preparing a run is refused LIVE_CANDIDATE_FALSIFIED or
 // LIVE_HISTORY_UNDECIDED unless the candidate's line judged it passing the closing rule. The page asks the
 // serving Live control for the same decision and says it first, since no other row can make up for it.
@@ -14,7 +18,7 @@ export function historyRow(history: LiveHistoryRead | null, waiting: boolean, mi
   const base = { id: "history", label: "Closing history test", source: "Research ledger, read by the Live service", editable: false, required: true };
   if (!history) return { ...base, value: null, mark: waiting ? "wait" : "fail", reason: missing };
   const { state, line, judgedOn } = history, only = "Live runs only a candidate the test passed; select another version.";
-  return { ...base, value: { passed: "Passed", falsified: "Falsified", undecided: "Undecided", checking: null, unknown: null }[state],
+  return { ...base, asked: askedFor(history, state), value: { passed: "Passed", falsified: "Falsified", undecided: "Undecided", checking: null, unknown: null }[state],
     mark: state === "passed" ? "pass" : state === "falsified" || state === "undecided" ? "fail" : "wait",
     reason: state === "passed" ? `Line ${line} judged it on the ${judgedOn}: it passes the closing rule.`
       : state === "falsified" ? `Line ${line} judged it on the ${judgedOn} and it fails the closing rule. ${only}`
@@ -66,7 +70,7 @@ const remains = (active: NonNullable<PaperActive>) => active.same
 export function paperRow(paper: LivePaperRead | null, waiting: boolean, missing: string, active: PaperActive = null): LaunchRow {
   if (!paper) return { id: "paper", label: LABEL, value: null, source: SOURCE, editable: false, required: true, mark: waiting ? "wait" : "fail", reason: missing };
   const { state, paperId, reasons } = paper;
-  return { id: "paper", label: LABEL, source: SOURCE, editable: false, required: true,
+  return { id: "paper", label: LABEL, source: SOURCE, editable: false, required: true, asked: askedFor(paper, state),
     value: state === "reconciled" ? `Paper ${paperId}` : state === "unreconciled" ? "None" : state === "failed" ? "Failed" : null,
     mark: state === "reconciled" ? "pass" : state === "unreconciled" || state === "failed" ? "fail" : "wait",
     reason: state === "reconciled" ? "This sealed Paper run of the source on these contracts matches its replay."
@@ -113,7 +117,7 @@ export function walletRow(evidence: LiveEvidenceRead | null, wallet: string | nu
   const refused = evidence?.walletRefusal ? refusalText(evidence.walletRefusal) : null;
   const said = [last && !nearest?.near ? attempt(last) : null, refused].filter(Boolean).join(" ");
   return { id: "near", label: "Replay at wallet", source: "Replay evidence and the wallet", editable: false, required: Boolean(found) || attempts.length > 0,
-    value: nearest ? nearest.balance : null, unit: nearest ? "USDT" : null,
+    value: nearest ? nearest.balance : null, unit: nearest ? "USDT" : null, asked: last?.state === "replaying" ? "reading" : undefined,
     mark: !found && !attempts.length ? "shown" : wallet === null || last?.state === "replaying" ? "wait" : nearest?.near ? "pass" : "fail",
     reason: !found && !attempts.length ? closed ?? (evidence?.state === "missing" && wallet !== null
         ? `No replay of the candidate on these contracts. Live can replay its newest sealed run on them from the ${wallet} USDT wallet.`
@@ -158,7 +162,7 @@ export function aloneRow({ view, checked, environment, fleet = [], elsewhere = [
     ...real ? mayHoldThere(elsewhere) : []];
   const silent = real ? unread.filter((name) => !excused.includes(name)) : [], ready = view.availability === "ready", reading = real && !others.length && !silent.length && awaited.length > 0;
   return { id: "alone", label: "No other run on the account", source: real && fleet.length ? `Live runs on the chosen machine and ${fleet.join(", ")}` : "Live runs on the machine it trades on",
-    editable: false, required: true, value: !ready ? null : others.length ? `${others.length} holding it` : silent.length ? "Not known" : reading ? null : "None",
+    editable: false, required: true, value: !ready ? null : others.length ? `${others.length} holding it` : silent.length ? "Not known" : reading ? null : "None", asked: ready && reading ? "reading" : undefined,
     mark: ready && reading ? "wait" : ready && !others.length && !silent.length ? "pass" : "fail",
     reason: !ready ? closed : others.length ? `${others.map((run) => placedText(run.id)).join(", ")} ${others.some((run) => run.accountOwned === null) ? "may still hold" : "still holds"} the account. Stop or reconcile it first.`
       : silent.length ? `${silent.join(", ")} does not answer, so it cannot say whether it trades this account. Check it, or confirm that it does not.`

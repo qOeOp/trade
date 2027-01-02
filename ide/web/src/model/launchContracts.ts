@@ -20,12 +20,13 @@ const leftOutText = (found: LiveSource | null) => !found ? "" : [found.pool ? of
 /** The contracts this page would prepare: distinct USDT perpetuals, or null when the text names none or a malformed one. */
 export const launchSymbols = (source: LiveSource | null, edits: Edits) => contractsOf(contractsText(source, edits));
 
-/** `closed`, `missing`: why Live, or the version's candidate, is not there to take them from. */
-export function contractsRow(source: LiveSource | null, edits: Edits, closed: string | null, missing: string): LaunchRow {
+/** `asked`: the candidate, whose last replay names them, is being read or not answered for.
+ *  `closed`, `missing`: why Live, or the version's candidate, is not there to take them from. */
+export function contractsRow(source: LiveSource | null, edits: Edits, closed: string | null, missing: string, asked?: LaunchRow["asked"]): LaunchRow {
   const found = source?.read === "found" ? source : null, symbols = launchSymbols(source, edits), contracts = contractsText(source, edits);
   return { id: "contracts", label: "Contracts", value: contracts, source: edits.contracts === undefined && contracts !== null ? offersPool(found) ? "The pool of this month" : "Last research replay of this candidate" : "",
     contracts: { from: edits.contracts !== undefined ? "changed here" : offersPool(found) ? "this month's pool" : "last research replay", offered: source?.lastSymbols ?? [], list: offersPool(found) ? "This month's pool" : "Last replay's" },
-    editable: true, required: true, mark: symbols ? "pass" : "fail",
+    editable: true, required: true, asked: contracts === null ? asked : undefined, mark: symbols ? "pass" : contracts === null && asked ? "wait" : "fail",
     reason: contracts !== null && !symbols ? contracts ? "Binance USDT perpetuals such as BTCUSDT, each once." : "Choose at least one contract."
       : closed ?? (!symbols ? found ? leftOutText(found) ? `${leftOutText(found)} Choose others, such as BTCUSDT.`
         : "No research replay of this candidate to take them from. Choose them, such as BTCUSDT." : missing

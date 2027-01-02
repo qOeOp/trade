@@ -7,6 +7,8 @@ import { useOverviewService } from "../state/market";
 import { usePaperPanel } from "../state/paper";
 import { MachinesDialog } from "../widgets/machines/MachinesDialog";
 import { PaperDialogs } from "../widgets/paper/PaperDialogs";
+import { useLaunching } from "../state/liveRun";
+import { useShown } from "../state/shown";
 import { setSideSize, SIDES, useShell, type Side } from "../state/shell";
 import { useTheme } from "../state/theme";
 import { CommandPalette } from "./CommandPalette";
@@ -37,7 +39,9 @@ export function Shell({ notices }: { notices: ReactNode }) {
   const paper = usePaperPanel();
   const overview = useOverviewService(), market = overview === "present" || overview === "offline";
   const { open, size, page } = useShell();
-  const windows = useMemo(() => toolWindows(view.widgets, market, page), [view.widgets, market, page]);
+  // Live's launch page has the whole height: it shows no run whose trades Trades could list, and Trades returns with one.
+  const { stage } = useShown(), launching = useLaunching() && page === "runs" && stage === "live";
+  const windows = useMemo(() => toolWindows(view.widgets, market, page).filter((w) => !launching || w.side !== "bottom"), [view.widgets, market, page, launching]);
   const theme = useTheme();
   const actions = useMemo(() => commands(windows, market, page, theme), [windows, market, page, theme]);
   useEffect(() => bind(actions.flatMap((a) => (a.binding ? [{ keys: a.binding, run: a.run, whileTyping: a.whileTyping, closes: a.closes }] : []))), [actions]);

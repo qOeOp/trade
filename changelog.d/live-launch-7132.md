@@ -1,0 +1,2 @@
+- Fixed — Web: Live's launch page shows what is being read. A row turns while something is read for it and keeps its last answer, with a small turning sign, while it is read again; a warning sign says that Live or the machine does not answer, and a dashed ring that the row waits for you or for another row (#7132).
+- Changed — Web: Live's launch page scrolls as one and has the page's whole height. The account check and the start stay in sight below it at every width, and the Trades window returns once a run is shown (#7132).
