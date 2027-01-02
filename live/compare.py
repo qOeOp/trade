@@ -42,7 +42,7 @@ from engine.config import instrument_id, symbol_of, utc_text
 from engine.contract_terms import ended, venue_terms
 from crosscheck import run_journal
 from live import state
-from crosscheck import comparison as shared, rerun
+from crosscheck import causes, comparison as shared, rerun
 from shared.refusals import refuse
 
 
@@ -478,12 +478,19 @@ def told(group: Mapping, refusals: Mapping[str, int] | None = None) -> list[int]
     with no known cause, and an order that one side alone had refused and neither filled, whatever the group's cause (as
     crosscheck.rerun.divergence). Not when its trade began: the daily comparison tells each day's, and a stop can be refused,
     or an exit decided otherwise, days after the entry (#7054). `refusals`: when Binance or the run refused each of its orders,
-    which can be long after it was sent; a replay's refusal is dated by its order."""
+    which can be long after it was sent; a replay's refusal is dated by its order.
+
+    A group that parted in the window's last minute by what one side alone did reads `window_end`, as the other may still do
+    it. So it is dated a minute later, when the other has not: the day whose cut fell between does not tell it, the next one
+    does (#7102)."""
     def sent(row: Mapping) -> int:
         return min((side["init_ns"] for side in (row["run"], row["replay"]) if side and side["init_ns"] is not None), default=group["at_ns"])
     found = {(refusals or {}).get(row["run"]["order"], sent(row)) for row in group["orders"] if row.get("refused_alone")}
     if group.get("cause") == "unexplained" and group.get("stage") == "decision":
-        found.add(min(sent(row) for row in group["orders"] if row["stage"] == "decision"))
+        at = [side and side["init_ns"] for side in (group["orders"][group["first"]][name] for name in ("run", "replay"))]
+        followed = None not in at and abs(at[0] - at[1]) < shared.MINUTE_NS  # not by the order's class: a later day pairs a late one
+        decided = min(sent(row) for row in group["orders"] if row["stage"] == "decision")
+        found.add(decided if followed else max(decided, causes.arose(group) + shared.MINUTE_NS))
     return sorted(found)
 
 
