@@ -296,7 +296,7 @@ class CandidateReadTests(unittest.TestCase):
                 self.assertFalse(control.candidate(config, "rsi@1")["pool"], "a replay on named contracts")
         self.assertEqual(found, {"candidate": "rsi@1", "research_at": db.head_commit(world.conn),
                                  "source_sha256": hashlib.sha256(data).hexdigest(),
-                                 "entry_class": "Fixture", "last_symbols": ["AAAUSDT", "BBBUSDT"], "pool": True, "outside": [],
+                                 "entry_class": "Fixture", "last_symbols": ["AAAUSDT", "BBBUSDT"], "last_leverage": "3", "pool": True, "outside": [],
                                  "not_trading": {}})
         self.assertEqual(caught.code, "LIVE_SOURCE_MISSING")
 

@@ -1,0 +1,1 @@
+- Changed — Web: Live's launch page fills in the leverage of the version's last research replay, the one its contracts come from; 3× without a replay. It can be changed, and a leverage you typed is never replaced (#7061).
