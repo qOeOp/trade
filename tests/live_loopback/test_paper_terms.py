@@ -12,7 +12,7 @@ from tests.live_loopback.test_paper_settlement import HELD, IID, OTHER, OTHER_II
 
 @needs_redis
 class PaperTermsTests(unittest.TestCase):
-    def test_a_finer_tick_costs_that_contracts_entries_alone_also_after_a_resume(self):
+    def test_a_finer_tick_costs_that_contracts_entries_alone_until_a_resume(self):
         with PaperRun() as run:
             def refused(number: int) -> None:
                 run.wait(lambda: len(run.lines("entry_not_sent")) == number, f"refused entry {number}", 100)
@@ -37,17 +37,16 @@ class PaperTermsTests(unittest.TestCase):
             run.wait(lambda: 5 < time.time() % 60 < 35, "a minute's middle", 60)
             run.pause()
             run.resume()
-            run.venue.bar(HELD, "75600.37", volume=2)  # a price of the new tick
-            refused(2)
-            self.assertEqual((len(fills(IID)), closed(IID)), (1, 0))
+            run.venue.bar(HELD, "75600.37", volume=2)  # a price of the new tick, which this start loaded
+            run.wait(lambda: len(fills(IID)) == 2, "an entry on the new tick", 100)
+            self.assertEqual((fills(IID)[1], closed(IID)), ("75600.37", 0))
             run.venue.bar(HELD, Decimal(TERMS["price"]) * Decimal("0.97"), volume=1)  # through the stop and the resting entry
             run.venue.bar(OTHER, TERMS["price"], volume=2)
-            run.wait(lambda: closed(IID) and len(fills(IID)) >= 3, "the stop's and the resting entry's fills", 100)
-            self.assertEqual({Decimal(price) % Decimal("0.10") for price in fills(IID)}, {0})
+            run.wait(lambda: closed(IID) and len(fills(IID)) >= 4, "the first stop's and the resting entry's fills", 100)
             run.wait(lambda: len(fills(OTHER_IID)) == 3, "the other contract's entry after the resume", 30)
             run.wait(lambda: 5 < time.time() % 60 < 35, "a minute's middle", 60)
             run.pause()
-            self.assertEqual((run.lines("refusal"), len(run.lines("entry_not_sent"))), ([], 2))
+            self.assertEqual((run.lines("refusal"), len(run.lines("entry_not_sent"))), ([], 1))
 
 
 if __name__ == "__main__":
