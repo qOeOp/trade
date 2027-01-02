@@ -14,6 +14,7 @@ from engine import index_klines
 from engine.config import METRICS_RHYTHMS, MetricsRhythm, symbol_of, utc_text
 from engine.kline_events import LATE_NS
 from crosscheck.equity import LISTED, MILLISECOND_NS, amount, text
+from crosscheck.rows import Clock
 
 METRICS_VALUES = ("sum_open_interest", "count_toptrader_long_short_ratio", "sum_toptrader_long_short_ratio",
                   "count_long_short_ratio")
@@ -99,13 +100,14 @@ def _followed(arrivals: Iterable[int], unsubscribed: list[int], end: int) -> lis
     return spans
 
 
-def compare(kind: str, run_rows: Iterable[Mapping], archive: Archived, end: int) -> dict[str, dict]:
+def compare(kind: str, run_rows: Iterable[Mapping], archive: Archived, end: int, clock: Clock | None = None) -> dict[str, dict]:
     """Per contract whose source received rows of `kind` (Live's evidence pack, Paper's journal), those it received against
     those a replay streams, each by the instant it reached the source (ts_event + `visible_ns`), while it followed
     them: from the first it received to its unsubscribe (`<kind>_unsubscribed`, at its wall_ns), and again from the
     first it received after one, up to `end`: {archive, live, missing, late, live_only, differing: {instant: {field:
     [live, archive]}}} ("live" is the run's side, Paper's too). A row due before the unsubscribe and not received
-    counts as missing, also one due at a bar close the source unsubscribed on.
+    counts as missing, also one due at a bar close the source unsubscribed on. A row is late by the run's clock less its
+    lead (`clock`), as a bar is (comparison.bars, #7056).
 
     Values are equal as numbers, with one tolerance: a position ratio the archive holds exactly at the midpoint of
     REST's 4th decimal (`ties`: {field: the half-down rounding}, metrics) also agrees at that midpoint's
@@ -135,7 +137,7 @@ def compare(kind: str, run_rows: Iterable[Mapping], archive: Archived, end: int)
                 if fields:
                     differing[at] = fields
         late = sorted(at for at, line in mine.items()
-                      if isinstance(line.get("wall_ns"), int) and line["wall_ns"] - at > LATE_NS)
+                      if isinstance(line.get("wall_ns"), int) and line["wall_ns"] - at > LATE_NS + (clock.lead(at) if clock else 0))
         result[symbol] = {"archive": len(stored), "live": len(mine), "late": late,
                           "missing": sorted(set(stored) - set(mine)), "live_only": sorted(set(mine) - set(stored)),
                           "differing": differing}
