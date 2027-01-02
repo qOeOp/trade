@@ -34,7 +34,7 @@ export function AxisDriver({ widget, folds, positions, frame }: { widget: Lineag
       const id = selection.get() ?? widget.trail.at(-1)?.candidate ?? null;
       const at = id ? positions.get(id) : undefined;
       const { width, height } = store.getState();
-      void flow.setViewport({ ...(at && width > 0 ? centredOn(widget, folds, at, width, height, frame) : home(widget, folds, frame)), zoom: 1 }, { duration: was ? animate(350) : 0 });
+      void flow.setViewport({ ...(at ? centredOn(widget, folds, at, width, height, frame) : home(widget, folds, frame)), zoom: 1 }, { duration: was ? animate(350) : 0 });
     }
   }, [folding, widget, folds, positions, flow, store, frame]);
   useEffect(() => {
