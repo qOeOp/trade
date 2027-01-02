@@ -362,12 +362,12 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     there = running or pointer.exists() or (data / "dolt" / "service.json").exists()
     # A `current` that names no release is not this code's to go on from, whatever else is written.
     stands = standing(data, env) if there and (finished or not pointer.exists()) else None
-    unarchived = journal is not None and not (data / generation.ARCHIVE / journal["archive"]).exists()
+    unarchived = journal if journal and not (data / generation.ARCHIVE / journal["archive"]).exists() else None
     # Up to 0.10.0 a cutover named its images before its archive: the newest release before it is put back. It goes with
     # the move from EARLIER (names.py), the last one such a version made.
-    if unarchived and stands is not None and stands["line"] == journal["line"]:
+    if unarchived and stands is not None and stands["line"] == unarchived["line"]:
         stands = max((found for found in written(data)
-                      if generation.order(found["line"]) < generation.order(journal["line"])),
+                      if generation.order(found["line"]) < generation.order(unarchived["line"])),
                      key=lambda found: generation.parse(found["version"]), default=None)
         if stands and not check:
             write_env(env, {key: stands[key] for key in IMAGES})
@@ -380,7 +380,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
         return confirmed(data, release, stands)
     cutover = Cutover(docker, env, data, release["revision"], release["TRADE_SERVICE_IMAGE"], agreed=agreed, project=project,
                       note=lambda text: progress.step("looks", note=text))  # its other lines stay in the container's log
-    if unarchived and (journal["line"] != release["line"] or not confirmed(data, release, stands, version=False)):
+    if unarchived and (unarchived["line"] != release["line"] or not confirmed(data, release, stands, version=False)):
         # Nothing is archived yet, so the earlier line goes on as it stood: a release of another line moves as if that
         # cutover had not begun, and so does any once the user took the confirmation back.
         journal = None
