@@ -259,10 +259,10 @@ def entry_fields(order) -> dict:
 
 def hold(session, pending) -> None:
     """Hold an admitted entry unsent while the gate is closed for recoverable reasons; no account observation runs. While
-    only the native cache's answer is late, at most engine.live_cache.STALL_SECONDS, it waits as any queued entry does,
-    without a deadline of its own."""
+    only the native cache's answer is late, at most engine.live_cache.STALL_SECONDS, or the start's first data is awaited
+    (live_bars.FIRST_DATA_NS), it waits as any queued entry does, without a deadline of its own."""
     symbol = symbol_of(pending.order.instrument_id)
-    if pending.deadline_ns is None and reasons(session, symbol) != {LATE}:
+    if pending.deadline_ns is None and reasons(session, symbol) not in ({LATE}, {AWAITED}, {LATE, AWAITED}):
         pending.deadline_ns = deadline(pending.order)
     if not pending.held:
         pending.held = True

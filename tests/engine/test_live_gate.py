@@ -1030,6 +1030,17 @@ class GateTests(unittest.TestCase):
         self.assertEqual(self.first(10_000), set())  # asked once a start
         self.session.cancel_entries.assert_not_called()
 
+    def test_an_entry_that_waited_for_first_data_has_no_deadline_and_outlives_the_next_bar_in_the_queue(self):
+        # With one, the entries behind a slow account read were denied at the next bar, on every healthy start.
+        self.awaits(SYMBOL)
+        self.session.begun, self.session.marks = (60 * 10**9, 75 * 10**9), {SYMBOL: (1.0, None)}
+        live_connection.hold(self.session, waits := self.pending(time.time_ns(), bar_type=BAR))
+        self.assertEqual(self.first(61, SYMBOL), set())
+        live_connection.held_bar(self.session, SimpleNamespace(bar_type=BAR))
+        self.assertEqual((self.session.pending_entries, waits.deadline_ns), ([waits], None))
+        self.socket(SocketState.DISCONNECTED)  # a drop sets one, as for any queued entry
+        self.assertIsNotNone(waits.deadline_ns)
+
     def test_the_minute_that_closed_at_T_is_not_the_first(self):
         self.awaits(SYMBOL)
         self.session.begun, self.session.marks = (120 * 10**9, 120 * 10**9), {SYMBOL: (1.0, None)}
