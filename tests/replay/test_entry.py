@@ -610,9 +610,12 @@ class ExploreAndPrecheckTests(unittest.TestCase):
                             self.assertEqual(caught.code, "RUNTIME_NOT_CI_BUILT")
                             self.assertEqual((self.count("trial"), len(self.world.commands)),
                                              (trials_before, commands), "a refused image writes no trial")
-                    with self.subTest(purpose=purpose, case="branch-build"):
+                    with self.subTest(purpose=purpose, case="branch-build"), patch.object(
+                            registration_inputs, "cleanup", wraps=registration_inputs.cleanup) as cleanup:
                         found = call(f"ci-{purpose}-branch")
                         self.assertEqual(found["status"], "passed", "a CI build of a branch commit is accepted")
+                        self.assertEqual(cleanup.call_args.args[0]["fresh"], purpose == "precheck",
+                                         "an exploration reads the shared export, a precheck one of its own")
                     with self.subTest(purpose=purpose, case="changed-code"), \
                             patch.dict(files, {"uv.lock": lock(pin="1.1")}):
                         # ceremony audit A1: the registry is the trust, the image's code is not hashed

@@ -83,7 +83,7 @@ function ReadingCell({ at, k, slot, value, tip }: { at: At; k: string; slot: str
 function NotJudged({ row, part }: { row: HistoryRow; part: Part }) {
   const u = unjudged(row, part);
   if (u.word === "invalid") return <Badge fail wrap>Invalid · {causeWord(u.causes)}</Badge>;
-  if (u.word === "not replayed yet") return <span className={`${ONE} text-fg-ghost`}>Not replayed</span>;
+  if (u.word === "not replayed yet") return <span className={`${ONE} text-fg-faint`}>Not replayed</span>;
   if (u.word.startsWith("not run · ")) return <span className={`${ONE} text-fg-faint`}>Not run · holdout failed</span>;
   return <span className={`${ONE} text-fg-faint`}>{u.word === "not run yet" ? "Not run yet" : `Not judged · ${u.word}`}</span>;
 }

@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AlertDialog, Dialog } from "radix-ui";
 import { someOf } from "../../lib/format";
-import { runKey, runName, startDefaults, type StartDefaults } from "../../lib/paperApi";
+import { runKey, runName, startDefaults, type PaperRun, type StartDefaults } from "../../lib/paperApi";
 import type { Place } from "../../lib/place";
 import { executionPlane } from "../../lib/plane";
 import { readMachine, useMachines } from "../../state/machines";
@@ -115,51 +115,44 @@ export function PaperDialogs() {
           {candidate && <StartDialog key={candidate} candidate={candidate} />}
         </Dialog.Portal>
       </Dialog.Root>
-      <AlertDialog.Root open={run !== null} onOpenChange={(open) => { if (!open) stopDialog.set(null); }}>
-        <AlertDialog.Portal>
-          <AlertDialog.Overlay className={SCRIM} />
-          <AlertDialog.Content className={PANEL}>
-            <AlertDialog.Title className="text-ui font-semibold">Stop paper?</AlertDialog.Title>
-            <AlertDialog.Description className="text-fg-muted">
-              <span className="font-mono text-fg">{run?.candidate}</span> · {run && runName(run)}. Its working orders are
-              cancelled; then the run ends and is sealed into the ledger. Open positions remain recorded at their last
-              observed price; stopping does not create a closing fill. A sealed run cannot be resumed.
-            </AlertDialog.Description>
-            <section aria-label="Open positions" className="space-y-1 border-l-2 border-line-strong pl-2">
-              {held.length ? <>
-                <p className="flex text-small text-fg-faint"><span>Open now</span><span className="ml-auto">Unrealised P&L</span></p>
-                {held.map((h) => <HeldLine key={h.key} held={h} />)}
-              </> : <p className="text-dense text-fg-muted">{shown && paperUnknown(shown) ? "What it holds is unknown: the run has no readable account snapshot" : "Currently flat"}</p>}
-            </section>
-            <div className="flex justify-end gap-2 pt-1">
-              <AlertDialog.Cancel asChild><FormButton>Cancel</FormButton></AlertDialog.Cancel>
-              <AlertDialog.Action asChild>
-                <FormButton primary icon="stop" onClick={() => { if (run) void stopPaper(run); }}>Stop</FormButton>
-              </AlertDialog.Action>
-            </div>
-          </AlertDialog.Content>
-        </AlertDialog.Portal>
-      </AlertDialog.Root>
-      <AlertDialog.Root open={doomed !== null} onOpenChange={(open) => { if (!open) deleteDialog.set(null); }}>
-        <AlertDialog.Portal>
-          <AlertDialog.Overlay className={SCRIM} />
-          <AlertDialog.Content className={PANEL}>
-            <AlertDialog.Title className="text-ui font-semibold">Delete run?</AlertDialog.Title>
-            <AlertDialog.Description className="text-fg-muted">
-              <span className="font-mono text-fg">{doomed?.candidate}</span> · {doomed && runName(doomed)}. Its declaration and
-              sealed results are removed from the Paper database and this panel; you can't undo this here. Earlier
-              Paper database versions and its backup keep them.
-            </AlertDialog.Description>
-            {locked && <p role="alert" className="border-l-2 border-fail pl-2 text-fg-muted wrap-anywhere">{locked}.</p>}
-            <div className="flex justify-end gap-2 pt-1">
-              <AlertDialog.Cancel asChild><FormButton>Cancel</FormButton></AlertDialog.Cancel>
-              <AlertDialog.Action asChild>
-                <FormButton primary icon="delete" disabled={locked !== null} onClick={() => { if (doomed) void deletePaper(doomed); }}>Delete</FormButton>
-              </AlertDialog.Action>
-            </div>
-          </AlertDialog.Content>
-        </AlertDialog.Portal>
-      </AlertDialog.Root>
+      <ConfirmRun run={run} close={() => stopDialog.set(null)} title="Stop paper?" icon="stop" action="Stop" act={stopPaper}
+        says="Its working orders are cancelled; then the run ends and is sealed into the ledger. Open positions remain recorded at their last observed price; stopping does not create a closing fill. A sealed run cannot be resumed.">
+        <section aria-label="Open positions" className="space-y-1 border-l-2 border-line-strong pl-2">
+          {held.length ? <>
+            <p className="flex text-small text-fg-faint"><span>Open now</span><span className="ml-auto">Unrealised P&L</span></p>
+            {held.map((h) => <HeldLine key={h.key} held={h} />)}
+          </> : <p className="text-dense text-fg-muted">{shown && paperUnknown(shown) ? "What it holds is unknown: the run has no readable account snapshot" : "Currently flat"}</p>}
+        </section>
+      </ConfirmRun>
+      <ConfirmRun run={doomed} close={() => deleteDialog.set(null)} title="Delete run?" icon="delete" action="Delete" act={deletePaper} disabled={locked !== null}
+        says="Its declaration and sealed results are removed from the Paper database and this panel; you can't undo this here. Earlier Paper database versions and its backup keep them.">
+        {locked && <p role="alert" className="border-l-2 border-fail pl-2 text-fg-muted wrap-anywhere">{locked}.</p>}
+      </ConfirmRun>
     </>
+  );
+}
+
+/** The confirmation of `action` on `run`, open while there is one: what it does, then `children`. */
+function ConfirmRun({ run, close, title, says, icon, action, act, disabled = false, children }: {
+  run: PaperRun | null; close: () => void; title: string; says: string; icon: "stop" | "delete"; action: string;
+  act: (run: PaperRun) => Promise<unknown>; disabled?: boolean; children: ReactNode;
+}) {
+  return (
+    <AlertDialog.Root open={run !== null} onOpenChange={(open) => { if (!open) close(); }}>
+      <AlertDialog.Portal>
+        <AlertDialog.Overlay className={SCRIM} />
+        <AlertDialog.Content className={PANEL}>
+          <AlertDialog.Title className="text-ui font-semibold">{title}</AlertDialog.Title>
+          <AlertDialog.Description className="text-fg-muted">
+            <span className="font-mono text-fg">{run?.candidate}</span> · {run && runName(run)}{`. ${says}`}
+          </AlertDialog.Description>
+          {children}
+          <div className="flex justify-end gap-2 pt-1">
+            <AlertDialog.Cancel asChild><FormButton>Cancel</FormButton></AlertDialog.Cancel>
+            <AlertDialog.Action asChild><FormButton primary icon={icon} disabled={disabled} onClick={() => { if (run) void act(run); }}>{action}</FormButton></AlertDialog.Action>
+          </div>
+        </AlertDialog.Content>
+      </AlertDialog.Portal>
+    </AlertDialog.Root>
   );
 }

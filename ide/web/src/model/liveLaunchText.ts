@@ -1,13 +1,14 @@
 // The launch page's plain words for why Live takes no run, or refused a step: what happened and who can change it,
 // a refusal code only where nothing else is known.
 import { REFUSAL_WORDS } from "../lib/liveRefusals";
-import type { LiveTradingView } from "./liveTrading";
+import type { LiveEnvironment, LiveTradingView } from "./liveTrading";
 
 /** A fraction as the launch rows say it: one decimal of a percent. */
 export const percent = (value: number) => `${(value * 100).toFixed(1)}%`;
 
-/** How a remote machine's keys are saved: typed on the host itself, never here. */
-export const KEYS_ON_HOST = "The machine's API keys are typed on the machine itself: sudo /opt/trade-exec/live-key save.";
+/** How a remote machine's keys are saved, or the key `ref` removed: on the host itself, never here (deploy/remote/live-key). */
+export const keyOnHost = (environment: LiveEnvironment, ref?: string) =>
+  `The machine's API keys are ${ref ? "removed" : "saved"} on the machine itself: sudo /opt/trade-exec/live-key ${ref ? "remove" : "save"} --environment ${environment}${ref ? ` --ref ${ref}` : ""}`;
 
 /** Why Live cannot take a run at all, said plainly with who can change it; null when it can. */
 export function unavailableReason(view: LiveTradingView): string | null {
@@ -38,15 +39,15 @@ export function refusalText(code: string | undefined, message?: string): string 
   return code ? `${message || "Live refused this step."} (${code})` : "Live refused this step without a reason.";
 }
 
-/** A contract as the market holds it, Paper and Live take it: letters and digits of any script, a non-ASCII coin
- *  included (market/sources.py SYMBOL). */
-export const CONTRACT = /^[\p{L}\p{N}]+$/u;
+/** A contract Paper and Live take, one quoted in USDT: letters and digits of any script, a non-ASCII coin included
+ *  (market/sources.py SYMBOL). */
+export const CONTRACT = /^[\p{L}\p{N}]+USDT$/u;
 
 /** Contracts typed as words ("btcusdt, ETHUSDT"): distinct Binance USDT perpetuals in the order typed, upper-cased; null
  *  when the text names none, repeats one or names something else (live/configuration.py symbols). */
 export function contractsOf(text: string | null): string[] | null {
   const symbols = (text ?? "").toUpperCase().split(/[\s,]+/).filter(Boolean);
-  return symbols.length && new Set(symbols).size === symbols.length && symbols.every((symbol) => CONTRACT.test(symbol) && symbol.endsWith("USDT") && symbol !== "USDT") ? symbols : null;
+  return symbols.length && new Set(symbols).size === symbols.length && symbols.every((symbol) => CONTRACT.test(symbol)) ? symbols : null;
 }
 
 /** The units a duration is typed in, largest first: a month is 30 days and a year 365; `max` is the largest the part

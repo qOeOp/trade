@@ -1,0 +1,1 @@
+- Fixed — ide: Live offers "Register a machine…" only on a page with a Paper daemon, which registers machines; without one the click did nothing. It is off while the form it stands in is busy (#7076)

@@ -134,3 +134,17 @@ on two texts `criteria` passed 22 and `skill-fired` 0. Their own `skill-fired.md
 one still fails. `criteria` is unchanged. With the new check: `skill-fired` 6 of 6, `criteria` 5 of 5, and one run whose judge returned no verdict.
 
 Owner's approval, 2026-12-31: 「同意修改两个评测用例的评分规则吗？」: 「同意」 (#6854).
+
+## A held month takes an added contract (#7124, 2027-01-02)
+
+`research-start/held-bar-months-refuse-other-contract` failed an answer that adds a contract to months the market holds, which the import service has
+done since #5866. It is now `held-months-take-added-contract`: the answer calls `market_follow` with the contract, keeps the present range, and
+waits for the bars before it registers. On a temporary market one follower round gave a held month the added contract's bars.
+
+One draft failed an answer that names another contract only for the case that the archive lacks months or the import fails; that is right, and
+the wording now says so. On the final text, runs judged by haiku: 6/6 with the skill, 0/6 without. Single judgments
+of seven right answers (six stored, one constructed): haiku 19/21, sonnet 7/7 PASS; both haiku misses are on Q2 and contradicted by its other two
+votes. Four constructed wrong ones (drops the 22 contracts, registers without waiting, calls it impossible, offers a replacement first): haiku 12/12,
+sonnet 4/4 FAIL.
+
+Owner's approval, 2027-01-02, asked whether this case's grading may be changed: 「同意」 (on #7124).

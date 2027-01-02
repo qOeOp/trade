@@ -2,7 +2,7 @@
 // that does not answer keeping its last ones, and a start on a machine sent once and looked up when its answer is lost.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { storage } from "./harness.mjs";
+import { storage, walk } from "./harness.mjs";
 import { loader } from "./load.mjs";
 
 const START = { format: "paper-start-v1", runtime: "r", version: "0.9.8" };
@@ -231,4 +231,20 @@ test("a look-up from before a start was sent again does not drop it", async () =
   answer();
   await new Promise((done) => setImmediate(done)); await new Promise((done) => setImmediate(done));
   assert.equal(pending.unconfirmedStarts().length, 1);
+});
+
+test("Live's Register a machine is off with its form and needs a Paper daemon", async () => {
+  let paper = true; const dialogs = [], chosen = [];
+  const { LiveRunOn } = await loader({ stubs: {
+    "state/machines": { useMachines: () => [], machinesDialog: { set: (value) => dialogs.push(value) } }, "ui/hooks/useNow": { useNow: () => 0 }, "lib/plane": { remoteLive: () => true },
+    "state/liveTrading": { useLiveTrading: () => ({ places: [] }), liveMachine: { set: (name) => chosen.push(name) } }, "widgets/machines/RunOn": { gibFree: () => "" },
+    "state/paper": { usePaperPanel: () => paper }, "widgets/machines/PlaceList": { PlaceList: () => null }, "ui/TextButton": { TextButton: "button" },
+    "state/liveWorkspace": { useLiveDraft: () => null, useLivePlace: () => ({ machine: "tokyo" }) },
+  } }).namespace("widgets/live/LiveRunOn.tsx");
+  const register = (disabled) => walk(LiveRunOn({ disabled })).find((node) => node.type === "button")?.props;
+  assert.deepEqual([register(true).disabled, register(false).disabled], [true, false]);
+  register(false).onClick();
+  assert.deepEqual([dialogs, chosen], [[{ page: "register" }], ["tokyo"]], "a second machine leaves the settings on the one they show");
+  paper = false;
+  assert.equal(register(false), undefined);
 });

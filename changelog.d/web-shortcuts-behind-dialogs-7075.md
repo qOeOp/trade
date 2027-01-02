@@ -1,0 +1,1 @@
+- Fixed — ide: a shortcut no longer changes the page behind an open dialog (`⌥8` left the page under Live settings, `⌘B` and `⌘J` its sides). `⌘K` and `⌥T` now work from a text field too, so `⌘K` closes the palette it opened, and `Home` is the canvas's only on the research page; elsewhere it scrolls as usual (#7075)

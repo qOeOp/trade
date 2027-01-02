@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
-import type { LiveTradingActions, LiveTradingView, LiveCredential, LiveRequest, LiveRun } from "../../model/liveTrading";
+import type { LiveTradingActions, LiveTradingView, LiveCredential, LiveEnvironment, LiveRequest, LiveRun } from "../../model/liveTrading";
 import { holding } from "../../model/liveLaunchRows";
-import { KEYS_ON_HOST } from "../../model/liveLaunchText";
+import { keyOnHost } from "../../model/liveLaunchText";
 import { placedText } from "../../lib/place";
 import { LiveRunOn } from "./LiveRunOn";
 import { FormButton, TextField } from "../../ui/Field";
@@ -15,8 +15,6 @@ import { dateTime, nsMilliseconds } from "../../lib/time";
 import { useTimeZone } from "../../state/timeZone";
 import { KeyValues } from "../../ui/KeyValues";
 
-/** A key or secret Live saves: nonempty, with no space or line break at either end (live/credentials.py). */
-const typed = (value: string) => value !== "" && value === value.trim();
 /** Live's refusal of a key request, as it said it; null for any other answer. */
 const refusalOf = (request: LiveRequest) => request.outcome === "refused" ? `${request.code ?? "Refused"} · ${request.message ?? ""}` : null;
 /** Why a key cannot be saved or removed now: the runs that hold `environment`'s keys, as Live refuses with
@@ -43,7 +41,8 @@ export function LiveCredentialsDialog({ view, actions, close }: {
   // drops it (one with no reply keeps its body in memory only, for Send again).
   const save = () => {
     if (!actions.saveCredentials) return;
-    const input = { environment, api_key: key, api_secret: secret };
+    // A copied key often brings a space or line break around it, which Live refuses (live/credentials.py).
+    const input = { environment, api_key: key.trim(), api_secret: secret.trim() };
     setRefused(null);
     void action.submit(async () => {
       const answered = await actions.saveCredentials!(input), refusal = refusalOf(answered);
@@ -53,7 +52,7 @@ export function LiveCredentialsDialog({ view, actions, close }: {
   };
   return <LiveDialogFrame notice={view.notice} open close={close} narrow title="Live settings" description="Exchange API keys for your Live runs, and where Live sends its notifications."
     footer={editing && !view.keysOnHost ? <><FormButton onClick={() => { clear(); edit(false); }}>Cancel editing</FormButton>
-      <FormButton primary type="submit" form={form} disabled={!actions.saveCredentials || action.busy || inUse.length > 0 || !typed(key) || !typed(secret)}>{action.busy ? "Submitting…" : "Save credentials"}</FormButton></>
+      <FormButton primary type="submit" form={form} disabled={!actions.saveCredentials || action.busy || inUse.length > 0 || !key.trim() || !secret.trim()}>{action.busy ? "Submitting…" : "Save credentials"}</FormButton></>
       : <FormButton onClick={close}>Done</FormButton>}>
     <div className="space-y-4">
       <LiveRunOn disabled={action.busy} />
@@ -66,8 +65,8 @@ export function LiveCredentialsDialog({ view, actions, close }: {
           ? "Binance Demo Trading keys, from binance.com demo trading (API Management). A demo run trades its own account and prices, never the real one."
           : "Keys of your real Binance Futures account. Turn withdrawals off and restrict the key to this server's IP."}</p>
       </div>
-      <LiveCredentialVersions demo={demo} credentials={versions} inUse={inUse} remove={actions.removeCredential && ((ref) => actions.removeCredential!(ref, environment))} />
-      {view.keysOnHost ? <p className="border-t border-line pt-4 text-dense text-fg-muted">{KEYS_ON_HOST}</p> : editing ? <form id={form} className="space-y-4 border-t border-line pt-4" onSubmit={(event) => { event.preventDefault(); save(); }}>
+      <LiveCredentialVersions demo={demo} credentials={versions} inUse={inUse} onHost={view.keysOnHost ? environment : null} remove={actions.removeCredential && ((ref) => actions.removeCredential!(ref, environment))} />
+      {view.keysOnHost ? <p className="border-t border-line pt-4 text-dense text-fg-muted">{keyOnHost(environment)}</p> : editing ? <form id={form} className="space-y-4 border-t border-line pt-4" onSubmit={(event) => { event.preventDefault(); save(); }}>
         <TextField label="API key" type="password" autoComplete="off" spellCheck={false} value={key} onValue={setKey} disabled={!actions.saveCredentials || action.busy} />
         <TextField label="API secret" type="password" autoComplete="new-password" spellCheck={false} value={secret} onValue={setSecret} disabled={!actions.saveCredentials || action.busy} />
         <p className="text-small text-fg-muted">Saving creates a local private version. It does not connect to the exchange or check the account. Saved secrets are never shown here.</p>
@@ -80,10 +79,10 @@ export function LiveCredentialsDialog({ view, actions, close }: {
   </LiveDialogFrame>;
 }
 
-function LiveCredentialVersions({ demo, credentials, inUse, remove }: {
-  demo: boolean; credentials: readonly LiveCredential[]; inUse: readonly LiveRun[]; remove?: (ref: string) => Promise<LiveRequest>;
+function LiveCredentialVersions({ demo, credentials, inUse, onHost, remove }: {
+  demo: boolean; onHost: LiveEnvironment | null; credentials: readonly LiveCredential[]; inUse: readonly LiveRun[]; remove?: (ref: string) => Promise<LiveRequest>;
 }) {
-  const zone = useTimeZone();
+  const zone = useTimeZone(), using = (credential: LiveCredential) => inUse.filter((run) => credential.runIds.includes(run.id));
   return <div className="space-y-3">
     {credentials.length === 0 ? <p className="text-fg-muted">No {demo ? "demo" : "live"} credential version is available.</p> : credentials.map((credential) => {
       const saved = dateTime(nsMilliseconds(credential.savedAt), zone, "millisecond");
@@ -95,8 +94,8 @@ function LiveCredentialVersions({ demo, credentials, inUse, remove }: {
         <details className="text-small text-fg-faint"><summary className="cursor-pointer">Version details</summary>
           <div className="mt-2 space-y-1 break-all font-mono"><p>{credential.ref}</p>{credential.runIds.map((id) => <p key={id}>{id}</p>)}</div>
         </details>
-        {credential.removed ? <p className="text-small text-fg-faint">Local copy removed · history retained</p> : <LiveCredentialRemove credentialRef={credential.ref} remove={remove}
-          inUse={inUse.filter((run) => credential.runIds.includes(run.id))} />}
+        {credential.removed ? <p className="text-small text-fg-faint">Local copy removed · history retained</p> : onHost ? <p className="text-small text-fg-muted">{busyText(using(credential))} {keyOnHost(onHost, credential.ref)}</p> : <LiveCredentialRemove credentialRef={credential.ref} remove={remove}
+          inUse={using(credential)} />}
       </div>;
     })}
   </div>;

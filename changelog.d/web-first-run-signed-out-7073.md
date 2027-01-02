@@ -1,0 +1,1 @@
+- Fixed — ide: a sign-in that expires during a deployment's first start says so, with the link to sign in again; the page used to stop without a word. A request to the ledger's setup then says AUTH_REQUIRED and not a JSON parse error (#7073)
