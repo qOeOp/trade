@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import ast
 from bisect import bisect_right
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 import csv
 from datetime import datetime
 from decimal import ROUND_HALF_EVEN, Decimal
@@ -115,8 +115,18 @@ def _rounded(mark: Decimal, places: int) -> Decimal:
     return mark.quantize(Decimal(1).scaleb(-places), ROUND_HALF_EVEN)
 
 
+type Places = Mapping[str, Sequence[tuple[int, int]]]
+"""By contract, its price precision in the run: [(from this close on, decimals)], as comparison._places gives it."""
+
+
+def _places_at(places: Places, symbol: str, minute: int) -> int | None:
+    """The contract's precision when the run valued `minute`; before its first bar that bar's, None when unknown."""
+    known = places.get(symbol) or ()
+    return known[max(bisect_right(known, minute + MINUTE_NS, key=lambda item: item[0]) - 1, 0)][1] if known else None
+
+
 def mark_rounding(compared: Iterable[Mapping], minute: int, cut: int, marks: Callable[[str], Mapping[int, Decimal] | None],
-                  places: Mapping[str, int]) -> Decimal | None:
+                  places: Places) -> Decimal | None:
     """The equity the run has over the replay at `minute` only because its marks are rounded (_rounded), while a
     replay's MARK is the archive's close: over the positions open at `cut`, each one's profit at the rounded close less
     that at the close, in binary floating point and rounded to money as Nautilus does it (rc7
@@ -127,16 +137,16 @@ def mark_rounding(compared: Iterable[Mapping], minute: int, cut: int, marks: Cal
     total = Decimal(0)
     for symbol, quantity, opened in _open(compared, cut):
         close = (marks(symbol) or {}).get(minute)
-        if opened is None or close is None or symbol not in places:
+        if opened is None or close is None or (precision := _places_at(places, symbol, minute)) is None:
             return None
         at_rounded, at_close = (Money(float(quantity) * (float(mark) - opened), usdt).as_decimal()
-                                for mark in (_rounded(close, places[symbol]), close))
+                                for mark in (_rounded(close, precision), close))
         total += at_rounded - at_close
     return total
 
 
 def stale_marks(compared: Iterable[Mapping], minute: int, since: int, cut: int, marks: Callable[[str], Mapping[int, Decimal] | None],
-                ranges: Callable[[str], Mapping[int, tuple[Decimal, Decimal]]], places: Mapping[str, int]) -> tuple[Decimal, Decimal] | None:
+                ranges: Callable[[str], Mapping[int, tuple[Decimal, Decimal]]], places: Places) -> tuple[Decimal, Decimal] | None:
     """The least and the most the run's equity can have over the replay's at `minute` when each contract held at `cut`
     was valued at some mark of that minute, or of `since`, in place of the minute's close: the archive's lowest and
     highest there (`ranges`). What is held both ways of one contract moves with no mark. None when a bar or a contract's
@@ -147,9 +157,9 @@ def stale_marks(compared: Iterable[Mapping], minute: int, since: int, cut: int, 
     least = most = Decimal(0)
     for symbol, quantity in held.items():
         close, seen = (marks(symbol) or {}).get(minute), ranges(symbol)
-        if close is None or symbol not in places or not {since, minute} <= seen.keys():
+        if close is None or (precision := _places_at(places, symbol, minute)) is None or not {since, minute} <= seen.keys():
             return None
-        ends = [quantity * (_rounded(mark, places[symbol]) - close) for mark in (
+        ends = [quantity * (_rounded(mark, precision) - close) for mark in (
             min(seen[since][0], seen[minute][0]), max(seen[since][1], seen[minute][1]))]
         least, most = least + min(ends), most + max(ends)
     return least, most
@@ -193,7 +203,7 @@ def equity_differences(run_equity: list[tuple[int, Decimal]], replayed: Mapping[
                        compared: list[dict] | None, taken: Mapping[int, int],
                        paused: Iterable[tuple[int, int]] = (),
                        marks: Callable[[str], Mapping[int, Decimal] | None] = lambda symbol: None,
-                       places: Mapping[str, int] = MappingProxyType({}), ranges: Ranges = lambda symbol, minutes: {},
+                       places: Places = MappingProxyType({}), ranges: Ranges = lambda symbol, minutes: {},
                        outages: Iterable[tuple[int, int]] = ()) -> list[dict]:
     """Each minute whose equities differ by more than native_reports.MONEY, with what the comparison knows of it (`cause`):
     `orders_differ` when a group that differs has a fill on either side by then (the equity follows the order

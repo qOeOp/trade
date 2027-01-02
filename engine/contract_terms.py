@@ -38,7 +38,10 @@ def loaded_terms(instrument) -> dict:
 def still_sendable(loaded: dict, exchange: dict) -> bool:
     """Whether a run on the loaded terms can go on with its orders and positions after the exchange changed them: the tick is a
     multiple of the exchange's, so every price stays valid; the step is the same, as an order at Binance fills in the new one and
-    Nautilus books the loaded one; the minimum notional did not grow, as a close in Hedge mode carries no reduce-only flag."""
+    Nautilus books the loaded one; the minimum notional did not grow, as a close in Hedge mode carries no reduce-only flag.
+    Terms that lack one are not."""
+    if any(terms.get(name) is None for terms in (loaded, exchange) for name in TERMS_COMPARED):
+        return False
     was, now = ({name: Decimal(str(terms[name])) for name in TERMS_COMPARED} for terms in (loaded, exchange))
     return was["price_increment"] % now["price_increment"] == 0 and was["size_increment"] == now["size_increment"] \
         and now["min_notional"] <= was["min_notional"]

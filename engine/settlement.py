@@ -135,17 +135,26 @@ def publish(port: int, instrument, trade: dict, now: int) -> None:
     run resumed with a position and no order, and a trade makes one. Nautilus's cache takes neither."""
     iid = str(instrument.id)
     symbol, venue = iid.rsplit(".", 1)
-    terms = instrument.to_dict()
     payload = {"type": "TradeTick", "instrument_id": iid, "price": trade["price"], "size": trade["size"],
                "aggressor_side": "SELL" if trade["seller"] else "BUY", "trade_id": trade["id"],
                "ts_event": now, "ts_init": now}
     trades = f"data.trades.{venue}.{symbol}"
-    for topic, kind, message in ((trades, "TradeTick", {**payload, "ts_event": now - 1, "ts_init": now - 1}),
-                                 (f"data.instrument.{venue}.{symbol}", "InstrumentAny", {terms.pop("type"): terms}),
-                                 (trades, "TradeTick", payload)):
-        with suppress(OSError):  # a slow answer of the Redis child, which may have taken it: one that never comes ends at APPLY_NS
-            redis_child.command(port, "XADD", STREAM, "MAXLEN", "100", "*", "topic", topic, "type", kind, "encoding", "json",
-                                "payload", json.dumps(message))
+    _send(port, trades, "TradeTick", {**payload, "ts_event": now - 1, "ts_init": now - 1})
+    hand(port, instrument)
+    _send(port, trades, "TradeTick", payload)
+
+
+def hand(port: int, instrument) -> None:
+    """Put the contract on STREAM: the Sandbox matches its orders on these terms from then on, and Nautilus's cache keeps its own."""
+    terms = instrument.to_dict()
+    symbol, venue = str(instrument.id).rsplit(".", 1)
+    _send(port, f"data.instrument.{venue}.{symbol}", "InstrumentAny", {terms.pop("type"): terms})
+
+
+def _send(port: int, topic: str, kind: str, message: dict) -> None:
+    with suppress(OSError):  # a slow answer of the Redis child, which may have taken it: a settlement's that never comes ends at APPLY_NS, a finer tick is sent again
+        redis_child.command(port, "XADD", STREAM, "MAXLEN", "100", "*", "topic", topic, "type", kind, "encoding", "json",
+                            "payload", json.dumps(message))
 
 
 def close(source: Strategy, position, cache, price: Decimal, now: int) -> str:

@@ -44,11 +44,12 @@ repeat, before any account slot is taken. **Start** takes the run's `source_sha2
 | the runner's clock against the venue's: at most 1000 ms ahead and 2500 ms behind | `LIVE_CLOCK`; an answer without a usable server time `LIVE_ACCOUNT_RESPONSE` |
 | the account read is at most 30 seconds old when judged | `LIVE_OBSERVATION_STALE` |
 
-- **Replay at wallet** on the launch page makes that evidence: the control replays the newest passed sealed run of the source
-  over its own window, on the Live run's contracts at the market's latest day, from the wallet the account check read, on
-  the execution image (`live/wallet_replay.py`). That run is one of its research or its closing test, and only a candidate
-  the closing test judged passing is replayed, its line closed or not. A contract that only listed after that window
-  has no bar in it and takes no part in the replay. The replay shows that this image trades
+- **Replay at wallet** on the launch page makes that evidence: the control replays the newest passed sealed run of the
+  source, whichever environment it ran in, over its own window in `bars`, on the Live run's contracts at the market's
+  latest day, from the wallet the account check read, on the execution image (`live/wallet_replay.py`). That run is one
+  of its research or its closing test, and only a candidate the closing test judged passing is replayed, its line closed
+  or not. A contract that only listed after that window has no bar in it and takes no part in the replay. A source that
+  subscribes to trades fails it (`TRADES_NOT_SERVED`), as it would in Live. The replay shows that this image trades
   these contracts from this wallet: change or choose no strategy by it. Nothing is stored but the passed attempt's
   `evidence` entry in the manifest of the run prepared after it: a run prepared without evidence is prepared again.
 - **Gate A** needs a sealed Paper run whose status is `complete`, of the same `source_sha256` on the same contract set and
