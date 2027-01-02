@@ -8,6 +8,7 @@ import { unresumable } from "../../model/recovery";
 import { LAG_MS, waitingText, waitingUntil } from "../../model/observation";
 import { copyText } from "../../lib/clipboard";
 import { locate, openSource } from "../../state/editors";
+import { isKnown } from "../../state/selection";
 import { activeRun, deleteDialog, deleting, startDialog, startPaper, stopDialog, resuming, useLifecycleBusy, useListingAt, useStartBlocked, useStartClosed, useStarting, useStopping } from "../../state/paper";
 import { resumePaper } from "../../state/paperRunActions";
 import { usePhone } from "../../state/phone";
@@ -109,7 +110,8 @@ export function DeleteButton({ run }: { run: PaperRun }) {
 }
 
 /** A run's actions on right-click: stop, find its version in the graph, open its source, copy its id. Resume and
- *  Delete are off while another lifecycle operation holds the lock, as on the tile. */
+ *  Delete are off while another lifecycle operation holds the lock, as on the tile; Open source where the line drawn does not
+ *  hold the version, whose source the page then lacks. */
 export function RunMenu({ run, children }: { run: PaperRun; children: ReactNode }) {
   const id = run.candidate ?? "", halting = useStopping(run), held = useLifecycleBusy("Resume", { run: runKey(run) }) !== null;
   if (usePhone()) return children;  // a phone reads: starting, stopping and deleting wait for Desktop layout
@@ -118,7 +120,7 @@ export function RunMenu({ run, children }: { run: PaperRun; children: ReactNode 
       {ACTIVE.has(run.state) && <MenuItem icon="stop" label={halting ? "Stopping…" : "Stop and seal…"} disabled={halting} run={() => stopDialog.set(run)} />}
       {(run.state === "ended" || run.state === "unsealed") && !unresumable(run) && <MenuItem icon="run" label="Resume this run" disabled={held} run={() => void resumePaper(run)} />}
       <MenuItem icon="locate" label="Locate version in graph" run={() => locate(id)} />
-      <MenuItem icon="file.python" label="Open source" run={() => openSource(id)} />
+      <MenuItem icon="file.python" label="Open source" disabled={!isKnown(id)} run={() => openSource(id)} />
       <MenuItem icon="copy" label="Copy run id" run={() => void copyText(runKey(run))} />
       {run.state === "sealed" && <><MenuSeparator /><MenuItem icon="delete" label="Delete run…" disabled={held} run={() => deleteDialog.set(run)} /></>}
     </>}>{children}</Menu>

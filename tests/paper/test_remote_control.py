@@ -46,6 +46,13 @@ class StartIdentityTests(unittest.TestCase):
                                      op_id=OP, research=mock.Mock(), leverage=leverage)
                 self.assertEqual(caught.code, "OP_ID_CONFLICT")
 
+    def test_a_lookup_names_what_another_computers_retry_is_checked_by(self):  # paper.remote_start.start (#7051)
+        daemon = new_daemon()
+        with mock.patch.object(db, "connect", connection), mock.patch.object(records, "paper_start_of", return_value=ROW):
+            found = daemon.start_result(OP)["run"]
+        self.assertEqual({key: found[key] for key in ("candidate", "leverage", "scope", "symbols")},
+                         {"candidate": "a@1", "leverage": "3", "scope": "symbols", "symbols": ["BTCUSDT"]})
+
     def test_a_retry_replays_only_a_start_that_chose_its_contracts_the_same_way(self):
         # The start stores how it chose its contracts (#4637): a retry naming them, taking the pool or taking the last
         # research replay's replays only a start declared the same way, even when the contracts would be equal; a

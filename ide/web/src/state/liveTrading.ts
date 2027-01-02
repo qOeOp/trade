@@ -13,6 +13,8 @@ import { liveFailure, livePlace, READING, type LiveRead } from "./livePlace";
 
 export const liveTrading = atom<LiveState>({ view: READING, actions: {}, read: false, places: [] });
 export const useLiveTrading = () => useAtom(liveTrading);
+/** The remote machine the launch page and the Live settings work with, once chosen. Not stored. */
+export const liveMachine = atom<Place>(null);
 
 const controls = new Map<Place, ReturnType<typeof livePlace>>();
 let poll: Poll | null = null;
@@ -46,8 +48,11 @@ function publish(): void {
 const readOf = ({ live }: Machine): LiveRead | null => live.error ?? (live.value ? { home: live.value as LiveHomeDto } : null);
 /** Takes the machines as they were last read: one registered since joins, one removed goes. */
 function takeMachines(all: readonly Machine[]): void {
-  // A name registered again is another machine: what the one before it said is not its.
-  for (const [name, key] of keys) if (!all.some((machine) => machine.name === name && machine.fingerprint === key)) { controls.delete(name); taken.delete(name); keys.delete(name); }
+  // A name registered again is another machine: what the one before it said, and its being chosen, are not its.
+  for (const [name, key] of keys) if (!all.some((machine) => machine.name === name && machine.fingerprint === key)) {
+    controls.delete(name); taken.delete(name); keys.delete(name);
+    if (liveMachine.get() === name) liveMachine.set(null);
+  }
   for (const machine of all) {
     keys.set(machine.name, machine.fingerprint);
     if (!controls.has(machine.name)) controls.set(machine.name, livePlace(machine.name, () => readMachine(machine.name).then(() => {}, () => {}), publish));

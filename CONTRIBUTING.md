@@ -15,7 +15,7 @@ and indexed: leave out credentials, tokens and Live or Paper execution records.
 ## Pull requests
 
 - Base every pull request on `main`, one root cause each; never stack one on another, since the quality checks run
-  only for pull requests into `main`.
+  only for pull requests into `main` or a release branch.
 - Fill in [`.github/pull_request_template.md`](.github/pull_request_template.md). The title is
   `type(scope): description` with one lowercase scope; check it with
   `bash .github/scripts/validate-pr-title.sh "<title>"`. Report only checks you actually ran.
@@ -32,7 +32,7 @@ Python 3.14 and [uv](https://docs.astral.sh/uv/):
 
 ```bash
 uv sync --frozen
-uv run --frozen python .github/scripts/run-tests.py   # the tests, one process per module, as CI runs them
+uv run --frozen python .github/scripts/run-tests.py   # the tests, several processes at once, as CI runs them
 uv run --frozen ruff check .
 uv run --frozen mypy
 ```

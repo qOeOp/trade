@@ -174,7 +174,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(len({case["id"] for case in every}), len(every))
         for case in every:
             self.assertEqual(set(case), {"id", "origin", "defect", "generator", "params", "anchor", "counted",
-                                         "applies_if", "retired"}, case["id"])
+                                         "applies_if"}, case["id"])
             self.assertTrue(set(case["counted"]) <= {"UNPROTECTED_POSITION", "INTEGRITY_REPORTED_FAILED",
                                                      "DENIED_REJECTED_COUNT_MISMATCH"}, case["id"])
 

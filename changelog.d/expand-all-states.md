@@ -1,0 +1,1 @@
+- Fixed — Web: "Expand all" and "Collapse all" on the closing-history page are greyed while they would do nothing, at the click, before many lines have drawn.

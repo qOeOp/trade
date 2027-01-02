@@ -26,7 +26,7 @@ const editor = async (search, page, { type = "navigate", referrer = "" } = {}) =
     react: { ...React, useSyncExternalStore: (_subscribe, get) => get() },
     "model/view": { useView: () => ({ line: { name: "" }, widgets: [] }), useWidget: () => undefined },
     "state/update": { viewStatus: { get: () => ({ text: refusal, busy: false }), subscribe: () => () => {} } },
-    "state/editors": { useOpenFile: () => ({ id: null, diff: false, pinned: false }) },
+    "state/editors": { useComparing: () => false }, "state/selection": { useSelection: () => null },
     "state/stage": { chooseStage() {} },
     "state/market": { useMarketView: () => ({ path: [], coin: null }), useSnapshot: () => null },
     "state/shown": { useShown: () => ({ version: null, stage: null, run: null, trial: null }) },

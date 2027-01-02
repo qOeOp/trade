@@ -1,5 +1,5 @@
 name: Select component CI
-description: Compare the checked-out PR merge tree with its base, failing on diff errors.
+description: Compare the checked-out PR merge tree with its base, or a push with the commit before it, failing on diff errors.
 inputs:
   paths:
     description: >-
@@ -9,7 +9,7 @@ inputs:
     default: ''
 outputs:
   changed:
-    description: Whether this component must run (always true outside pull requests).
+    description: Whether this component must run (true outside pull requests, unless a push changes no named path).
     value: ${{ steps.paths.outputs.changed }}
 runs:
   using: composite
@@ -18,7 +18,7 @@ runs:
       shell: bash
       env:
         CI_EVENT_NAME: ${{ github.event_name }}
-        CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         CI_WORKFLOW: ${{ github.workflow_ref }}
         CI_PATHS: ${{ inputs.paths }}
       run: python3 .github/scripts/ci-paths.py

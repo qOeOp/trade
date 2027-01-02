@@ -305,7 +305,7 @@ def seeded(agent: Agent, release: str) -> int:
 
 def researched(agent: Agent, release: str) -> int:
     """A registered and sealed research replay in the ledger, its precheck, review and line; the registration."""
-    registration = registered(agent, seeded(agent, release), release=release)
+    registration = registered(agent, seeded(agent, release))
     ran = agent.result(replay(agent, registration))
     check(f"registration and a research replay pass on {RELEASES[release]['version']}", ran["status"] == "passed",
           {key: ran.get(key) for key in ("trial_id", "status", "image_ref")})
@@ -315,15 +315,13 @@ def researched(agent: Agent, release: str) -> int:
     return registration
 
 
-def registered(agent: Agent, review: int, retry_of: int | None = None, candidate: str = "rehearsal@1", release: str = "new") -> int:
+def registered(agent: Agent, review: int, retry_of: int | None = None, candidate: str = "rehearsal@1") -> int:
     first, last, _ = quarters()
-    # A 0.9 release still asks for these; this goes once the newest release is 0.10 (#6455).
-    earlier = release == "old" and RELEASES["old"]["version"].startswith("0.9.")
-    outcomes = dict.fromkeys(("improved", "not_significant", "loss", *(("zero_activity", "invalid") if earlier else ())), "The rehearsal goes on.")
+    outcomes = dict.fromkeys(("improved", "not_significant", "loss"), "The rehearsal goes on.")
     body = {"prediction": {"mechanism": [], "outcomes": outcomes}, "control_trial_id": None, "sources": [], "comparison": None,
             "rationale": {"external": "", "local": "", "conjecture": "None: a rehearsal of the setup."},
             "grid": [candidate], "prechecks": {candidate: review},
-            **({"retry_of": retry_of} if retry_of else {}), **({"conditions": "One fixed contract."} if earlier else {})}
+            **({"retry_of": retry_of} if retry_of else {})}
     (DATA / "workspace/body.json").write_text(json.dumps(body))
     return agent.run("registration_add", body="body.json", line="rehearsal", runner=[
         "--symbols", "BTCUSDT", "--start", f"{first}T00:00:00Z", "--end", f"{last}T00:00:00Z"])["registration_id"]

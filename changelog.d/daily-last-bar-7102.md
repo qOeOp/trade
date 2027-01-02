@@ -1,0 +1,1 @@
+- Fixed — Live's daily comparison tells an order that only the replay had sent on a day's last bar, such as an exit, with the next day's: that day it read as the window's end, and the next day it was dated too early to be told. A trade that parted by what one side alone did is dated a minute after it (#7102).

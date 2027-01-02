@@ -8,7 +8,7 @@ import { useStageReading } from "../../state/stageReading";
 import { Eased } from "../../ui/Eased";
 import { Skeleton } from "../../ui/Missing";
 import { CardGroup, Section } from "../../ui/Section";
-import { Calendar } from "../analytics/Calendar";
+import { Calendar, WEEK } from "../analytics/Calendar";
 import { PnlBridge } from "../analytics/Bridge";
 import { MarketExposure, PeriodsAndRegimes } from "../analytics/MarketExposure";
 import { CostsAndCapacity, Reliability } from "../analytics/Reliability";
@@ -70,7 +70,7 @@ function PerformanceSkeleton() {
           <div className="flex items-center justify-between gap-2">
             <Skeleton className="w-20" /><Skeleton className="w-10" />
           </div>
-          <div className="grid grid-cols-7 gap-0.5">{["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((w) => <span key={w} className="text-center text-small text-fg-faint">{w}</span>)}</div>
+          <div className="grid grid-cols-7 gap-0.5">{WEEK.map((w) => <span key={w} className="text-center text-small text-fg-faint">{w}</span>)}</div>
           <div className="grid grid-cols-7 gap-0.5 auto-rows-9">
             {Array.from({ length: 28 }, (_, i) => <span key={i} className="skeleton rounded-card opacity-45" />)}
           </div>

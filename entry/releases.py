@@ -106,5 +106,12 @@ def later(found: list[Release], services: str) -> list[Release]:
     """What the services of version `services` may move to, first the newest of their line, then the newest of a later
     line, which only the user's confirmation moves to."""
     running = parse(services)
-    return [release for release, own in zip(newest(found, services), (True, False), strict=True)
-            if release.version > running and (line(release.version) == line(running)) is own]
+    newer = sorted((release for release in found if not release.withdrawn and release.version > running),
+                   key=lambda release: release.version)
+    return [group[-1] for own in (True, False)
+            if (group := [release for release in newer if (line(release.version) == line(running)) is own])]
+
+
+def beyond(found: list[Release], services: str) -> Release | None:
+    """The newest release of a later line than that of version `services`; None without one."""
+    return next((release for release in later(found, services) if line(release.version) != line(parse(services))), None)

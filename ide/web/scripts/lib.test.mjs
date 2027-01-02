@@ -136,6 +136,11 @@ import { loader, namespace } from "./load.mjs";
     for (const ask of [() => api.makeKey(), () => api.askSetup("o/r")]) assert.deepEqual({ ...await ask() }, { code: "SETUP_UNAVAILABLE", message: "TypeError: Failed to fetch" });
   });
 
+  test("a setup request of an expired sign-in says so, not that its page is no JSON", async () => {
+    const { askSetup } = await loader({ stubs: { "lib/transport": { pageFetch: async () => new Response("<html>", { status: 401 }) } } }).namespace("lib/setupApi.ts");
+    assert.equal((await askSetup({ local: true })).code, "AUTH_REQUIRED");
+  });
+
   test("a step reads as a sentence without the remote's host", async () => {
     const { stepLine } = await setupApi();
     assert.equal(stepLine("reading https://doltremoteapi.dolthub.com/o/r"), "Reading o/r…");
@@ -189,3 +194,18 @@ import { loader, namespace } from "./load.mjs";
     assert.equal(p.timers.length, 1);
   });
 }
+
+test("a shortcut acts on what is seen: never behind a dialog but the one it closes, and in a field only when it may", async () => {
+  let press, dialog = null;
+  const window = { addEventListener: (_, on) => { press = on; }, removeEventListener() {} };
+  Object.assign(globalThis, { window, document: { querySelector: () => dialog } });
+  const { bind } = await loader().namespace("lib/keys.ts"), ran = [];
+  bind([{ keys: "b", run: () => ran.push("b") }, { keys: "k", whileTyping: true, closes: () => dialog === "palette", run: () => ran.push("k") }]);
+  const on = (open, tagName) => {
+    ran.length = 0;
+    dialog = open;
+    for (const key of ["b", "k"]) press({ key, code: key, target: { tagName, matches: (found) => found.includes(tagName.toLowerCase()) }, getModifierState: () => false, preventDefault() {} });
+    return ran.join("");
+  };
+  assert.deepEqual([on(null, "BUTTON"), on(null, "INPUT"), on("settings", "BUTTON"), on("settings", "INPUT"), on("palette", "INPUT")], ["bk", "k", "", "", "k"]);
+});

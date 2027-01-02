@@ -1,0 +1,4 @@
+- Fixed — Paper: `paper start --remote` with the operation ID of an earlier start is refused `OP_ID_CONFLICT` when it asks another leverage, contracts or way of choosing them, as a start on this computer is. It answered with the earlier run as if it were the one asked for (#7051).
+- Fixed — Live: when Docker cannot read or describe the execution image, preparing a run says so (`LIVE_DOCKER_UNAVAILABLE`), no longer that Live's own records cannot be read (#7052).
+- Changed — `judgment_add` takes its subjects as `subject`, the option's own name, no longer `subjects` (#7063).
+- Fixed — Paper: a request body over its limit is refused 413 with that limit, no longer 415 with "64 KiB" whatever the limit; the help of `candidate publish` and `paper start` says a source names all of PAPER_RECOVERY, on_save and on_load (#7063).

@@ -38,7 +38,7 @@ function Panel({ symbols, edit, focus }: { symbols: readonly string[]; edit?: Ed
     e.stopPropagation();
     if (e.metaKey || e.ctrlKey || (e.target as HTMLInputElement).type === "text") { e.preventDefault(); enter(); }
   };
-  const note = edit && found.bad.length ? `Not a Binance symbol: ${found.bad.slice(0, 3).join(", ")}` : null;
+  const note = edit && found.bad.length ? `Not a USDT contract: ${found.bad.slice(0, 3).join(", ")}` : null;
   return <div className="flex flex-col gap-2 p-2 text-dense" onKeyDown={key}>
     {edit?.whole ? <p className="grid h-60 place-items-center text-center text-fg-faint">{edit.whole}</p> : <>
       <div className="flex items-center gap-2">

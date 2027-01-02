@@ -65,7 +65,7 @@ export function VersionTree({ widget: rawWidget }: { widget: LineageWidget }) {
           return (
             <TreeRow key={id} {...item.getProps()} onClick={() => toggleBranch(f.id)} className="group"
                      level={level} folder={false} expanded={false} selected={false}>
-              <span className="inline-flex items-center gap-1.5 rounded-control border border-dashed border-line-strong bg-well/80 px-1.5 py-px text-small text-fg-muted group-hover:border-fg-faint group-hover:text-fg">
+              <span className="inline-flex items-center gap-1.5 rounded-control border border-dashed border-line-strong bg-island-alt px-1.5 py-px text-small text-fg-muted group-hover:border-fg-faint group-hover:text-fg">
                 <span className="text-fg">{f.expanded ? "▾" : "▸"}</span>
                 <span className="font-medium text-fg">{f.expanded ? `Fold ${f.nodes.length} unrecommended` : `${f.nodes.length} unrecommended folded`}</span>
                 <span className="font-mono text-fg-faint">· {f.rangeLabel}</span>

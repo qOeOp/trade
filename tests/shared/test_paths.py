@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from shared.paths import temporary_path
+from shared.paths import inside, is_temporary, temporary_path
 from tests.helpers import refused
 
 
@@ -32,6 +32,10 @@ class TemporaryPathTests(unittest.TestCase):
         escape = self.root / "escape"
         os.symlink(Path.home(), escape)
         self.assertEqual(self.code(escape / "inside", require_new=False), "NOT_TEMPORARY_PATH")
+        # What keeps an active ledger or market out of the checkout.
+        places = (self.root, self.root / "new", self.root.parent, escape / "new")
+        self.assertEqual([inside(path, self.root) for path in places], [True, True, False, False])
+        self.assertEqual([is_temporary(path) for path in (self.root, Path.home() / "work")], [True, False])
 
     def test_existing_paths_including_dangling_links_are_refused_when_new_is_required(self):
         (self.root / "file").write_text("x")

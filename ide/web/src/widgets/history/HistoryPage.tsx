@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { memo, useCallback, useDeferredValue, useMemo, useState, type ReactNode } from "react";
 import { plural } from "../../lib/format";
 import type { HistoryLine, HistoryRow } from "../../lib/historyApi";
 import { cause, CAUSES_SAID, colourWords, noEdge, ordered, type Cause, type Metric, type Order } from "../../model/history";
@@ -46,27 +46,37 @@ function Box({ note, actions, children }: { note: ReactNode; actions?: ReactNode
   );
 }
 
+type Shown = { lines: readonly HistoryLine[]; slots: Slots; metric: Metric; order: Order; off: (r: HistoryRow) => boolean; shortDays: number; picked: Picked };
+
 /** Every line as an accordion in one box, "Does any participant pass the closing rule?": the column heads, then a head row
- *  per line, the first line open; a click on a head row opens or closes its line, and the box's bar opens or closes all. */
-function Lines({ lines, slots, metric, order, off, shortDays, picked }: {
-  lines: readonly HistoryLine[]; slots: Slots; metric: Metric; order: Order; off: (r: HistoryRow) => boolean; shortDays: number; picked: Picked;
-}) {
-  const [opened, setOpened] = useState<ReadonlySet<string> | null>(null), summaries = useResearchLines().lines;
-  const first = openingLine(lines, (l) => leading(l, l.rows.filter((r) => !off(r)))), open = opened ?? new Set(first ? [first.line] : []);
-  const texts = useMemo(() => pageTexts(lines), [lines]), toggle = (name: string) => { const next = new Set(open); if (!next.delete(name)) next.add(name); setOpened(next); };
+ *  per line, the first line open; a click on a head row opens or closes its line, and the box's bar opens or closes all, each
+ *  greyed while it has nothing to do. Many lines take long to draw open, so the bar answers a click first and the rows follow. */
+function Lines(p: Shown) {
+  const { lines, off } = p, [opened, setOpened] = useState<ReadonlySet<string> | null>(null);
+  const first = openingLine(lines, (l) => leading(l, l.rows.filter((r) => !off(r))))?.line, open = openLines(opened, first);
+  const set = useCallback((name: string, on: boolean) => setOpened((now) => { const next = new Set(openLines(now, first)); if (on) next.add(name); else next.delete(name); return next; }), [first]);
+  const all = (label: string, idle: boolean, run: () => void) => <TextButton aria-disabled={idle || undefined} onClick={idle ? undefined : run}>{label}</TextButton>;
   return (
     <Box note={`${plural(lines.length, "line")} · each segment replayed from flat`} actions={<>
-      <TextButton onClick={() => setOpened(new Set(lines.map((l) => l.line)))}>Expand all</TextButton>
-      <TextButton onClick={() => setOpened(new Set())}>Collapse all</TextButton></>}>
-      {lines.map((line) => {
-        const rows = ordered(line.rows, order), shown = rows.filter((r) => !off(r));
-        return <LineRow key={line.line} line={line} cols={slotted(line, slots)} texts={texts} near={leading(line, shown)} prefix={commonPrefix(line.rows.map((r) => r.candidate))}
-                        groups={groups(shown)} metric={metric} shortDays={shortDays} picked={picked} hidden={verdictCounts({ ...line, rows: line.rows.filter(off) })}
-                        summary={summaries.find((s) => s.name === line.line)?.summary} open={open.has(line.line)} toggle={() => toggle(line.line)} />;
-      })}
+      {all("Expand all", lines.every((l) => open.has(l.line)), () => setOpened(new Set(lines.map((l) => l.line))))}
+      {all("Collapse all", !lines.some((l) => open.has(l.line)), () => setOpened(new Set()))}</>}>
+      <Rows {...p} opened={useDeferredValue(opened)} first={first} set={set} />
     </Box>
   );
 }
+
+/** The open lines: those the user left open, before that the first. */
+const openLines = (opened: ReadonlySet<string> | null, first: string | undefined): ReadonlySet<string> => opened ?? new Set(first === undefined ? [] : [first]);
+
+const Rows = memo(function Rows({ lines, slots, metric, order, off, shortDays, picked, opened, first, set }: Shown & { opened: ReadonlySet<string> | null; first: string | undefined; set: (name: string, on: boolean) => void }) {
+  const texts = useMemo(() => pageTexts(lines), [lines]), summaries = useResearchLines().lines, shownOpen = openLines(opened, first);
+  return lines.map((line) => {
+    const rows = ordered(line.rows, order), shown = rows.filter((r) => !off(r)), open = shownOpen.has(line.line);
+    return <LineRow key={line.line} line={line} cols={slotted(line, slots)} texts={texts} near={leading(line, shown)} prefix={commonPrefix(line.rows.map((r) => r.candidate))}
+                    groups={groups(shown)} metric={metric} shortDays={shortDays} picked={picked} hidden={verdictCounts({ ...line, rows: line.rows.filter(off) })}
+                    summary={summaries.find((s) => s.name === line.line)?.summary} open={open} toggle={() => set(line.line, !open)} />;
+  });
+});
 
 /** The page's scroll pane, its size told to what it holds; a component of its own, so that a page that first showed why
  *  the history cannot be read measures the pane once it draws it. */

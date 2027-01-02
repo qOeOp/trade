@@ -469,7 +469,7 @@ def _compare_messages(run: dict, name: str) -> list[tuple[str, str]]:
         first = (record.get("unexplained") or [{}])[0].get("at") or "?"
         result.append((f"{run_id}:compare:{day}",
                        f"{name}: replayed to the end of {day}, {record['unexplained_count']} of its decisions differ "
-                       f"from the replay's with no known cause (the first at {first}). The run goes on; "
+                       f"from the replay's with no known cause, or have an order that only one side had refused (the first at {first}). The run goes on; "
                        f"`live compare` shows each one."
                        + (" Demo prices are not the archive's: this is no evidence of consistency." if demo(run)
                           else "")))

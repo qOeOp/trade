@@ -85,8 +85,8 @@ not a substitute for the disposition.
   archive gaps no import fills). Other contracts
   and kinds, and months before its range, you add with `market_follow`: at once for what the line
   already uses, a new contract or kind only with a chosen line's start. A call replaces the range: start from `market_import_state`'s `scope`
-  and only widen it, never narrow what the user authorized. Bars of a month the market holds take
-  no added contract (`MONTH_EXISTS`), so name the contracts `market_coverage` holds.
+  and only widen it, never narrow what the user authorized. A contract added to
+  `bar_symbols` gets the held months from `bars_from` on too; `contracts_missing` lists those still to come.
 
 ## Inferred quotes and low activity
 

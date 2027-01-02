@@ -28,7 +28,7 @@ function SplitBar({ betaReturn, alphaReturn }: { betaReturn: number | null; alph
     const aPct = Math.round((aAbs / span) * 100), bPct = 100 - aPct;
     return (
       <div className="flex flex-col gap-1">
-        <div className="flex h-1 overflow-hidden rounded-full bg-well">
+        <div className="flex h-1 overflow-hidden rounded-full bg-pressed">
           <div className="bg-fg-muted opacity-55 transition-[width] duration-150" style={{ width: `${bPct}%` }} />
           <div className="bg-fg transition-[width] duration-150" style={{ width: `${aPct}%` }} />
         </div>
@@ -42,7 +42,7 @@ function SplitBar({ betaReturn, alphaReturn }: { betaReturn: number | null; alph
   const maxSide = Math.max(bAbs, aAbs), bHalf = Math.round((bAbs / maxSide) * 50), aHalf = Math.round((aAbs / maxSide) * 50);
   return (
     <div className="flex flex-col gap-1">
-      <div className="relative h-1 overflow-hidden rounded-full bg-well">
+      <div className="relative h-1 overflow-hidden rounded-full bg-pressed">
         <span className="absolute inset-y-0 left-1/2 w-px bg-line-strong" />
         <div className="absolute inset-y-0 bg-fg-muted opacity-55"
              style={betaReturn >= 0 ? { left: "50%", width: `${bHalf}%` } : { right: "50%", width: `${bHalf}%` }} />

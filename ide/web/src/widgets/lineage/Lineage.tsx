@@ -120,7 +120,7 @@ export function Lineage({ widget }: { widget: LineageWidget }) {
                 </Tip>
               </>}
               {counts.all > counts.core && <span className="shrink-0">·</span>}
-              {(mode !== "core" || expanded.size > 0) && (
+              {counts.all > counts.core && (mode !== "core" || expanded.size > 0) && (
                 <TextButton size="text" className="shrink-0" onClick={fold}>
                   Fold unpassed
                 </TextButton>

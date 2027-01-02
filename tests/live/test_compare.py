@@ -417,7 +417,24 @@ class Compare(unittest.TestCase):
                   {"event": "entry_held", "client_order_id": "O-1"}, {"event": "entry_held", "client_order_id": "O-4"},
                   {"event": "entry_held", "client_order_id": "O-7"}]  # its source cancelled it while it was held
         self.assertEqual(compare.gate(events), {"released": ["O-1"], "withdrawn": ["O-2", "O-7"], "denied": ["O-6"],
-                                                "refused": [5]})
+                                                "sent": ["O-2", "O-3"]})
+
+    def test_an_entry_refused_as_the_run_ended_explains_no_other_decision_of_the_replays(self):
+        """#7057: the journal names no contract of it, so it explained what the replay alone decided on any within a minute."""
+        pack = Pack(self.root)
+        last = close_of(pack.minutes - 1)
+        with (self.root / "runs" / pack.run_id / "out" / "events.jsonl").open("r+") as stream:
+            text = stream.read().removesuffix('{"torn')
+            stream.seek(0)
+            stream.truncate()
+            stream.write(text + json.dumps({"event": "entry_refused", "client_order_id": "L2-E", "ts_init": last, "held_ns": 10**9,
+                                            "observed_ns": last + 11 * 10**8}) + "\n")
+        for at, judged in ((last, ("window_end", False)), (last - MINUTE, ("unexplained", True))):  # its own decision, and one before it
+            with self.subTest(at=at):
+                shutil.rmtree(self.root / "out", ignore_errors=True)
+                _, result = self.compared(pack, replay_events=[*trade("R", "R-1", "0.00004"), order("R2-E", "ENTRY", "BUY", at),
+                                                               fill("R2-E", at, "100.0", "BUY", "R-2", "0.00004")])
+                self.assertEqual((result["groups"][1]["cause"], result["groups"][1]["look_ahead_suspect"]), judged)
 
     def test_a_longer_kline_that_never_came_is_an_input_the_comparison_names(self):
         kind, stamp = "BTCUSDT-PERP.BINANCE-5-MINUTE-LAST-EXTERNAL", 300 * 10**9 - 10**6
@@ -452,6 +469,66 @@ class Compare(unittest.TestCase):
         self.assertEqual(result["equity"]["run"][0], [START, "57.5"])
         self.assertEqual(Decimal(summary["equity_max_difference"]), 0)
         self.assertEqual((result["environment"], result["note"]), ("live", None))
+
+    def test_an_order_refused_on_one_side_alone_is_told_with_the_unexplained_decisions(self):
+        """#7054: Live's daily comparison counts and tells this list, and the group of a stop Binance alone refused is the same."""
+        pack = Pack(self.root)
+        reports = self.root / "runs" / pack.run_id / "out" / "evidence" / "reports-9" / "order_events.jsonl.gz"
+        for kind, told in (("OrderRejected", ["same"]), ("OrderCanceled", [])):
+            with self.subTest(kind):
+                ended = {"type": kind, "client_order_id": "L-S", "instrument_id": BTC, "ts_event": close_of(3) + 10**6}
+                with gzip.open(reports, "wt") as stream:
+                    stream.writelines(json.dumps(event) + "\n" for event in [*pack.orders, ended])
+                shutil.rmtree(self.root / "out", ignore_errors=True)
+                _, result = self.compared(pack)
+                self.assertEqual([row["class"] for row in self.found["unexplained"]], told)
+                self.assertEqual([row["at_ns"] for row in self.found["unexplained"]], [close_of(3) + 10**6] * len(told))
+                self.assertEqual(rerun.divergence({**result, "summary": {}}) is not None, bool(told))
+
+    def test_what_is_told_of_a_trade_is_dated_when_it_came_about_not_at_the_entry(self):
+        """#7054: dated at the entry, a stop refused or an exit decided otherwise on a later day was never told."""
+        pack = Pack(self.root)
+        reports = self.root / "runs" / pack.run_id / "out" / "evidence" / "reports-9" / "order_events.jsonl.gz"
+        entry, stop, target = [pack.orders[0], pack.orders[1] | {"last_px": "99.9"}], pack.orders[2], pack.orders[3]  # at another price, as in Live
+
+        def refused(at):
+            return {"type": "OrderRejected", "client_order_id": "L-S", "instrument_id": BTC, "ts_event": close_of(at)}
+        other = trade("R", "R-1", "0.00004")[:2]
+        kept = order("R-S", "STOP_LOSS", "SELL", close_of(3), price=None, trigger="95.0", kind="STOP_MARKET")
+        for run, replay, dated in (([stop, refused(7)], [*other, kept], [7]),  # refused at its trigger, long after it was sent
+                                   ([target | {"ts_init": close_of(7)}], other, [7]),  # an exit of its own
+                                   ([target | {"ts_init": close_of(5)}, stop, refused(8)], [*other, kept], [5, 8])):  # both
+            with self.subTest(dated=dated):
+                shutil.rmtree(self.root / "out", ignore_errors=True)
+                with gzip.open(reports, "wt") as stream:
+                    stream.writelines(json.dumps(event) + "\n" for event in [*entry, *run])
+                self.compared(pack, replay_events=replay)
+                self.assertEqual([row["at_ns"] for row in self.found["unexplained"]], [close_of(at) for at in dated])
+
+    def test_an_exit_of_the_replays_alone_on_a_days_last_bar_is_told_the_next_day_and_once(self):
+        """#7102: the day reads it as its window's end, and dated by its decision it was too early for the next."""
+        pack = Pack(self.root)
+        reports = self.root / "runs" / pack.run_id / "out" / "evidence" / "reports-9" / "order_events.jsonl.gz"
+        cut = START + 6 * MINUTE
+        exit_ = order("R-T", "TAKE_PROFIT", "SELL", cut - 10**6, price="110.0")
+        later = pack.orders[3] | {"ts_init": cut + 3 * MINUTE}  # the run's own exit, which pairs with the replay's the next day
+        both = pack.orders[3] | {"ts_init": cut + 10**9, "price": "120.0"}  # its exit of the same bar, at another price
+        stop = order("R-S", "STOP_LOSS", "SELL", cut + 10 * 10**9, price=None, trigger="95.0", kind="STOP_MARKET")  # no day 1 can see it
+        sized = pack.orders[3] | {"ts_init": cut + 10**9, "price": "110.0"}
+        for entry, run, more, days in ((pack.orders[:2], [], [], (0, 1)), (pack.orders[:2], [later], [], (0, 1)),
+                                       (pack.orders[:2], [both], [], (1, 0)), (pack.orders[:2], [both], [stop], (1, 0)),
+                                       # Parted at the entry first, so the day does not read it as its window's end.
+                                       ([pack.orders[0] | {"price": "99.0"}, pack.orders[1]], [sized], [], (1, 0)),
+                                       ([pack.orders[0], pack.orders[1] | {"last_px": "99.9"}], [], [], (1, 0))):
+            with self.subTest(days=days, run=len(run), more=len(more), entry=entry[1]['last_px']):
+                with gzip.open(reports, "wt") as stream:
+                    stream.writelines(json.dumps(event) + "\n" for event in [*entry, *run])
+                told = []
+                for since, until in ((0, cut), (cut, START + 12 * MINUTE)):
+                    shutil.rmtree(self.root / "out", ignore_errors=True)
+                    self.compared(pack, replay_events=[*trade("R", "R-1", "0.00004")[:2], exit_, *(more if until > cut else [])], until=until)
+                    told.append(sum(since <= row["at_ns"] < until for row in self.found["unexplained"]))
+                self.assertEqual(tuple(told), days)
 
     def test_a_comparison_puts_comparison_json_in_place_durably(self):
         pack = Pack(self.root)
@@ -499,6 +576,15 @@ class Compare(unittest.TestCase):
         self.assertEqual(compare.read_pack(self.root / "runs" / pack.run_id)["orders"], whole["orders"])
         second, _ = compare.segment(whole, 2)
         self.assertEqual({event["client_order_id"] for event in second["orders"]}, {"M-E", "M-S", "M-T"})
+
+    def test_a_segment_of_one_whole_minute_is_compared_and_one_without_any_is_refused(self):
+        """#7058: the daily comparison passes an empty segment over, orders of its only minute included."""
+        pack = Pack(self.root)
+        given, _ = self.compared(pack, until=START + MINUTE)
+        self.assertEqual((given["start"], given["end"]), (START, START + MINUTE))
+        with self.assertRaises(Refusal) as caught:
+            self.compared(pack, until=START + MINUTE - 10**6)
+        self.assertEqual(caught.exception.code, "LIVE_COMPARE_EMPTY")
 
     def test_a_pack_whose_source_changed_or_that_never_warmed_is_refused(self):
         for given, code in (({"source": b"changed"}, "LIVE_IDENTITY_CHANGED"), ({"warmed": False}, "LIVE_COMPARE_EMPTY")):

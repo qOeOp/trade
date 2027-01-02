@@ -32,7 +32,8 @@ class ProfileTests(unittest.TestCase):
         self.write("copy", {"name": "copy", "holds": "market", "kind": "isolated", "root": "/srv/copy"})
         self.assertEqual(sorted(db.profiles()), ["research"])
         self.assertEqual(profiles.market(None)["root"], "/srv/market")
-        self.assertEqual(profiles.market("copy")["kind"], "isolated")
+        for named in ("copy", str(self.home / "copy.json")):
+            self.assertEqual(profiles.market(named)["kind"], "isolated")
         self.assertEqual(refused(profiles.market, "research").code, "LEDGER_KIND")
         self.write("rootless", {"name": "rootless", "holds": "market", "kind": "isolated"})
         self.assertEqual(refused(profiles.market, "rootless").code, "LEDGER_KIND")

@@ -3,8 +3,9 @@ import type { LineageWidget, SourcesWidget } from "../model/types";
 import { useView, useWidget } from "../model/view";
 import { useAtom } from "../state/atom";
 import { viewStatus } from "../state/update";
-import { useOpenFile } from "../state/editors";
+import { useComparing } from "../state/editors";
 import { useMarketView, useSnapshot } from "../state/market";
+import { useSelection } from "../state/selection";
 import { useShell } from "../state/shell";
 import { useShown } from "../state/shown";
 import { Crashed } from "../ui/Crashed";
@@ -25,11 +26,11 @@ import { Island } from "./Island";
 export function Editor() {
   const lineage = useWidget<LineageWidget>("lineage");
   const sources = useWidget<SourcesWidget>("sources");
-  const { id, diff, pinned } = useOpenFile();
+  const id = useSelection(), diff = useComparing();
   const { page, last } = useShell();
   const files = page === "research" && last.left === "sources", runs = page === "runs", market = page === "market", history = page === "history";
   const Lineage = RENDERERS.lineage.Component;
-  const code = files && id ? { id, diff, pinned, widget: sources } : null;
+  const code = files && id ? { id, diff, widget: sources } : null;
   const view = useView(), none = !view.line.name, status = useAtom(viewStatus);
   return (
     <Island id="editor" header={code && <SourceBar {...code} />}>

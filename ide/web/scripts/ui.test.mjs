@@ -262,11 +262,12 @@ import { loader } from "./load.mjs";
 
 // A page over the IDE (ui/PanelDialog.tsx) is open as its caller says: About stays mounted while closed, and reads only
 // when it opens.
-test("About is open while its caller says so, and asks to be closed", async () => {
+test("About is open while its caller says so, asks to be closed, and is closed before Connect DoltHub opens", async () => {
   let reads = 0, closed = 0;
+  const pages = [], about = { version: "1", build: "abcdef1", ledger: { running: true, remote: null } };
   const { AboutDialog } = await loader({ stubs: { react: { ...React, useEffect: (f) => f() },
-    "state/about": { readAbout: () => { reads += 1; }, copyFault() {}, useAbout() {}, usePaperHealth() {}, usePublicCopy() {}, useReleaseBehind() {} },
-    "state/market": { useOverviewService() {} }, "state/marketImport": { useMarketImport() {} }, "state/ledgerPages": { openLedgerPage() {} },
+    "state/about": { readAbout: () => { reads += 1; }, copyFault() {}, useAbout: () => ({ kind: "ready", about }), usePaperHealth() {}, usePublicCopy() {}, useReleaseBehind() {} },
+    "state/market": { useOverviewService() {} }, "state/marketImport": { useMarketImport() {} }, "state/ledgerPages": { openLedgerPage: (page) => pages.push([page, closed]) },
     "state/paper": { usePaperService() {} }, "icons/Icon": { Icon: () => null } } }).namespace("widgets/About.tsx");
   const dialog = (open) => drawn(AboutDialog({ open, onClose: () => { closed += 1; } }));
   assert.deepEqual([dialog(false).props.open, reads], [false, 0]);
@@ -274,4 +275,8 @@ test("About is open while its caller says so, and asks to be closed", async () =
   assert.deepEqual([root.props.open, reads], [true, 1]);
   root.props.onOpenChange(false);
   assert.equal(closed, 1);
+  const body = (node) => !node || typeof node !== "object" ? [] : Array.isArray(node) ? node.flatMap(body)
+    : [node, ...body(/^(AboutBody|Ledger|Row)$/.test(node.type?.name ?? "") ? node.type(node.props) : node.props?.children)];
+  body(root).find((node) => node.props?.children === "Connect DoltHub").props.onClick();
+  assert.deepEqual(pages, [["dolthub", 2]]);
 });

@@ -104,19 +104,20 @@ test("a first start whose request is refused does not say that the key was added
   assert.equal(answers.props.keyAdded, false);
 });
 
-test("the desktop's notices take a row of its layout, all of them, so none covers a control; the phone's lie over it", async () => {
+test("the desktop's notices take a row of its layout, all of them, so none covers a control; the phone's lie over it, and an expired session over a first start", async () => {
   const names = ["SessionNotice", "UnresolvedRuns", "MissingVersion", "PaperRefusal"], marks = Object.fromEntries(names.map((n) => [n, () => n]));
-  const page = async (phone) => {
+  const page = async (phone, first) => {
     const Shell = () => null, { namespace } = loader({ stubs: {
       "radix-ui": { Tooltip: { Provider: none } }, "widgets/FirstRun": { FirstRun: none }, "model/view": { NO_VIEW: {}, ViewProvider: none },
-      "state/atom": { useAtom: none }, "state/firstRun": { firstRun: {} }, "state/phone": { usePhone: () => phone }, "shell/phone/PhoneShell": { PhoneShell: none },
+      "state/atom": { useAtom: () => first }, "state/firstRun": { firstRun: {} }, "state/phone": { usePhone: () => phone }, "shell/phone/PhoneShell": { PhoneShell: none },
       "shell/Shell": { Shell }, "widgets/MissingVersion": marks, "widgets/paper/PaperRefusal": marks, "widgets/SessionNotice": marks,
       "widgets/live/LiveDialogs": { LiveDialogs: none }, "widgets/ledger/LedgerPages": { LedgerPages: none }, "widgets/live/UnresolvedRuns": marks } });
     const tree = (await namespace("App.tsx")).App({ view: null });
-    return { over: walk(tree).find((el) => /\bfixed\b/.test(el.props?.className ?? "")), row: phone ? null : find(tree, Shell).props.notices };
+    return { over: walk(tree).find((el) => /\bfixed\b/.test(el.props?.className ?? "")), row: phone || first ? null : find(tree, Shell).props.notices };
   };
   const shown = (node) => walk(node).map((el) => names.find((n) => marks[n] === el.type)).filter(Boolean);
   const desktop = await page(false);
   assert.deepEqual([desktop.over, shown(desktop.row)], [undefined, names]);
   assert.deepEqual(shown((await page(true)).over), ["SessionNotice", "PaperRefusal"]);
+  for (const phone of [false, true]) assert.deepEqual(shown((await page(phone, { setup: {} })).over), ["SessionNotice"]);
 });

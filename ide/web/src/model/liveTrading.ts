@@ -20,6 +20,9 @@ export type LaunchRow = {
   contracts?: { from: string | null; offered: readonly string[]; list: string };
   source: string; // where the value comes from, as the page says it; empty for a value the user types here
   editable: boolean; mark: Mark;
+  // reading: something is being read for it now (beside its last answer while that is read again); silent: what would
+  // answer it does not. Neither: a row without an answer waits for the user or for another row.
+  asked?: "reading" | "silent";
   required: boolean; // whether starting needs this row to have a value and pass; one that is not (a reading) is shown only
   reason: string | null; // why it fails or waits, and who can change that; or a note on a passing or shown value
 };
@@ -28,15 +31,16 @@ export type LiveEvidence = { source: string; observedNs: string | null; complete
 /** Replay evidence of a candidate on chosen contracts, read ahead of preparation. */
 /** Whether a sealed Paper run of the source on the contracts matches its replay, as the serving Live control last
  *  compared (live/reconcile.py): checking until it knows, failed when the comparison or the read failed (said in reasons),
- *  unknown while it does not answer. */
-export type LivePaperRead = { state: "checking" | "reconciled" | "unreconciled" | "failed" | "unknown"; paperId: number | null; reasons: readonly string[] };
+ *  unknown while it does not answer. `asking`, here and below: it is being read now, its last answer kept. */
+export type LivePaperRead = { asking?: boolean; state: "checking" | "reconciled" | "unreconciled" | "failed" | "unknown"; paperId: number | null; reasons: readonly string[] };
 /** The candidate's closing history test as preparation reads it (report.history.decision): passed or falsified on
  *  `line`; undecided with what it lacks; checking or unknown before an answer. */
 export type LiveHistoryRead = {
+  asking?: boolean;
   state: "checking" | "passed" | "falsified" | "undecided" | "unknown"; line: string | null; judgedOn: string | null;
   missing: readonly string[];
 };
-export type LiveEvidenceRead = { state: LiveEvidenceReadDto["state"]; replays: readonly { trialId: number; balance: string }[]; tolerance: string;
+export type LiveEvidenceRead = { asking?: boolean; state: LiveEvidenceReadDto["state"]; replays: readonly { trialId: number; balance: string }[]; tolerance: string;
   /** The serving control's replays from a wallet (live/wallet_replay.py), oldest first, and its refusal of the last ask. */
   wallet?: readonly LiveWalletReplay[]; walletRefusal?: string | null };
 /** One replay of a sealed run from a wallet's balance: replaying, passed (its audit), invalid (it did not), or failed
@@ -46,7 +50,7 @@ export type LiveWalletReplay = { trialId: number; balance: string; state: NonNul
 /** The version selected in the research graph as Live reads it at the research head, for the launch page; preparation
  *  reads it again. `read`: reading (no answer yet), found, absent (no candidate Live can run) or unknown (no answer). */
 export type LiveSource = {
-  candidate: string; read: "reading" | "found" | "absent" | "unknown"; sourceHash: string | null; entryClass: string | null;
+  asking?: boolean; candidate: string; read: "reading" | "found" | "absent" | "unknown"; sourceHash: string | null; entryClass: string | null;
   /** The contracts of its last research replay the current month's universe holds and Binance trades, which the page
    *  offers, and the others (`outside` that month, `stopped` at Binance); null when it has none, or not read. */
   lastSymbols: readonly string[] | null;

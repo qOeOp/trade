@@ -10,7 +10,7 @@ const HEIGHT = { text: "", inline: "h-5", form: "h-(--form-h)" } as const;
 export function TextButton({ children, active, quiet = false, size = "text", className = "", ...rest }: { children: ReactNode; active?: boolean; quiet?: boolean; size?: keyof typeof HEIGHT } & ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
     <button type="button" aria-pressed={active}
-            className={`inline-flex ${HEIGHT[size]} items-center gap-1 rounded-control px-1 ${quiet ? "text-fg hover:text-link hover:underline" : "text-link"} transition-colors hover:bg-hover active:bg-pressed disabled:cursor-default disabled:text-fg-ghost disabled:hover:bg-transparent ${active ? "bg-pressed" : ""} ${className}`} {...rest}>
+            className={`inline-flex ${HEIGHT[size]} items-center gap-1 rounded-control px-1 ${quiet ? "text-fg hover:text-link hover:underline" : "text-link"} transition-colors hover:bg-hover active:bg-pressed disabled:cursor-default disabled:text-fg-ghost disabled:hover:bg-transparent aria-disabled:cursor-default aria-disabled:text-fg-ghost aria-disabled:hover:bg-transparent aria-disabled:active:bg-transparent ${active ? "bg-pressed" : ""} ${className}`} {...rest}>
       {children}
     </button>
   );

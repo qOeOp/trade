@@ -201,7 +201,7 @@ def judgment_add(args):
     except UnicodeDecodeError as exc:
         raise refuse("JUDGMENT_BODY_UNREADABLE", f"{args.body} is not UTF-8", missing=(args.body,)) from exc
     added = judgments.add_judgment(profile, args.kind, args.line, args.based_on, text,
-                                   [_subject(item) for item in args.subjects or ()], args.supersedes,
+                                   [_subject(item) for item in args.subject or ()], args.supersedes,
                                    args.variants, args.decision)
     if args.kind in ("recommendation", "priority"):
         with contextlib.suppress(Refusal), db.connect(profile, "reader") as conn:  # the judgment is written either way
@@ -219,7 +219,7 @@ COMMANDS = [
          option("--file", required=True,
                 help="the UTF-8 strategy source file, a regular file whose bytes are not already a candidate; parsed "
                      "and compiled, never run; its header carries the 27 duty lines, each with a valid stance, and "
-                     "it names PAPER_RECOVERY, on_save or on_load"),
+                     "it names PAPER_RECOVERY, on_save and on_load"),
          option("--strategy-id", required=True, help="strategy ID; a new one starts at revision 1"),
          option("--entry-class", required=True,
                 help="the entry class name: exactly one top-level class of that name in the file"),
@@ -277,7 +277,7 @@ COMMANDS = [
          option("--based-on", required=True,
                 help="the ledger commit the judgment reads: an ancestor of the head, not before the line"),
          option("--body", required=True, help="UTF-8 regular text file of at most 65,535 bytes, not blank"),
-         option("--subject", action="append", dest="subjects", default=[],
+         option("--subject", action="append", default=[],
                 help=f"{SUBJECT_FORM} (repeatable; {SUBJECT_ROLES_HELP})"),
          option("--variants", type=int, help="search_exposure only, and required there: the rule or parameter "
                 "variants assessed against the line's data without a replay (0 or more)"),

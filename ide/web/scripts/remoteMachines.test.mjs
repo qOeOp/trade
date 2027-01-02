@@ -2,7 +2,9 @@
 // that does not answer keeping its last ones, and a start on a machine sent once and looked up when its answer is lost.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { storage } from "./harness.mjs";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { find, storage, walk } from "./harness.mjs";
 import { loader } from "./load.mjs";
 
 const START = { format: "paper-start-v1", runtime: "r", version: "0.9.8" };
@@ -231,4 +233,49 @@ test("a look-up from before a start was sent again does not drop it", async () =
   answer();
   await new Promise((done) => setImmediate(done)); await new Promise((done) => setImmediate(done));
   assert.equal(pending.unconfirmedStarts().length, 1);
+});
+
+test("Live's Register a machine is off with its form and needs a Paper daemon", async () => {
+  let paper = true, machines = [], reason = "EXEC_REMOTE_UNAVAILABLE", availability = "unavailable"; const dialogs = [], chosen = [], PlaceList = () => null;
+  const { LiveRunOn } = await loader({ stubs: {
+    "state/machines": { useMachines: () => machines, machinesDialog: { set: (value) => dialogs.push(value) } }, "ui/hooks/useNow": { useNow: () => 0 }, "lib/plane": { remoteLive: () => true },
+    "state/liveTrading": { useLiveTrading: () => ({ places: ["tokyo", "osaka"].map((machine) => ({ machine, view: { availability, reason, runs: [] } })) }), liveMachine: { set: (name) => chosen.push(name) } }, "widgets/machines/RunOn": { gibFree: () => "" },
+    "state/paper": { usePaperPanel: () => paper }, "widgets/machines/PlaceList": { PlaceList }, "ui/TextButton": { TextButton: "button" },
+    "state/liveWorkspace": { useLiveDraft: () => null, useLivePlace: () => ({ machine: "tokyo" }) },
+  } }).namespace("widgets/live/LiveRunOn.tsx");
+  const register = (disabled) => walk(LiveRunOn({ disabled })).find((node) => node.type === "button")?.props;
+  assert.deepEqual([register(true).disabled, register(false).disabled], [true, false]);
+  register(false).onClick();
+  assert.deepEqual([dialogs, chosen], [[{ page: "register" }], ["tokyo"]], "a second machine leaves the settings on the one they show");
+  paper = false;
+  assert.equal(register(false), undefined);
+  // The machine's line says why it takes no run, as the page no longer does above it; being read is no warning.
+  const line = (at = 0) => { const { why, text } = find(LiveRunOn({ disabled: false }), PlaceList).props.places[at]; return [why, text]; };
+  machines = [{ name: "tokyo", live: { at: null, value: null, error: { code: reason } }, paper: {} }];
+  assert.deepEqual(line(), ["This machine is not answering over SSH. Check that it is on, then refresh.", ""]);
+  reason = "LIVE_READING"; machines[0].live.error = null;
+  assert.deepEqual(line(), [null, "Reading Live."]);
+  reason = "LIVE_RELEASE_UNAVAILABLE"; machines[0].live.value = {};
+  availability = "ready"; machines[0].paper = { value: { start: { version: "0.9.11" } } };
+  assert.deepEqual(line(), [null, "Version 0.9.11"], "a machine that was read: the page says what it waits for");
+  machines.push({ ...machines[0], name: "osaka" });
+  assert.match(line(1)[0], /switching to a new release/, "one not chosen says it here, where else would not");
+  // The settings keep a notice the line does not say: another's words, or a code it has none for.
+  const { toldByLine } = await loader().namespace("model/liveLaunchText.ts"), told = (availability, reason) => toldByLine({ availability, reason });
+  assert.deepEqual([told("unavailable", "EXEC_REMOTE_UNAVAILABLE"), told("unavailable", null), told("unavailable", "LIVE_RECORD_UNAVAILABLE"), told("ready", "LIVE_RELEASE_UNAVAILABLE")], [true, true, false, false]);
+});
+
+test("one computer is a line with nothing to pick; several are a radio group with the chosen one checked (#7132)", async () => {
+  const { PlaceList } = await loader().namespace("widgets/machines/PlaceList.tsx");
+  const at = (place, blocked = false) => ({ place, why: blocked ? "Not answering" : null, text: blocked ? "" : "Ready" });
+  const html = (places, value) => renderToStaticMarkup(createElement(PlaceList, { places, value, onChange() {}, disabled: false, foot: "Register" }));
+  const one = html([at("tokyo", true)], "tokyo");
+  assert.doesNotMatch(one, /radio|<input/);
+  assert.match(one, /Run on.*tokyo.*role="status" class="text-misses-fg">Not answering.*Register/);
+  const three = html([at(null), at("tokyo"), at("osaka", true)], "tokyo");
+  assert.equal(three.match(/type="radio"/g).length, 3);
+  assert.match(three, /role="radiogroup"/);
+  assert.match(three, /checked=""[^>]*\/><span[^>]*>tokyo/);
+  assert.equal(three.match(/checked=""/g).length, 1);
+  assert.equal(three.match(/role="status"/g).length, 1, "only the chosen one's reason is announced");
 });

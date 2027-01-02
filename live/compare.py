@@ -42,7 +42,7 @@ from engine.config import instrument_id, symbol_of, utc_text
 from engine.contract_terms import ended, venue_terms
 from crosscheck import run_journal
 from live import state
-from crosscheck import comparison as shared, rerun
+from crosscheck import causes, comparison as shared, rerun
 from shared.refusals import refuse
 
 
@@ -265,7 +265,7 @@ def window(pack: Mapping) -> tuple[int, int]:
     start = warmed["at_ns"]
     end = max((row["ts_event"] for row in pack["market"] if row.get("kind") == "bar"), default=start) \
         + shared.MILLISECOND_NS
-    if end <= start + shared.MINUTE_NS:
+    if end < start + shared.MINUTE_NS:
         raise refuse("LIVE_COMPARE_EMPTY", "the run's source received no whole minute", missing=("bars",))
     return start, end
 
@@ -336,8 +336,9 @@ WITHDRAWING_REASONS = frozenset({"disconnected", "unverified", "unknown_orders",
 def gate(events: list[dict]) -> dict:
     """The entries Live's entry gate changed (engine.live_connection), as crosscheck.comparison attributes them: those sent
     after a hold, those withdrawn when the gate closed or cancelled by their source while held (held, and neither
-    sent, denied nor refused after it), those it denied natively, and the decision times of those refused after a
-    hold."""
+    sent, denied nor refused after it), those it denied natively and those withdrawn that had been sent. An entry refused before it is sent ends the run
+    (engine.live_connection.refuse_entries), and the journal names no contract of it: the replay's own there is `window_end`, or
+    unexplained when the source received another bar before the refusal."""
     ended = {row.get("client_order_id") for row in events
              if row.get("event") in ("entry_released", "entry_refused", "entry_denied")}
     return {"released": [row["client_order_id"] for row in events if row.get("event") == "entry_released"],
@@ -346,8 +347,7 @@ def gate(events: list[dict]) -> dict:
                           and row.get("reason") in WITHDRAWING_REASONS]
             + [row["client_order_id"] for row in events if row.get("event") == "entry_held"
                and row["client_order_id"] not in ended],
-            "refused": [row["ts_init"] for row in events if row.get("event") == "entry_refused"
-                        and row.get("held_ns") is not None and isinstance(row.get("ts_init"), int)]}
+            "sent": [row["client_order_id"] for row in events if row.get("event") == "entry_cancel_requested"]}
 
 
 def delisted(pack: Mapping) -> dict[str, int]:
@@ -473,13 +473,34 @@ def measures(compared: Mapping, events: list[dict], since: int | None = None, un
                                         and inside(row.get("ts_init")) for row in events)}}
 
 
+def told(group: Mapping, refusals: Mapping[str, int] | None = None) -> list[int]:
+    """When each thing `compare` lists as unexplained came about in the group, empty for a group it does not list: a decision
+    with no known cause, and an order that one side alone had refused and neither filled, whatever the group's cause (as
+    crosscheck.rerun.divergence). Not when its trade began: the daily comparison tells each day's, and a stop can be refused,
+    or an exit decided otherwise, days after the entry (#7054). `refusals`: when Binance or the run refused each of its orders,
+    which can be long after it was sent; a replay's refusal is dated by its order.
+
+    A group that parted in the window's last minute by what one side alone did reads `window_end`, as the other may still do
+    it. So it is dated a minute later, when the other has not: the day whose cut fell between does not tell it, the next one
+    does (#7102)."""
+    def sent(row: Mapping) -> int:
+        return min((side["init_ns"] for side in (row["run"], row["replay"]) if side and side["init_ns"] is not None), default=group["at_ns"])
+    found = {(refusals or {}).get(row["run"]["order"], sent(row)) for row in group["orders"] if row.get("refused_alone")}
+    if group.get("cause") == "unexplained" and group.get("stage") == "decision":
+        at = [side and side["init_ns"] for side in (group["orders"][group["first"]][name] for name in ("run", "replay"))]
+        followed = None not in at and abs(at[0] - at[1]) < shared.MINUTE_NS  # not by the order's class: a later day pairs a late one
+        decided = min(sent(row) for row in group["orders"] if row["stage"] == "decision")
+        found.add(decided if followed else max(decided, causes.arose(group) + shared.MINUTE_NS))
+    return sorted(found)
+
+
 def compare(root: Path, run_id: str, market: dict, at: str | None, output: Path, timeout: float | None = None,
             number: int | None = None, since: int | None = None, until: int | None = None,
             held: Path | None = None) -> dict:
     """live compare: replay one trading start of a Live run (the latest by default) up to `until` (its last minute by
     default) on the archive and write comparison.json, with its measures over [since, until). Its result also lists
-    the decisions the comparison could not explain (cause unexplained, at the decision stage), so a caller never
-    reads comparison.json. The replay runs on the run's runtime image; with `held` (Live's daily comparison) it
+    the decisions the comparison could not explain (cause unexplained, at the decision stage) and those with an order that one
+    side alone had refused and neither filled, whatever their cause, so a caller never reads comparison.json. The replay runs on the run's runtime image; with `held` (Live's daily comparison) it
     continues the replay held in that directory (replay.held)."""
     pack, numbered = segment(read_pack(state.directory(root, run_id)), number)
     if until is not None:
@@ -516,9 +537,9 @@ def compare(root: Path, run_id: str, market: dict, at: str | None, output: Path,
                            "to": utc_text(until) if until is not None else None,
                            **measures(compared, pack["events"], since, until)}}
     state.replace(output / "comparison.json", json.dumps(result, indent=2, sort_keys=True, default=str).encode())
-    unexplained = [{"at": group.get("at"), "at_ns": group["at_ns"], "class": group["class"]}
-                   for group in compared["groups"] or []
-                   if group.get("cause") == "unexplained" and group.get("stage") == "decision"]
+    refusals = {event["client_order_id"]: event["ts_event"] for event in pack["orders"] if event.get("type") in ("OrderRejected", "OrderDenied")}
+    unexplained = [{"at": utc_text(at), "at_ns": at, "class": group["class"]}
+                   for group in compared["groups"] or [] for at in told(group, refusals)]
     return {"path": str(output / "comparison.json"), "environment": environment, "note": result["note"],
             "segment": numbered, "window": result["window"],
             "market_day": market_day, "summary": result["summary"], "measures": result["measures"],

@@ -50,7 +50,7 @@ import urllib.request
 from .durable import durable_json, sync_directory
 from .names import volume
 from .release_host import (FOLLOW_WAIT_SECONDS, JOURNAL_FORMAT, JOURNAL_REFUSED, LEDGER, MARKET_IMPORT, NOTICE_TEXT,
-                           SERVICE_REF, VERSION, WEB, read_journal)
+                           SERVICE_REF, VERSION, WEB, read_journal, revision)
 from .refusals import ReleaseRefusal
 from .paper_host import read_only, runner_names
 from .services import Follow, images
@@ -588,11 +588,13 @@ class Generation:
                     != journal["line"]:
                 raise ReleaseRefusal("a data generation cutover is pending for another line; left for the operator",
                                      "data generation cutover pending for another line")
+            if journal["phase"] == "archiving":  # the hold below reads its control's configuration
+                self.release.live.prepare(revision(self.host.disk_route()), target)
             journal = self.write({**journal, "revision": control, "service": target["service"]})
         print(f"Continuing the data generation cutover from its {journal['phase']} step", flush=True)
         if journal["phase"] == "archiving":  # it stops services: the same hold as the first pass
-            self.hold(journal["revision"], self.host.disk_route(), None, lambda held: self.step(journal, held),
-                      resumed=True)
+            self.hold(journal["revision"], WEB + journal["revision"], journal["service"],
+                      lambda held: self.step(journal, held), resumed=True)
         elif journal["phase"] == "archived":
             paper = self.release.paper().host
             paper.switch(paper.disk_route(), "all")
@@ -601,6 +603,7 @@ class Generation:
             finally:
                 paper.normalize()
         else:
+            self.release.unpause()  # before the step, which may take half an hour
             self.step(journal, lambda: None)
         return True
 

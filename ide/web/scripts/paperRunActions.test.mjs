@@ -127,6 +127,10 @@ test("while another lifecycle operation holds the lock, a tile's Run again is of
   assert.match(lifecycleBusy(paper.paperRuns.get(), "Resume", { run: "5" }, inFlight, null), /^Paper run 7 · rsi@3 is stopping and sealing; Resume opens once it is sealed/);
   assert.match(renderToStaticMarkup(createElement(tile.DeleteButton, { run: sealed })), /aria-disabled="true"/);
   assert.equal(lifecycleBusy(paper.paperRuns.get(), "Resume", { run: "7" }, inFlight, null), null, "a run is not held by itself");
+  // A start's preparation has a lock of its own (paper/recovery.py PREPARING): it holds up another start, and nothing else.
+  const preparing = { ...paper.paperRuns.get(), runs: [], starting: ["ema@2"] }, here = { ...inFlight, starts: new Map([["ema@3", 0]]) };
+  for (const action of ["Resume", "Delete"]) assert.equal(lifecycleBusy(preparing, action, { run: "5" }, here, null), null);
+  assert.match(lifecycleBusy(preparing, "Start", { candidate: "rsi@3" }, inFlight, null), /^ema@2 is being started/);
   const items = (node) => !node || typeof node !== "object" ? [] : Array.isArray(node) ? node.flatMap(items) : [node, ...items(node.props?.children)];
   const menu = (r) => Object.fromEntries(items(tile.RunMenu({ run: r, children: null }).props.items)
     .filter((item) => item.props?.label).map((item) => [item.props.label, item.props.disabled === true]));
