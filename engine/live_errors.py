@@ -1,4 +1,5 @@
 """Live-only admission failures, separate from replay and Paper contracts."""
+from decimal import Decimal
 
 REFUSALS = frozenset({
     "LIVE_RELEASE_UNAVAILABLE", "LIVE_DEMO_ONLY",
@@ -34,3 +35,11 @@ class LiveRefusal(ValueError):
         super().__init__(f"{code}: {message}")
         self.code = code
         self.message = message
+
+
+class EntryRefusal(LiveRefusal):
+    """An account too small for an entry, and nothing else found: a running run loses the entry alone (`detail`, its `entry_denied`)
+    once its other checks, which take the read's `equity`, have passed (engine.live_commands)."""
+    def __init__(self, code: str, detail: str, message: str, equity: Decimal):
+        super().__init__(code, message)
+        self.detail, self.equity = detail, equity
