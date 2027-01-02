@@ -7,7 +7,8 @@ cannot yet rebuild its state around an open position). One killed in a stop that
 to finish that stop (no source, its positions closed as the stop began to) and is over. An armed run that ends by its own refusal or failure is over
 (`unresolved`) and is never started again; only a start again whose first account read fails, or shows this clock
 outside the limits, or whose connected read fails or is overdue, whose socket disconnects before that read is
-verified, or in which Nautilus could not connect or read the account's state, gives the start back.
+verified, or in which Nautilus could not connect or read the account's state, gives the start back; of a first start, only
+one in which Nautilus could not connect.
 """
 
 from __future__ import annotations
@@ -59,8 +60,10 @@ INTERRUPTED = 3  # the exit status of a run that starts again as itself
 GIVEN_BACK = frozenset({"LIVE_ACCOUNT_UNAVAILABLE", "LIVE_CLOCK"})
 # How rc7's run() begins to say that a start did not reach Binance in time or could not read the account's state: these pass by
 # themselves too. A cache that does not load or a position it cannot reconcile does not, and still ends the run (#6688).
-NOT_CONNECTED = ("data-connect timeout", "exec-connect timeout", "readiness timeout while waiting for engine connections",
-                 "Startup reconciliation timeout reached", "Failed to get mass status from ")
+# A run's first start is given back for those of CONNECTING alone (the owner, 2027-01-02, #7165): its clients had not connected,
+# which for the account's includes its listen key and a first read of the account, so nothing had been sent.
+CONNECTING = ("data-connect timeout", "exec-connect timeout", "readiness timeout while waiting for engine connections")
+NOT_CONNECTED = (*CONNECTING, "Startup reconciliation timeout reached", "Failed to get mass status from ")
 # What rc7 puts before those when its shutdown then failed too, as Binance's clients' does in an outage; and how it names the
 # part of that shutdown that writes to storage, whose failure ends the run.
 RECONCILING, STORAGE = "startup reconciliation failed: ", "failed while finalizing kernel shutdown"
@@ -362,7 +365,8 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
                         and all(str(order.client_order_id) in session.absent.orders for order in node.cache.orders_inflight())):
                     # `live logs` shows the line; the next start asks for them (#6605). Of the text only this: it may hold a signed URL.
                     print(UNANSWERED + said.partition(UNANSWERED)[2].partition("]")[0] + "]", file=sys.stderr)
-                elif found is None or STORAGE in said or session.started is not None or not session.give_back(None):
+                elif found is None or STORAGE in said or session.started is not None \
+                        or not session.give_back(None, first=found in CONNECTING):
                     raise
                 else:
                     # The Observer and the sources never ran (#6688).

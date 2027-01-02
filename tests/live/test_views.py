@@ -424,6 +424,19 @@ class LiveViewTests(LiveViewFixture):
                           ("rewarming", None, False), ("warmup", None, False), ("rewarming", None, True),
                           ("restart_limited", None, False)])
 
+    def test_an_interruption_before_the_account_was_read_names_both_causes(self):
+        """#7165: also after an earlier start that had read it; one that holds had."""
+        for verified in (None, "started", None, "held"):
+            self.native("connecting", mode="run")
+            if verified:
+                self.native(verified, mode="run")
+            self.native("interrupted")
+        self.native("connecting", mode="reconcile")
+        self.native("reconciled", mode="reconcile")
+        self.native("interrupted")
+        rows = [row for row in views.run_view(self.root, self.run_id)["restarts"] if row["event"] == "interrupted"]
+        self.assertEqual([row.get("text") for row in rows], [views.UNCONNECTED_TEXT, None] * 2 + [None])
+
     def test_an_interruption_says_whether_its_own_start_reported_a_finding(self):
         for end, found, gated in (("interrupted", 1, 0), ("interrupted", None, None), ("interrupted", 1, 1), ("rewarming", 2, 1),
                                   (None, 1, 0), ("interrupted", 0, 0)):  # no end: killed once it had journalled its findings

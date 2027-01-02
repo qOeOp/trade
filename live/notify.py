@@ -547,7 +547,7 @@ def _restart_messages(run: dict, name: str) -> list[tuple[str, str]]:
             text, rewarming = ("could not warm up again after the missing bar; it starts once more to try again. If "
                                "that warm-up fails too, the run ends."), True
         else:
-            text = texts.get(event)
+            text = row.get("text") or texts.get(event)  # an interrupted one's: live.views UNCONNECTED_TEXT
             rewarming = rewarming or event == "rewarming"
         if text and row.get("finding"):
             text += (" Its strategy had reported a problem of its own (source_findings in the run's events.jsonl): the run goes "
