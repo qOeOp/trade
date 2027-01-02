@@ -211,6 +211,7 @@ class CheckBundleTests(unittest.TestCase):
             "recomputed": (replace("frames/grid/grid.tsv", last[2], "0" * 64), None),
             "png_pixels": (lambda b: (shutil.copy(b / "frames/grid/f_0001.png", b / "frames/t0001500/f_0002.png"),
                                       replace("frames/t0001500/grid.tsv", bracket[3], self.grid[0][3])(b)), None),
+            "crop_sha256": (replace("crops/crops.tsv", crop, "0" * 64), None),
             "crop_pixels": (replace("crops/crops.tsv", "320x180+40+60", "320x180+48+60"), None),
             "bound_to_video_identity": (replace("media/SHA256SUMS", f"{self.vsha}  source.f137.mp4\n", ""), None),
             "pcm_recomputed": (run_json(lambda d: d.update(pcm_sha256="2" * 64)), None),

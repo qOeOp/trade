@@ -17,6 +17,6 @@
 
 ## Evidence and limitations
 
-<!-- Link related issues/PRs. Research data and receipts live in the Dolt ledger, never in Git: do not
+<!-- Link related issues/PRs. Research data lives in the Dolt ledger, never in Git: do not
      paste strategy bodies or experiment receipts here.
      Include material limitations or migration steps; omit this section if inapplicable. -->

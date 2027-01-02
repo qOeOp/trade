@@ -63,6 +63,14 @@ jobs:
       - name: Type-check the product packages with mypy (mypy.ini)
         if: matrix.shard == 1
         run: uv run --frozen mypy
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        if: matrix.shard == 2
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Test the release scripts (release-ready.cjs, release.cjs)
+        if: matrix.shard == 2
+        run: node --test .github/scripts/*.test.cjs
       # The pinned tool archives below are kept in the Actions cache, keyed by their checksums, so a run downloads
       # them only when a pin changes: GitHub's release downloads answered 504 for minutes at a time (2026-11-08).
       # Every run still checks each archive against its pinned checksum, cached or not.

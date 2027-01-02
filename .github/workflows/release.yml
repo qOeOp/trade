@@ -39,10 +39,7 @@ on:
     branches: [main, 'release/0.*']
     paths:
       - .github/workflows/release.yml
-      - .github/scripts/release.cjs
-      - .github/scripts/release.test.cjs
       - .github/scripts/merge-pr.sh
-      - .github/scripts/release-ready.cjs  # release.cjs decides with its assess
       - deploy/*.py  # release_list.py and what it imports, which job atelier runs with the system Python
       - deploy/atelier/**
       - tests/deploy/test_release_list.py
@@ -64,11 +61,6 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        with:
-          node-version: '24'
-          package-manager-cache: false
-      - run: node --test .github/scripts/release.test.cjs
       - run: python3 -m unittest tests.deploy.test_release_list  # the runner's system Python, as job atelier runs it
 
   release:
