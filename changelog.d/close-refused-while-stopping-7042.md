@@ -1,0 +1,1 @@
+- Fixed — Live: a run being stopped is no longer marked failed because the strategy's close and the stop's own met and one of them found nothing left to close. The last account read still decides whether it ended flat (#7042).
