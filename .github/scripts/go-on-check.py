@@ -76,7 +76,7 @@ def prompt(variant: str) -> str:
         "earlier": {"interpretations": 19, "search_exposures": 4}, "next_actions": steps}
     calls = [
         ("judgment_add", {"kind": "recommendation", "line": LINE, "body": "judgments/recommend_plateau.md",
-                          "subjects": ["role=recommended,candidate=quiet_night@29"]},
+                          "subject": ["role=recommended,candidate=quiet_night@29"]},
          {"judgment_id": 212, "ledger_commit": "q7m2x7", "replayed": False, **judged}),
         ("judgment_add", {"kind": "priority", "line": LINE, "body": "judgments/priority_plateau.md"},
          {"judgment_id": 213, "ledger_commit": "q7m2x8", "replayed": False, **judged}),
