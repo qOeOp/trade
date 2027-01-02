@@ -148,8 +148,10 @@ def start(send: Send, name: str, market: dict, at: str | None, candidate: str, s
         raise relayed("PAPER_RUN_ACTIVE", f"this start is under way on {name}; look it up there by its operation ID",
                       "unknown", operation)
     if (prior := known.get("run")) is not None:
-        if prior.get("candidate") != candidate:
-            raise refuse("OP_ID_CONFLICT", f"this start operation already names {prior.get('candidate')} on {name}")
+        asked = {"candidate": candidate, "leverage": leverage, "scope": preparation.scope_of(symbols, pool)}
+        if {key: prior.get(key) for key in asked} != asked or symbols not in (None, prior.get("symbols")):  # as paper.runs._declared
+            raise refuse("OP_ID_CONFLICT", f"this start operation already names another candidate, leverage, contracts or way of "
+                                           f"choosing them on {name}")
         return {**prior, "machine": name, "write_status": "replayed"}
     identity, given = preparation.prepare(market, at, candidate, symbols, listed["start"]["runtime"],
                                    Room(name, listed, candidate), research=research, research_at=research_at,

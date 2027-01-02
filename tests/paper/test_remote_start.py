@@ -75,11 +75,13 @@ class SendTests(unittest.TestCase):
         lost = Machine(post=RemoteRefusal(502, "EXEC_RESPONSE_UNKNOWN", "box may have run it"))
         caught = refused(self.start, lost)
         self.assertEqual((caught.code, caught.write_status, caught.operation_id), ("EXEC_RESPONSE_UNKNOWN", "unknown", OP))
-        again = Machine(prior={"paper_id": 4, "candidate": "a@1"})
+        prior = {"paper_id": 4, "candidate": "a@1", "leverage": "3", "scope": "symbols", "symbols": ["BTCUSDT"]}
+        again = Machine(prior=prior)
         found = self.start(again, prepare=AssertionError("prepared again"))
         self.assertEqual((found["paper_id"], found["write_status"], again.posts()), (4, "replayed", []))
-        other = Machine(prior={"paper_id": 4, "candidate": "b@1"})
-        self.assertEqual(refused(self.start, other).code, "OP_ID_CONFLICT")
+        for changed in ({"candidate": "b@1"}, {"leverage": "5"}, {"scope": "pool"}, {"symbols": ["ETHUSDT"]}):  # as here (#7051)
+            with self.subTest(changed=changed):
+                self.assertEqual(refused(self.start, Machine(prior={**prior, **changed})).code, "OP_ID_CONFLICT")
 
     def test_a_start_still_under_way_there_is_not_prepared_again(self):
         machine = Machine()

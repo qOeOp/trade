@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from deploy import live_configuration as installed
 from live import authority, control, reconcile, serve, state, wallet_replay
+from shared.errors import Refusal
 from tests.live.authority_fixture import ask, serve_control
 
 RUNTIME = "ghcr.io/qoeop/trade-runtime@sha256:" + "b" * 64
@@ -109,9 +110,12 @@ class AdmissionOnlyTests(unittest.TestCase):
                     self.assertEqual(control.execute(self.config, "material", "s@2", body)[0], 400)
 
     def test_a_read_that_fails_without_a_refusal_says_live_cannot_read_now(self):
-        with patch.object(control, "material", side_effect=RuntimeError("ledger gone")):
-            status, answer = control.execute(self.config, "material", "s@2", {"symbols": ["BTCUSDT"], "leverage": "3"})
-        self.assertEqual((status, answer["error"]["code"]), (503, "LIVE_RECORD_UNAVAILABLE"))
+        for failed, code in ((RuntimeError("ledger gone"), "LIVE_RECORD_UNAVAILABLE"),
+                             (Refusal("RUNTIME_UNAVAILABLE", "the docker client could not run"), "LIVE_DOCKER_UNAVAILABLE"),  # #7052
+                             (Refusal("LEDGER_UNAVAILABLE", "no answer"), "LIVE_RECORD_UNAVAILABLE")):
+            with self.subTest(code=code), patch.object(control, "material", side_effect=failed):
+                status, answer = control.execute(self.config, "material", "s@2", {"symbols": ["BTCUSDT"], "leverage": "3"})
+                self.assertEqual((status, answer["error"]["code"]), (503, code))
 
     def test_only_a_research_only_control_reads_material(self):
         other = snapshot(self.directory, format=installed.LOCAL)
